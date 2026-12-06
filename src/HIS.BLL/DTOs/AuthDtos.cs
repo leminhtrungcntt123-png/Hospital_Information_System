@@ -1,29 +1,25 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace HIS.BLL.DTOs;
 
-public sealed record AuthUserDto(
-    int AccountId,
+public record RegisterPatientRequest(
     string Username,
-    string RoleCode,
-    string RoleName,
-    string DisplayName,
-    IReadOnlyList<string> Permissions);
+    string Password,
+    string FullName,
+    DateOnly DateOfBirth = default,
+    string PhoneNumber = "",
+    string? Email = null,
+    string? NationalId = null,
+    string? Address = null
+);
 
-public sealed class LoginResult
-{
-    public bool Succeeded { get; private init; }
+public record LoginRequest(string Username, string Password);
 
-    public string? ErrorMessage { get; private init; }
+public record AuthResponse(int AccountId, string Username, string Role, string? FullName = null, string? DepartmentName = null);
 
-    public AuthUserDto? User { get; private init; }
+public record ForgotPasswordRequest([Required, StringLength(100)] string EmailOrUsername);
 
-    public static LoginResult Success(AuthUserDto user) => new()
-    {
-        Succeeded = true,
-        User = user
-    };
-
-    public static LoginResult Fail(string message) => new()
-    {
-        ErrorMessage = message
-    };
-}
+public record ResetPasswordRequest(
+    [Required, StringLength(100)] string EmailOrUsername,
+    [Required, RegularExpression(@"^[0-9]{6}$")] string Otp,
+    [Required, StringLength(72, MinimumLength = 6)] string NewPassword);

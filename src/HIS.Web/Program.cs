@@ -1,7 +1,6 @@
 using HIS.DAL;
 using HIS.BLL;
-using HIS.BLL.Interfaces;
-using HIS.BLL.Services;
+using HIS.Web.Services;
 
 using Microsoft.EntityFrameworkCore;
 
@@ -25,11 +24,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 // Nguồn dữ liệu đặt lịch.
 // Khi nối database: tạo class mới implement  (gọi HIS.BLL) rồi thay dòng này.
 // Đăng ký các Service của BLL vào Web
-builder.Services.AddScoped<IBookingService, BookingService>();
-builder.Services.AddScoped<IAppointmentService, AppointmentService>();
-builder.Services.AddScoped<IDashboardService, DashboardService>();
-builder.Services.AddScoped<IPatientService, PatientService>();
-builder.Services.AddScoped<IDoctorService, DoctorService>();
+builder.Services.AddHisBusiness(builder.Configuration);
+builder.Services.AddScoped<IWebBookingService, WebBookingService>();
 
 // Giữ nguyên cấu hình HttpClient gọi HIS.WebApi (phần của thành viên khác có thể dùng)
 builder.Services.AddHttpClient("HisWebApi", client =>

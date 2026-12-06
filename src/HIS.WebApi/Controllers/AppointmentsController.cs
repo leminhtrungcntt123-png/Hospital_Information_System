@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
-using HIS.BLL;
-using HIS.BLL.Interfaces;
+using Microsoft.EntityFrameworkCore;
+using HIS.DAL;
 using HIS.Domain;
 
 namespace HIS.WebApi.Controllers;
@@ -9,14 +9,11 @@ namespace HIS.WebApi.Controllers;
 [Route("api/[controller]")]
 public class AppointmentsController : ControllerBase
 {
-    private readonly IBookingService _bookingService;
-    private readonly IAppointmentService _appointmentService;
+    private readonly AppDbContext _db;
 
-    // Tiêm cả IAppointmentService và IBookingService vào Controller
-    public AppointmentsController(IAppointmentService appointmentService,IBookingService bookingService)
+    public AppointmentsController(AppDbContext db)
     {
-        _appointmentService = appointmentService;
-        _bookingService = bookingService;
+        _db = db;
     }
 
     [HttpGet("health")]
@@ -25,19 +22,22 @@ public class AppointmentsController : ControllerBase
         return Ok(new { status = "Healthy", timestamp = DateTime.UtcNow });
     }
 
-    // 2. API mới: Lấy danh sách tất cả lịch hẹn từ CSDL PostgreSQL
     [HttpGet]
     public async Task<ActionResult<IEnumerable<Appointment>>> GetAppointments()
     {
-        var appointments = await _appointmentService.GetAllAppointmentsAsync();
+        var appointments = await _db.Appointments
+            .AsNoTracking()
+            .OrderByDescending(a => a.Id)
+            .ToListAsync();
         return Ok(appointments);
     }
 
-    // 3. API mới: Lấy thông tin chi tiết 1 lịch hẹn theo ID
     [HttpGet("{id}")]
     public async Task<ActionResult<Appointment>> GetAppointment(int id)
     {
-        var appointment = await _appointmentService.GetAppointmentByIdAsync(id);
+        var appointment = await _db.Appointments
+            .AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == id);
         if (appointment == null)
         {
             return NotFound(new { message = "Không tìm thấy lịch hẹn." });

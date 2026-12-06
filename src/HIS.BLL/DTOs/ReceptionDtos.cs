@@ -1,52 +1,66 @@
+using System.ComponentModel.DataAnnotations;
+using HIS.Domain;
+
 namespace HIS.BLL.DTOs;
 
-// --- DTOs Đếm & Thống kê ---
-public sealed record ReceptionCountsDto(
-    int Waiting,
-    int Received,
-    int Scheduled,
-    int Cancelled);
+public sealed class WalkInReceptionRequest
+{
+    public int? PatientId { get; set; }
 
-// --- DTOs Hiển thị Danh sách & Tra cứu ---
-public sealed record ReceptionItemDto(
-    int AppointmentId,
-    string AppointmentCode,
-    int PatientId,
-    string PatientCode,
+    [StringLength(100)]
+    public string? FullName { get; set; }
+    public DateOnly? DateOfBirth { get; set; }
+    public Gender? Gender { get; set; }
+
+    [StringLength(20)]
+    public string? NationalId { get; set; }
+
+    [StringLength(15)]
+    public string? PhoneNumber { get; set; }
+
+    [StringLength(255)]
+    public string? Address { get; set; }
+
+    [StringLength(500)]
+    public string? Allergies { get; set; }
+
+    [Range(1, int.MaxValue)]
+    public int ScheduleId { get; set; }
+
+    [StringLength(255)]
+    public string? Reason { get; set; }
+
+    [Range(0, 3)]
+    public int PriorityLevel { get; set; }
+    public bool IdentityVerified { get; set; }
+}
+
+
+public record ReceptionVisit(
+    int Id,
+    string Code,
     string PatientName,
-    string Gender,
-    DateOnly DateOfBirth,
-    string InsuranceCardNumber,
-    string DepartmentName,
-    string DoctorName,
-    string StatusCode,
-    string StatusName,
-    DateTime AppointmentTime,
-    string BookingChannel,
-    string VisitType,
-    int PriorityLevel,
-    string PriorityLabel,
-    string QueueNumber,
-    string Reason);
+    DateOnly BirthDate,
+    string Phone,
+    string Doctor,
+    string Room,
+    DateTime ArrivalTime,
+    BookingChannel Channel,
+    int StatusId,
+    string? QueueNumber,
+    int PriorityLevel);
 
-public sealed record ReceptionPatientDto(
-    int PatientId,
-    string PatientCode,
-    string FullName,
-    DateOnly DateOfBirth,
-    string Gender,
-    string PhoneNumber,
-    string NationalId,
-    string Address,
-    string InsuranceCardNumber);
+public record ReceptionSchedule(int Id, string Label);
 
-// --- DTOs Thẻ chọn (Dropdown Options) ---
-public sealed record DepartmentOptionDto(
-    int Id, 
-    string Name);
+public record ReceptionPatient(
+    int Id,
+    string Name,
+    DateOnly BirthDate,
+    string Phone);
 
-public sealed record DoctorOptionDto(
-    int Id, 
-    int DepartmentId, 
-    string Name, 
-    string Specialty);
+public record ReceptionDesk(
+    string Department,
+    DateOnly Date,
+    IReadOnlyList<ReceptionVisit> Visits,
+    IReadOnlyList<ReceptionSchedule> Schedules,
+    IReadOnlyList<ReceptionPatient> Patients);
