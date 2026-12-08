@@ -1,8 +1,148 @@
 namespace HIS.Domain;
 
-/// <summary>
-/// Danh mục vai trò trong hệ thống (khớp với seed roles trong CSDL).
-/// </summary>
+public enum Gender
+{
+    Male,
+    Female,
+    Other
+}
+
+public enum ReferralType
+{
+    InNetwork,
+    OutOfNetwork
+}
+
+public enum ExamShift
+{
+    Morning,
+    Afternoon
+}
+
+public enum EmploymentType
+{
+    FullTime,
+    PartTime
+}
+
+public enum SchedulingPeriodStatus
+{
+    Draft,
+    Open,
+    Reviewing,
+    Published,
+    Closed
+}
+
+public enum DutyShiftStatus
+{
+    Bidding,
+    Approved,
+    Rejected,
+    Cancelled
+}
+
+public enum DoctorScheduleStatus
+{
+    Bidding,
+    Approved,
+    Rejected,
+    Reallocated,
+    Cancelled
+}
+
+public enum AuditSeverity
+{
+    Info,
+    Warning,
+    Security,
+    Critical
+}
+
+public enum ScheduleExceptionType
+{
+    Leave,
+    Training,
+    Surgery,
+    ShiftSwap
+}
+
+public enum ScheduleExceptionStatus
+{
+    Pending,
+    Approved,
+    Rejected
+}
+
+public enum SlotStatus
+{
+    Available,
+    Full,
+    Blocked
+}
+
+public enum BookingChannel
+{
+    Web,
+    OnSite
+}
+
+public enum VisitType
+{
+    Scheduled,
+    WalkIn
+}
+
+public enum LabOrderStatus
+{
+    Pending,
+    Completed
+}
+
+public enum InvoiceStatus
+{
+    Unpaid,
+    PartiallyPaid,
+    Paid
+}
+
+public enum PaymentType
+{
+    Deposit,
+    Payment,
+    Refund
+}
+
+public enum PaymentMethod
+{
+    Cash,
+    BankTransfer
+}
+
+public enum InvoiceCategory
+{
+    Examination,
+    Medication,
+    Service
+}
+
+public enum PatientRelationship
+{
+    Self,
+    Spouse,
+    Child,
+    Parent,
+    Sibling,
+    Other
+}
+
+public enum LinkStatus
+{
+    Active,
+    Pending,
+    Revoked
+}
+
 public enum RoleId
 {
     Admin = 1,
@@ -12,9 +152,6 @@ public enum RoleId
     Patient = 5
 }
 
-/// <summary>
-/// Danh mục phân loại dịch vụ (khớp với seed service_types trong CSDL).
-/// </summary>
 public enum ServiceTypeId
 {
     Examination = 1,
@@ -22,9 +159,6 @@ public enum ServiceTypeId
     Imaging = 3
 }
 
-/// <summary>
-/// Trạng thái lịch hẹn khám (khớp với seed appointment_statuses trong CSDL).
-/// </summary>
 public enum AppointmentStatusId
 {
     Pending = 1,
@@ -35,5 +169,7 @@ public enum AppointmentStatusId
     Completed = 6,
     Cancelled = 7,
     NoShow = 8,
-    Expired = 9
+    Expired = 9,
+    RescheduleRequired = 10
 }
+

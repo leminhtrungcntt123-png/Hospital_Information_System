@@ -6,8 +6,7 @@ using HIS.Web.Helpers;
 using HIS.Web.ViewModels;
 using HIS.Web.ViewModels.Booking;
 using Microsoft.AspNetCore.Mvc;
-using HIS.BLL.Interfaces;
-using HIS.BLL.DTOs;
+using HIS.Web.Services;
 namespace HIS.Web.Controllers;
 
 
@@ -43,9 +42,9 @@ public class BookingController : Controller
     private static readonly string[] Genders = { "MALE", "FEMALE", "OTHER" };
 
     // Chuyển sang dùng dữ liệu thật trong HIS.BLL và tiêm IBookingService vào constructor.
-    private readonly IBookingService _bookingService;
+    private readonly IWebBookingService _bookingService;
 
-    public BookingController(IBookingService bookingService)
+    public BookingController(IWebBookingService bookingService)
     {
         _bookingService = bookingService;
     }

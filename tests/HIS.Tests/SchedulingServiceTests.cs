@@ -15,22 +15,18 @@ public class SchedulingServiceTests
             .UseInMemoryDatabase(databaseName: dbName)
             .Options;
 
-        return new AppDbContext(options);
+        return new AppDbContext(options, TimeProvider.System);
     }
 
     [Fact]
     public async Task GenerateSlotsAsync_InvalidDateRange_ReturnsFailure()
     {
         using var context = CreateInMemoryDbContext("Test_InvalidDate");
-        var service = new SchedulingService(context);
+        var service = new SlotGenerationService(context, TimeProvider.System);
 
-        var request = new GenerateSlotsRequestDto
-        {
-            FromDate = new DateOnly(2026, 11, 10),
-            ToDate = new DateOnly(2026, 11, 5)
-        };
-
-        var result = await service.GenerateSlotsAsync(request);
+        var result = await service.GenerateSlotsAsync(
+            new DateOnly(2026, 11, 10),
+            new DateOnly(2026, 11, 5));
 
         Assert.False(result.IsSuccess);
     }
@@ -52,23 +48,20 @@ public class SchedulingServiceTests
             LicenseNumber = "BS-001"
         };
 
-        var today = DateOnly.FromDateTime(DateTime.Today);
-        var targetDate = today.AddDays(7);
-        int targetDow = targetDate.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)targetDate.DayOfWeek;
+        var targetDate = DateOnly.FromDateTime(DateTime.Today).AddDays(7);
 
         var schedule = new DoctorSchedule
         {
             Id = 1,
             DoctorId = 1,
+            DepartmentId = 1,
             RoomId = 1,
-            DayOfWeek = targetDow,
-            Shift = "MORNING",
+            WorkDate = targetDate,
+            Shift = ExamShift.Morning,
             StartTime = new TimeOnly(8, 0),
             EndTime = new TimeOnly(9, 0),
             SlotDurationMinutes = 15,
-            EffectiveFrom = today,
-            EffectiveTo = null,
-            IsActive = true
+            Status = DoctorScheduleStatus.Approved
         };
 
         context.Departments.Add(dept);
@@ -77,28 +70,24 @@ public class SchedulingServiceTests
         context.DoctorSchedules.Add(schedule);
         await context.SaveChangesAsync();
 
-        var service = new SchedulingService(context);
-        var request = new GenerateSlotsRequestDto
-        {
-            FromDate = targetDate,
-            ToDate = targetDate,
-            DoctorId = 1
-        };
+        var service = new SlotGenerationService(context, TimeProvider.System);
 
-        var result1 = await service.GenerateSlotsAsync(request);
+        var result1 = await service.GenerateSlotsAsync(targetDate, targetDate, departmentId: 1);
         Assert.True(result1.IsSuccess);
-        Assert.Equal(4, result1.TotalGenerated);
+        Assert.NotNull(result1.Value);
+        Assert.Equal(4, result1.Value.CreatedCount);
 
-        var result2 = await service.GenerateSlotsAsync(request);
+        var result2 = await service.GenerateSlotsAsync(targetDate, targetDate, departmentId: 1);
         Assert.True(result2.IsSuccess);
-        Assert.Equal(0, result2.TotalGenerated);
-        Assert.Equal(4, result2.TotalSkippedExisting);
+        Assert.NotNull(result2.Value);
+        Assert.Equal(0, result2.Value.CreatedCount);
+        Assert.Equal(4, result2.Value.ExistingCount);
 
-        var slots = await service.GetAvailableSlotsAsync(new SlotSearchFilterDto
-        {
-            Date = targetDate,
-            DoctorId = 1
-        });
+        var slots = await service.SearchSlotsAsync(new SlotSearchRequest(
+            FilterStartDate: targetDate,
+            FilterEndDate: targetDate,
+            Shifts: ["MORNING"],
+            DoctorId: 1));
 
         Assert.Equal(4, slots.Count);
     }
