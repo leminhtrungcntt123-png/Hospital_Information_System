@@ -1,5 +1,4 @@
 using HIS.BLL.DTOs;
-using HIS.BLL.Interfaces;
 using HIS.DAL;
 using HIS.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -28,6 +27,28 @@ public class DepartmentService : IDepartmentService
             .ToListAsync(cancellationToken);
     }
 
+    // Lấy danh sách phòng khám theo chuyên khoa
+    public async Task<IReadOnlyList<ClinicRoomDto>> GetRoomsByDepartmentAsync(int departmentId, CancellationToken cancellationToken = default)
+    {
+        var query = _context.ClinicRooms
+            .AsNoTracking()
+            .Where(r => r.IsActive);
+
+        if (departmentId > 0)
+        {
+            query = query.Where(r => r.DepartmentId == departmentId);
+        }
+
+        return await query
+            .OrderBy(r => r.RoomNumber)
+            .Select(r => new ClinicRoomDto(
+                r.Id,
+                r.DepartmentId,
+                r.RoomName,
+                r.RoomNumber))
+            .ToListAsync(cancellationToken);
+    }
+
     // Thêm mới chuyên khoa phòng
     public async Task<DepartmentListItemDto> CreateDepartmentAsync(string name, string? description, CancellationToken cancellationToken = default)
     {
@@ -35,6 +56,8 @@ public class DepartmentService : IDepartmentService
             throw new ArgumentException("Tên khoa/phòng không được để trống.", nameof(name));
 
         var trimmedName = name.Trim();
+        if (trimmedName.Length > 100 || description?.Trim().Length > 255)
+            throw new ArgumentException("Tên phòng ban tối đa 100 ký tự, mô tả tối đa 255 ký tự.");
         if (await _context.Departments.AnyAsync(d => d.Name == trimmedName, cancellationToken))
             throw new InvalidOperationException($"Khoa/phòng '{trimmedName}' đã tồn tại.");
 
@@ -76,12 +99,12 @@ public class DepartmentService : IDepartmentService
     {
         var dept = await _context.Departments
             .Include(d => d.Doctors)
-            .Include(d => d.ClinicRooms)
+            .Include(d => d.Rooms)
             .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
 
         if (dept == null) return false;
 
-        if (dept.Doctors.Any() || dept.ClinicRooms.Any())
+        if (dept.Doctors.Any() || dept.Rooms.Any())
             throw new InvalidOperationException("Không thể xóa khoa đang có bác sĩ hoặc phòng khám liên kết.");
 
         _context.Departments.Remove(dept);

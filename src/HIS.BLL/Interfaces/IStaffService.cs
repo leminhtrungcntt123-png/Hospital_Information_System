@@ -1,9 +1,17 @@
 using HIS.BLL.DTOs;
 
-namespace HIS.BLL.Interfaces;
+namespace HIS.BLL.Services;
 
 public interface IStaffService
 {
+    Task<bool> IsActiveAdminAsync(int actorId, CancellationToken ct = default);
+    Task<bool> IsSessionActiveAsync(int accountId, string role, CancellationToken ct = default);
+    Task<IReadOnlyList<AdminAccountRow>> GetAdminAccountsAsync(int actorId, CancellationToken ct = default);
+    Task<IReadOnlyList<AdminAccountRow>> GetAdminStaffAsync(int actorId, CancellationToken ct = default);
+    Task<IReadOnlyList<AdminRoleOption>> GetAdminRolesAsync(int actorId, CancellationToken ct = default);
+    Task<int> CreateAdminAccountAsync(int actorId, CreateAdminAccountRequest request, CancellationToken ct = default);
+    Task SetAccountActiveAsync(int actorId, int accountId, bool active, CancellationToken ct = default);
+
     // Lấy danh sách tài khoản nhân sự
     Task<IReadOnlyList<StaffListItemDto>> GetStaffAsync(CancellationToken cancellationToken = default);
 
