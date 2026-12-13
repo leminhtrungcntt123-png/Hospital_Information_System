@@ -1,0 +1,701 @@
+.hospital-portal .public-main.home-main {
+    width: 100%;
+    max-width: none;
+    background:
+        radial-gradient(ellipse at 0% 35%, #daf0f780, transparent 55%),
+        linear-gradient(180deg, #f4fbfd 0%, #edf7fb 60%, #f0faf8 100%);
+}
+.hospital-portal .home-content {
+    width: min(1200px, calc(100% - 48px));
+    margin: auto;
+}
+.hospital-portal .campaign-banner {
+    position: relative;
+    height: clamp(480px, 34vw, 640px);
+    overflow: hidden;
+    background: #eaf7f8;
+}
+.campaign-banner .hero-slide::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, #f2fbf8f2 0%, #f2fbf8d9 27%, #f2fbf800 65%);
+    pointer-events: none;
+}
+.campaign-banner .hero-slide > picture {
+    position: absolute;
+    inset: 0;
+}
+.campaign-banner picture img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.campaign-banner .hero-slide:not(.active) .campaign-copy {
+    visibility: hidden;
+}
+.hospital-portal .campaign-copy {
+    position: relative;
+    z-index: 1;
+    width: min(1200px, calc(100% - 48px));
+    height: 100%;
+    margin: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 30px 0 80px;
+}
+.campaign-copy h1 {
+    max-width: 600px;
+    margin: 17px 0;
+    font-size: clamp(34px, 3vw, 54px);
+    line-height: 1.23;
+    letter-spacing: -1.7px;
+    color: #15374b;
+}
+.campaign-copy h1 em {
+    color: #007d91;
+    font-style: normal;
+}
+.campaign-copy > p {
+    max-width: 450px;
+    margin: 0;
+    color: #3c596c;
+    font-size: 15px;
+    line-height: 1.8;
+}
+.campaign-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 25px;
+}
+.campaign-actions .btn.outline {
+    background: #ffffffde;
+}
+.campaign-signature {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 23px;
+    font-size: 11px;
+    color: #446777;
+}
+.campaign-signature .icon {
+    color: #008a9e;
+    width: 17px;
+}
+.campaign-banner .hero-carousel-controls {
+    inset: auto 0 22px;
+    justify-content: center;
+}
+.hospital-portal .home-content > .quick-access {
+    position: relative;
+    z-index: 2;
+    margin: -1px 0 0;
+    border-radius: 0 0 14px 14px;
+    background: #fff;
+    box-shadow: 0 12px 30px #1944590c;
+}
+.why-medicare {
+    margin: 44px 0;
+    padding: 32px 30px 0;
+    border: 1px solid #d1e9ef;
+    border-radius: 20px;
+    background: linear-gradient(135deg, #e1f2f6, #f1fafb 75%);
+}
+.why-heading h2 {
+    margin: 9px 0 12px;
+    font-size: clamp(28px, 2.5vw, 36px);
+    letter-spacing: -0.8px;
+}
+.why-heading h2 em {
+    font-style: normal;
+    color: #007d91;
+}
+.why-heading > p {
+    color: #526d7c;
+    font-size: 14px;
+    line-height: 1.7;
+}
+.why-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.5fr);
+    align-items: stretch;
+    gap: 30px;
+}
+.why-content {
+    padding-bottom: 32px;
+}
+.why-portrait {
+    position: relative;
+    align-self: stretch;
+    margin: 0;
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    overflow: hidden;
+}
+.why-portrait img {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    object-position: center bottom;
+}
+.why-portrait::before {
+    content: '';
+    position: absolute;
+    width: 120%;
+    aspect-ratio: 1;
+    bottom: 5%;
+    border-radius: 50%;
+    background: radial-gradient(circle, #b9e3ed, #d9f0f4 65%, #d9f0f400 70%);
+}
+.why-portrait figcaption {
+    position: absolute;
+    z-index: 2;
+    bottom: 24px;
+    padding: 10px 14px;
+    border: 1px solid #ffffffb3;
+    border-radius: 8px;
+    background: #fffffff2;
+    color: #155368;
+    font-size: 11px;
+    font-weight: 650;
+}
+.why-features {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 22px;
+}
+.why-feature {
+    padding: 20px;
+    border: 1px solid #d9ebf0;
+    border-radius: 14px;
+    background: #ffffffed;
+    box-shadow: 0 5px 16px #174e6505;
+}
+.why-icon {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    border-radius: 13px;
+    background: #e0f1f5;
+    color: #0085a1;
+}
+.why-icon .icon {
+    width: 27px;
+    height: 27px;
+}
+.why-feature h3 {
+    margin: 15px 0 8px;
+    font-size: 18px;
+    color: #15536b;
+}
+.why-feature p {
+    margin: 0 0 12px;
+    font-size: 13px;
+    line-height: 1.8;
+    color: #4c6678;
+}
+.why-feature .text-link {
+    font-size: 12px;
+}
+
+@media (max-width: 1000px) {
+    .campaign-copy h1 {
+        font-size: 36px;
+        max-width: 470px;
+    }
+    .campaign-copy > p {
+        max-width: 380px;
+    }
+    .why-medicare {
+        padding: 30px 24px 0;
+    }
+    .why-layout {
+        gap: 20px;
+        grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.5fr);
+    }
+    .why-features {
+        gap: 14px;
+    }
+    .why-feature {
+        padding: 16px;
+    }
+}
+@media (max-width: 600px) {
+    .hospital-portal .home-content {
+        width: calc(100% - 32px);
+    }
+    .hospital-portal .campaign-banner {
+        height: 670px;
+    }
+    .campaign-banner .hero-slide > picture {
+        height: 310px;
+    }
+    .campaign-banner picture img {
+        object-position: center 35%;
+    }
+    .campaign-banner .hero-slide::after {
+        background: linear-gradient(0deg, #eaf7f8 53%, #eaf7f800 74%);
+    }
+    .hospital-portal .campaign-copy {
+        width: calc(100% - 40px);
+        justify-content: flex-start;
+        padding: 295px 0 55px;
+    }
+    .campaign-copy .eyebrow {
+        font-size: 9px;
+        letter-spacing: 1px;
+    }
+    .campaign-copy h1 {
+        font-size: 31px;
+        letter-spacing: -1px;
+        margin: 13px 0;
+    }
+    .campaign-copy > p {
+        font-size: 13px;
+        line-height: 1.7;
+    }
+    .campaign-actions {
+        gap: 9px;
+        margin-top: 18px;
+    }
+    .hospital-portal .campaign-actions .btn {
+        font-size: 12px;
+        padding: 10px 14px;
+    }
+    .campaign-signature {
+        font-size: 10px;
+        margin-top: 17px;
+    }
+    .why-medicare {
+        margin: 38px 0;
+        padding: 26px 20px 0;
+    }
+    .why-layout {
+        grid-template-columns: 1fr;
+        gap: 24px;
+    }
+    .why-features {
+        grid-template-columns: 1fr;
+    }
+    .why-content {
+        grid-row: 1;
+        padding-bottom: 0;
+    }
+    .why-portrait {
+        height: 300px;
+    }
+    .why-heading h2 {
+        font-size: 27px;
+    }
+}
+
+@media (max-width: 360px) {
+    .hospital-portal .campaign-banner {
+        height: 760px;
+    }
+}
+
+.hospital-portal .eyebrow {
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 1.4px;
+    color: #0084a6;
+}
+
+.hospital-portal .quick-access {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: 0 0 44px;
+    border: 1px solid #cfe2eb;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #f7fbfd;
+}
+.hospital-portal .quick-item {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    padding: 23px;
+    border-right: 1px solid #dbe9f0;
+}
+.hospital-portal .quick-item:last-child {
+    border-right: 0;
+}
+.hospital-portal .quick-item:hover {
+    background: #edf8fc;
+}
+.hospital-portal .quick-icon {
+    width: 43px;
+    height: 43px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 11px;
+    background: #e4f4fa;
+    color: #007b9c;
+}
+.hospital-portal .quick-item strong {
+    font-size: 14px;
+    color: #173b52;
+}
+.hospital-portal .quick-item small {
+    display: block;
+    margin-top: 3px;
+    color: #5c7182;
+    font-size: 11px;
+}
+.hospital-portal .quick-item > .icon {
+    margin-left: auto;
+    flex-shrink: 0;
+    width: 17px;
+}
+
+.doctor-search-section {
+    padding: 28px;
+    margin-bottom: 48px;
+    border: 1px solid #cfe4ed;
+    border-radius: 14px;
+    background: #f0f8fc;
+}
+.doctor-search-section h2 {
+    margin: 6px 0;
+    font-size: 24px;
+    letter-spacing: -0.5px;
+}
+.doctor-search-section p {
+    color: #536b7d;
+    font-size: 13px;
+}
+.home-doctor-search {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 14px;
+    margin-top: 22px;
+}
+.home-doctor-search > label {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 600;
+}
+.home-doctor-search .search-input {
+    background: #fff;
+    min-width: 0;
+    width: 100%;
+    height: 46px;
+    padding: 0 12px;
+}
+.home-doctor-search :is(input, select) {
+    min-width: 0;
+    width: 100%;
+    min-height: 46px;
+    font-size: 13px;
+}
+.home-doctor-search select {
+    height: 46px;
+    border: 1px solid #afc9d8;
+    border-radius: 7px;
+    background: #fff;
+    color: #314e64;
+    padding: 10px 12px;
+}
+.home-doctor-search .search-input input {
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+}
+
+.hospital-portal .home-section {
+    padding: 0;
+    margin-bottom: 46px;
+}
+.hospital-portal .section-heading {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: 24px;
+    margin-bottom: 22px;
+}
+.hospital-portal .section-heading h2 {
+    font-size: 26px;
+    line-height: 1.4;
+    margin: 5px 0 6px;
+    letter-spacing: -0.6px;
+}
+.hospital-portal .section-heading p {
+    font-size: 13px;
+    color: #597184;
+}
+.hospital-portal .text-link {
+    color: #007694;
+    font-size: 12px;
+    font-weight: 700;
+}
+.portal-specialties {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+    gap: 18px;
+}
+.portal-specialty {
+    padding: 24px;
+    border: 1px solid #d6e5ed;
+    border-radius: 12px;
+    background: #fff;
+    transition:
+        border-color 0.15s,
+        box-shadow 0.15s;
+}
+.portal-specialty:hover {
+    border-color: #67b3cb;
+    box-shadow: 0 7px 22px #133b5210;
+}
+.specialty-symbol {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-bottom: 15px;
+    color: #0086a6;
+    background: #ebf7fb;
+    border-radius: 11px;
+}
+.portal-specialty h3 {
+    font-size: 17px;
+    margin-bottom: 7px;
+}
+.portal-specialty p {
+    font-size: 13px;
+    line-height: 1.8;
+    color: #567082;
+    margin-bottom: 17px;
+}
+.portal-specialty .text-link {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+}
+.hospital-portal .doctor-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr));
+    gap: 20px;
+}
+.hospital-portal .doctor-card {
+    display: grid;
+    grid-template-columns: 160px minmax(0, 1fr);
+    border: 1px solid #d6e5ed;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #fff;
+}
+.hospital-portal .doctor-card .doctor-portrait {
+    height: 100%;
+    min-height: 240px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 12px;
+    background: #eaf6fb;
+}
+.hospital-portal .doctor-card .doctor-avatar {
+    position: static;
+    width: 62px;
+    height: 62px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: #fff;
+    color: #087b98;
+    font-size: 23px;
+}
+.hospital-portal .doctor-card .doctor-portrait > .icon {
+    position: static;
+    width: 24px;
+    height: 24px;
+    opacity: 0.65;
+}
+.hospital-portal .doctor-card-body {
+    padding: 23px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+}
+.hospital-portal .doctor-card h3 {
+    font-size: 18px;
+    margin: 8px 0;
+}
+.hospital-portal .doctor-card p {
+    font-size: 13px;
+    color: #5b7183;
+    margin-bottom: 18px;
+}
+.portal-journey {
+    display: grid;
+    grid-template-columns: 1fr 1.1fr;
+    gap: 55px;
+    padding: 32px;
+    margin-bottom: 48px;
+    background: #f2f8fb;
+    border: 1px solid #d7e7ef;
+    border-radius: 14px;
+}
+.portal-journey h2 {
+    font-size: 28px;
+    margin: 8px 0 12px;
+    letter-spacing: -0.6px;
+}
+.portal-journey p {
+    color: #536e81;
+    font-size: 13px;
+}
+.portal-journey .btn {
+    margin-top: 20px;
+}
+.portal-journey ol {
+    display: grid;
+    gap: 22px;
+    padding: 0;
+    margin: 0;
+    list-style: none;
+}
+.portal-journey li {
+    display: flex;
+    gap: 15px;
+}
+.portal-journey li > span {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 35px;
+    height: 35px;
+    border: 1px solid #b6dce7;
+    border-radius: 50%;
+    color: #007a96;
+    background: #fff;
+    font-size: 12px;
+    font-weight: 750;
+}
+.portal-journey h3 {
+    margin-bottom: 5px;
+    font-size: 15px;
+}
+
+.hero-carousel .hero-slide {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+        opacity 650ms ease,
+        visibility 650ms ease;
+}
+.hero-carousel .hero-slide.active {
+    opacity: 1;
+    visibility: visible;
+}
+.hero-carousel .hero-slide > img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.hero-carousel-controls {
+    position: absolute;
+    inset: auto 18px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 2;
+}
+.hero-dots {
+    display: flex;
+    gap: 7px;
+    padding: 7px 9px;
+    border-radius: 20px;
+    background: #122d48b3;
+}
+.hero-carousel .hero-dot {
+    width: 25px;
+    height: 25px;
+    min-height: 25px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+}
+.hero-dot::after {
+    content: '';
+    display: block;
+    width: 8px;
+    height: 8px;
+    background: #ffffff80;
+    border-radius: 50%;
+}
+.hero-dot[aria-pressed='true']::after {
+    width: 21px;
+    border-radius: 8px;
+    background: white;
+}
+.hospital-portal .doctor-card .doctor-photo {
+    height: 100%;
+    min-height: 240px;
+}
+.doctor-photo {
+    position: relative;
+    margin: 0;
+    background: #eaf5fa;
+}
+.doctor-photo img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 24%;
+}
+.doctor-initials {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    font-size: 36px;
+    font-weight: 700;
+    color: #087b98;
+}
+.doctor-photo figcaption {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding: 3px 7px;
+    border-radius: 5px;
+    color: #30576e;
+    background: #fffffff0;
+    font-size: 10px;
+}
+@media (prefers-reduced-motion: reduce) {
+    .hero-carousel .hero-slide {
+        transition: none;
+    }
+}
+@media (max-width: 600px) {
+    .hero-carousel-controls {
+        inset: auto 10px 10px;
+    }
+    .hero-dots {
+        padding: 3px 7px;
+    }
+}

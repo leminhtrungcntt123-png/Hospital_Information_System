@@ -1,0 +1,73 @@
+@using System.Security.Claims
+@using System.Text.Json
+
+@{
+    var isAuthenticated = User.Identity?.IsAuthenticated == true;
+    var role = User.FindFirst(ClaimTypes.Role)?.Value ?? "PATIENT";
+    var defaultRoute = string.Equals(role, "PATIENT", StringComparison.OrdinalIgnoreCase)
+        ? "patient/booking"
+        : "public/home";
+    var home = string.Equals(role, "PATIENT", StringComparison.OrdinalIgnoreCase)
+        ? "/Patient/Booking"
+        : "/";
+    var isPreview = ViewData["UiPreview"] is true;
+    var config = new
+    {
+        preview = isPreview,
+        live = !isPreview,
+        role,
+        authenticated = isAuthenticated,
+        displayName = User.FindFirst("FullName")?.Value ?? User.Identity?.Name ?? (isAuthenticated ? "Thành viên" : "Khách"),
+        departmentName = User.FindFirst("DepartmentName")?.Value,
+        selectedDoctorId = Context.Request.Query["doctorId"].ToString(),
+        initialRoute = ViewData["MediCareRoute"]?.ToString() ?? (isAuthenticated ? defaultRoute : "public/home"),
+        pathBase = Context.Request.PathBase.ToString(),
+        assetBase = Url.Content("~/ui/assets/"),
+        catalogUrl = Url.Action("Catalog", "Home", new { area = "" }),
+        bookingUrl = Url.Action("Index", "Booking", new { area = "" }),
+        bookingAvailableDatesUrl = Url.Action("AvailableDates", "Booking", new { area = "" }),
+        bookingSlotsUrl = Url.Action("Slots", "Booking", new { area = "" }),
+        bookingConfirmUrl = Url.Action("Confirm", "Booking", new { area = "" }),
+        bookingSendOtpUrl = Url.Action("SendOtp", "Booking", new { area = "" }),
+        profilesUrl = Url.Action("Profiles", "FamilyProfiles", new { area = "Patient" }),
+        savePersonalUrl = Url.Action("SavePersonal", "FamilyProfiles", new { area = "Patient" }),
+        addRelativeUrl = Url.Action("AddRelative", "FamilyProfiles", new { area = "Patient" }),
+        myAppointmentsUrl = Url.Action("List", "MyAppointments", new { area = "Patient" }),
+        cancelAppointmentUrl = Url.Action("Cancel", "MyAppointments", new { area = "Patient" }),
+        medicalRecordsUrl = Url.Action("List", "MedicalRecords", new { area = "Patient" }),
+        notificationsUrl = Url.Action("List", "Notifications", new { area = "Patient" }),
+        markNotificationReadUrl = Url.Action("MarkRead", "Notifications", new { area = "Patient" }),
+        userEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "",
+        bookingMinDate = ViewData["BookingMinDate"]?.ToString(),
+        bookingMaxDate = ViewData["BookingMaxDate"]?.ToString(),
+        publicHome = Url.Action("Index", "Home", new { area = "" }),
+        home = Url.Content("~" + home),
+        login = Url.Action("Login", "Account", new { area = "" }),
+        changePassword = Url.Action("ChangePassword", "Account", new { area = "" })
+    };
+}
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#079bc9" />
+    <title>@ViewData["Title"] — MediCare HIS</title>
+    <partial name="MediCare/_Styles" />
+    <link rel="stylesheet" href="~/css/portal/layout.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/portal/home.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/portal/responsive.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/portal/catalog.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/portal/doctor-profile.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/portal/booking.css" asp-append-version="true" />
+</head>
+<body>
+    @RenderBody()
+    <partial name="MediCare/_Overlays" />
+    <partial name="MediCare/_SessionControls" />
+
+    <script id="his-ui-config" type="application/json">@Html.Raw(JsonSerializer.Serialize(config))</script>
+    <partial name="MediCare/_Scripts" />
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

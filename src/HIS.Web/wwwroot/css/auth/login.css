@@ -1,0 +1,827 @@
+/* Nền bệnh viện sắc nét, trong trẻo */
+body.his-auth-bg {
+    background: url('../../images/login-bg.jpg') no-repeat center center fixed !important;
+    background-size: cover !important;
+    position: relative;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    overflow-x: hidden;
+}
+
+.his-auth-bg::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.12);
+    z-index: 0;
+}
+
+.mvc-auth-header {
+    display: none !important;
+}
+
+.his-auth-main {
+    position: relative;
+    z-index: 5;
+    display: flex;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 10px 16px;
+    flex: 1;
+    min-height: 0;
+}
+
+/* KHỐI CHỨA SLIDER 2 CỘT (CARD TRUNG TÂM) */
+.his-slider-container {
+    position: relative;
+    width: min(800px, 92vw);
+    height: 500px;
+    min-height: 500px;
+    background: #ffffff;
+    border-radius: 22px;
+    box-shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.3);
+    overflow: hidden;
+    display: flex;
+    transition:
+        height 0.6s cubic-bezier(0.65, 0, 0.35, 1),
+        min-height 0.6s cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+/* CÁC FORM BOX (LOGIN & REGISTER) */
+.his-form-box {
+    position: absolute;
+    top: 0;
+    width: 50%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 18px 32px;
+    background: #ffffff;
+    box-sizing: border-box;
+    transition:
+        transform 0.65s cubic-bezier(0.65, 0, 0.35, 1),
+        opacity 0.55s cubic-bezier(0.65, 0, 0.35, 1);
+    will-change: transform, opacity;
+    z-index: 1;
+}
+
+/* Form Đăng nhập: Mặc định ở bên phải */
+.his-form-box.his-login-box {
+    right: 0;
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+}
+
+/* Form Đăng ký: Mặc định ẩn ở bên trái */
+.his-form-box.his-register-box {
+    left: 0;
+    transform: translateX(-100%);
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* Khi active (chế độ đăng ký) */
+.his-slider-container.active .his-login-box {
+    transform: translateX(100%);
+    opacity: 0;
+    pointer-events: none;
+}
+
+.his-slider-container.active .his-register-box {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+    z-index: 2;
+}
+
+/* Typography cho form */
+.his-form-title {
+    font-size: 21px;
+    font-weight: 800;
+    color: #0f172a;
+    margin: 0 0 2px;
+    text-align: center;
+    letter-spacing: -0.4px;
+}
+
+.his-form-subtitle {
+    font-size: 12px;
+    color: #64748b;
+    margin: 0 0 14px;
+    text-align: center;
+}
+
+.his-register-box .his-form-subtitle {
+    margin: 0 0 8px;
+}
+
+/* Input Groups */
+.his-input-group {
+    position: relative;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+}
+
+.his-register-box .his-input-group {
+    margin-bottom: 7px;
+}
+
+.his-register-box .his-input-field {
+    height: 36px;
+    font-size: 12.5px;
+    border-radius: 10px;
+}
+
+.his-register-box input[type="date"].his-input-field {
+    font-family: inherit;
+    font-size: 12.5px;
+}
+
+.his-register-box .his-btn-solid {
+    height: 40px;
+    font-size: 14px;
+    border-radius: 10px;
+    margin-top: 2px;
+}
+
+.his-input-icon {
+    position: absolute;
+    left: 14px;
+    color: #64748b;
+    display: flex;
+    align-items: center;
+    pointer-events: none;
+    transition: color 0.2s;
+}
+
+.his-input-field {
+    width: 100%;
+    height: 46px;
+    padding: 0 14px 0 42px;
+    background: #f8fafc;
+    border: 1.5px solid #e2e8f0;
+    border-radius: 12px;
+    font-size: 13.5px;
+    color: #0f172a;
+    outline: none;
+    transition: all 0.2s ease;
+    box-sizing: border-box;
+}
+
+.his-input-field::placeholder {
+    color: #94a3b8;
+}
+
+.his-input-field:focus {
+    background: #ffffff;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3.5px rgba(2, 132, 199, 0.12);
+}
+
+.his-input-group:focus-within .his-input-icon {
+    color: var(--primary);
+}
+
+/* Trạng thái lỗi trực tiếp trên từng ô input (Sai ô nào hiện đỏ ô đó) */
+.his-input-group.his-input-error .his-input-field,
+.his-input-field.input-validation-error {
+    border-color: #ef4444 !important;
+    background: #fff5f5 !important;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.14) !important;
+}
+
+.his-input-group.his-input-error .his-input-icon {
+    color: #ef4444 !important;
+}
+
+.his-input-group.his-input-error {
+    animation: hisShake 0.35s ease;
+}
+
+@keyframes hisShake {
+    0%, 100% {
+        transform: translateX(0);
+    }
+    20%, 60% {
+        transform: translateX(-4px);
+    }
+    40%, 80% {
+        transform: translateX(4px);
+    }
+}
+
+.his-pass-toggle {
+    position: absolute;
+    right: 12px;
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    cursor: pointer;
+    padding: 6px;
+    display: flex;
+    align-items: center;
+    border-radius: 6px;
+    transition: color 0.2s;
+}
+
+.his-pass-toggle:hover {
+    color: #0f172a;
+}
+
+.his-field-error {
+    display: none;
+}
+
+.his-field-error:not(:empty) {
+    display: block;
+    color: #ef4444;
+    font-size: 11.5px;
+    font-weight: 500;
+    margin: -8px 0 10px 4px;
+    line-height: 1.3;
+}
+
+.his-register-box .his-field-error:not(:empty) {
+    display: block;
+    color: #ef4444;
+    font-size: 11px;
+    font-weight: 500;
+    margin: -4px 0 6px 4px;
+    line-height: 1.25;
+}
+
+/* Checkbox & Quên mật khẩu */
+.his-form-options {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 6px 0 24px;
+    font-size: 12.5px;
+    color: #475569;
+}
+
+.his-checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    user-select: none;
+    font-weight: 500;
+}
+
+.his-checkbox-label input {
+    accent-color: var(--primary);
+    width: 15px;
+    height: 15px;
+    cursor: pointer;
+}
+
+.his-forgot-link {
+    color: var(--primary);
+    font-weight: 600;
+    text-decoration: none;
+    transition: all 0.2s;
+}
+
+.his-forgot-link:hover {
+    color: var(--primary-hover);
+    text-decoration: underline;
+}
+
+/* Nút Submit chính */
+.his-btn-solid {
+    width: 100%;
+    height: 46px;
+    background: linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%);
+    color: #ffffff;
+    border: none;
+    border-radius: 12px;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(2, 132, 199, 0.35);
+    transition: all 0.2s ease;
+    margin-top: 4px;
+}
+
+.his-btn-solid:hover {
+    background: linear-gradient(135deg, var(--primary-hover) 0%, #075985 100%);
+    box-shadow: 0 6px 18px rgba(2, 132, 199, 0.45);
+    transform: translateY(-1px);
+}
+
+.his-btn-solid:active {
+    transform: translateY(0);
+}
+
+/* Lỗi tổng thể ModelState & Thông báo */
+@keyframes hisAlertIn {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.his-alert-error {
+    background: #fff5f5;
+    border: 1px solid #fee2e2;
+    border-left: 3.5px solid #ef4444;
+    color: #991b1b;
+    padding: 7px 10px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    margin-bottom: 8px;
+    line-height: 1.38;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    animation: hisAlertIn 0.25s ease;
+    box-shadow: 0 1px 3px rgba(239, 68, 68, 0.06);
+}
+
+.his-alert-error .his-alert-svg {
+    flex-shrink: 0;
+    color: #ef4444;
+    margin-top: 1px;
+}
+
+.his-alert-text {
+    flex: 1;
+    font-weight: 500;
+}
+
+.his-alert-close {
+    background: none;
+    border: none;
+    color: #f87171;
+    cursor: pointer;
+    font-size: 15px;
+    line-height: 1;
+    padding: 0 2px;
+    margin-left: 4px;
+    transition: color 0.15s;
+    flex-shrink: 0;
+}
+
+.his-alert-close:hover {
+    color: #b91c1c;
+}
+
+.his-alert-success {
+    background: #f0fdf4;
+    border: 1px solid #dcfce7;
+    border-left: 3.5px solid #10b981;
+    color: #166534;
+    padding: 7px 10px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    font-weight: 500;
+    margin-bottom: 8px;
+    line-height: 1.38;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    animation: hisAlertIn 0.25s ease;
+    box-shadow: 0 1px 3px rgba(16, 185, 129, 0.06);
+}
+
+.his-alert-success .his-alert-svg {
+    flex-shrink: 0;
+    color: #10b981;
+}
+
+.his-alert-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+}
+
+/* MODAL KHÔI PHỤC MẬT KHẨU */
+
+.his-step-desc {
+    font-size: 13px;
+    color: #475569;
+    line-height: 1.5;
+    margin: 0 0 16px;
+    text-align: center;
+}
+
+.his-alert-info {
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    color: var(--primary-hover, #005574);
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 12.5px;
+    margin-bottom: 12px;
+    line-height: 1.45;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    animation: hisAlertIn 0.3s ease;
+}
+
+.his-demo-badge {
+    background: #f8fafc;
+    border: 1px dashed var(--primary);
+    padding: 8px 12px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    color: #334155;
+    margin-bottom: 14px;
+    text-align: center;
+}
+
+/* KHỐI PANEL CHUYỂN ĐỘNG TRƯỢT MÀU XANH (TOGGLE BOX SLIDER) */
+.his-toggle-box {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 50%;
+    height: 100%;
+    background: linear-gradient(
+        135deg,
+        var(--cyan, #079bc9) 0%,
+        var(--primary, #006f98) 55%,
+        var(--primary-hover, #005574) 100%
+    );
+    /* Đường cong uốn lượn đặc trưng: mặc định cong lồi sang phải */
+    border-radius: 0 150px 150px 0;
+    z-index: 10;
+    overflow: hidden;
+    transition:
+        transform 0.65s cubic-bezier(0.65, 0, 0.35, 1),
+        border-radius 0.65s cubic-bezier(0.65, 0, 0.35, 1);
+    will-change: transform, border-radius;
+    box-shadow: 0 8px 25px rgba(2, 132, 199, 0.3);
+}
+
+/* Khi active: trượt mượt sang phải và đảo chiều đường cong sang trái */
+.his-slider-container.active .his-toggle-box {
+    transform: translateX(100%);
+    border-radius: 150px 0 0 150px;
+}
+
+/* Nội dung bên trong Toggle Box */
+.his-toggle-panel {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 22px;
+    text-align: center;
+    color: #ffffff;
+    box-sizing: border-box;
+    transition:
+        transform 0.65s cubic-bezier(0.65, 0, 0.35, 1),
+        opacity 0.55s ease;
+    will-change: transform, opacity;
+}
+
+/* Panel bên trái (hiển thị khi đang ở form Login) */
+.his-toggle-panel.his-toggle-left {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+}
+
+/* Panel bên phải (hiển thị khi đang ở form Register) */
+.his-toggle-panel.his-toggle-right {
+    transform: translateX(120%);
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* Trạng thái khi active */
+.his-slider-container.active .his-toggle-panel.his-toggle-left {
+    transform: translateX(-120%);
+    opacity: 0;
+    pointer-events: none;
+}
+
+.his-slider-container.active .his-toggle-panel.his-toggle-right {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+}
+
+/* Chi tiết đồ họa trong panel màu xanh */
+.his-toggle-logo {
+    width: 54px;
+    height: 54px;
+    object-fit: contain;
+    background: #ffffff;
+    border-radius: 14px;
+    padding: 4px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.22);
+    margin-bottom: 10px;
+}
+
+.his-toggle-title {
+    font-size: 21px;
+    font-weight: 800;
+    color: #ffffff;
+    margin: 0 0 4px;
+    letter-spacing: 0.3px;
+}
+
+.his-toggle-desc {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.9);
+    margin: 0 0 16px;
+    max-width: 230px;
+    line-height: 1.45;
+}
+
+/* Nút viền trắng bo tròn (Pill Outline Button) */
+.his-btn-outline {
+    background: transparent;
+    border: 2px solid #ffffff;
+    color: #ffffff;
+    border-radius: 24px;
+    padding: 8px 28px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    cursor: pointer;
+    transition: all 0.25s ease;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.his-btn-outline:hover {
+    background: #ffffff;
+    color: var(--primary);
+    transform: translateY(-2px);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+}
+
+.his-btn-outline:active {
+    transform: translateY(0);
+}
+
+/* Chuyển đổi trên màn hình nhỏ / điện thoại */
+.his-mobile-switch {
+    display: none;
+    margin-top: 16px;
+    text-align: center;
+    font-size: 12.5px;
+    color: #64748b;
+}
+
+.his-mobile-switch a {
+    color: var(--primary);
+    font-weight: 700;
+    text-decoration: none;
+}
+
+/* Nút Về Trang Chủ ở góc */
+.his-back-home {
+    position: fixed;
+    top: 22px;
+    left: 24px;
+    z-index: 100;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    background: rgba(255, 255, 255, 0.9);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: #1e293b;
+    font-weight: 700;
+    font-size: 13.5px;
+    text-decoration: none;
+    border-radius: 999px;
+    border: 1px solid rgba(226, 232, 240, 0.9);
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.08);
+    transition: all 0.2s ease;
+}
+
+.his-back-home:hover {
+    background: #ffffff;
+    color: var(--primary);
+    transform: translateY(-2px);
+    box-shadow: 0 6px 20px rgba(2, 132, 199, 0.16);
+}
+
+.his-back-home svg {
+    transition: transform 0.2s ease;
+}
+
+.his-back-home:hover svg {
+    transform: translateX(-3px);
+}
+
+.auth-register-alert {
+    display: none !important;
+}
+
+.auth-hidden {
+    display: none;
+}
+
+.auth-link-medium {
+    font-weight: 600;
+}
+
+.auth-link-strong {
+    font-weight: 700;
+}
+
+.his-slider-container.active {
+    height: 500px;
+    min-height: 500px;
+}
+
+/* CIRCULAR SPINNER & LOADING OVERLAY (VÒNG XOAY ĐANG TẢI) */
+@keyframes hisSpin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.his-spinner-inline {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    border-top-color: #ffffff;
+    border-radius: 50%;
+    animation: hisSpin 0.75s linear infinite;
+    margin-right: 8px;
+    vertical-align: middle;
+    box-sizing: border-box;
+}
+
+.his-btn-solid.his-btn-loading {
+    pointer-events: none;
+    opacity: 0.92;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.his-spinner-circle {
+    width: 46px;
+    height: 46px;
+    border: 3.5px solid rgba(7, 155, 201, 0.16);
+    border-top-color: var(--cyan, #079bc9);
+    border-right-color: var(--primary, #006f98);
+    border-radius: 50%;
+    animation: hisSpin 0.8s cubic-bezier(0.5, 0.1, 0.5, 0.9) infinite;
+    margin: 0 auto 14px;
+    box-sizing: border-box;
+}
+
+.his-loading-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    border-radius: 24px;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+    pointer-events: none;
+}
+
+.his-loading-overlay.active {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.his-loading-content {
+    text-align: center;
+    padding: 24px;
+    animation: hisAlertIn 0.3s ease;
+}
+
+.his-loading-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #0f172a;
+    margin-bottom: 4px;
+}
+
+.his-loading-subtitle {
+    font-size: 13px;
+    color: #64748b;
+}
+
+/* TOAST NOTIFICATIONS (THÔNG BÁO NỔI HIỆN ĐẠI) */
+.his-toast-container {
+    position: fixed;
+    top: 24px;
+    right: 24px;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    pointer-events: none;
+    max-width: 380px;
+}
+
+@keyframes hisToastIn {
+    from {
+        opacity: 0;
+        transform: translateY(-16px) scale(0.96);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+.his-toast {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(0, 0, 0, 0.05);
+    font-size: 13.5px;
+    line-height: 1.4;
+    color: #1e293b;
+    animation: hisToastIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.his-toast.his-toast-hiding {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.95);
+}
+
+.his-toast-icon {
+    flex-shrink: 0;
+}
+
+.his-toast-success {
+    border-left: 4px solid #10b981;
+}
+
+.his-toast-success .his-toast-icon {
+    color: #10b981;
+}
+
+.his-toast-error {
+    border-left: 4px solid #ef4444;
+}
+
+.his-toast-error .his-toast-icon {
+    color: #ef4444;
+}
+
+.his-toast-info {
+    border-left: 4px solid var(--primary, #006f98);
+}
+
+.his-toast-info .his-toast-icon {
+    color: var(--primary, #006f98);
+}
+
+.his-toast-msg {
+    flex: 1;
+    font-weight: 500;
+}
+
+.his-toast-close {
+    background: none;
+    border: none;
+    color: #94a3b8;
+    cursor: pointer;
+    font-size: 18px;
+    padding: 0 4px;
+    line-height: 1;
+    transition: color 0.2s;
+}
+
+.his-toast-close:hover {
+    color: #334155;
+}
