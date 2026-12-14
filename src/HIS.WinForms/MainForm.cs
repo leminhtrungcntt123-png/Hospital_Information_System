@@ -439,6 +439,11 @@ public partial class MainForm : Form
     private void ApplyPermissions()
     {
         bool isAdmin = _session?.IsAdmin ?? false;
+        if (isAdmin)
+        {
+            EnsureAdminClassicShell();
+            return;
+        }
 
         bool canDashboard = CanAccess(RolePermissions.Dashboard);
         bool canReception = CanAccess(RolePermissions.Reception);
@@ -472,6 +477,12 @@ public partial class MainForm : Form
 
     private void NavigateDefaultLandingPage()
     {
+        if (_session?.IsAdmin == true)
+        {
+            NavigateAdminDefault();
+            return;
+        }
+
         if (_session?.IsCashierAccount == true && CanAccess(RolePermissions.Cashier))
         {
             btnNavPharmacy.PerformClick();
