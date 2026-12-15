@@ -351,12 +351,9 @@ public partial class MainForm : Form
 
     private void ShowStaffPage()
     {
-        if (!EnsureAccess(RolePermissions.Staff) || _serviceProvider == null || _session == null) return;
+        if (!EnsureAccess(RolePermissions.Staff) || _serviceProvider == null) return;
         SetActiveNav(null);
-        ShowPage(new StaffPage(
-            _serviceProvider.GetRequiredService<IStaffService>(),
-            _serviceProvider.GetRequiredService<IDepartmentService>(),
-            _session));
+        ShowPage(new StaffPage(_serviceProvider.GetRequiredService<IStaffService>()));
     }
 
     private void ShowDepartmentPage()
@@ -482,6 +479,11 @@ public partial class MainForm : Form
     private void ApplyPermissions()
     {
         bool isAdmin = _session?.IsAdmin ?? false;
+        if (isAdmin)
+        {
+            EnsureAdminClassicShell();
+            return;
+        }
 
         bool canDashboard = CanAccess(RolePermissions.Dashboard);
         bool canReception = CanAccess(RolePermissions.Reception);
@@ -515,6 +517,12 @@ public partial class MainForm : Form
 
     private void NavigateDefaultLandingPage()
     {
+        if (_session?.IsAdmin == true)
+        {
+            NavigateAdminDefault();
+            return;
+        }
+
         if (_session?.IsCashierAccount == true && CanAccess(RolePermissions.Cashier))
         {
             btnNavPharmacy.PerformClick();

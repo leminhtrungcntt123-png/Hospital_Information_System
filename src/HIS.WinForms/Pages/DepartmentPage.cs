@@ -1,159 +1,265 @@
-using System.Drawing;
-using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
-using HIS.WinForms.Controls;
-using HIS.WinForms.Dialogs;
+using HIS.WinForms.Pages.AdminClassic;
+using System.Windows.Forms;
 
 namespace HIS.WinForms.Pages;
 
-public sealed class DepartmentPage : UserControl
+public partial class DepartmentPage : UserControl
 {
-    private readonly IDepartmentService _departmentService;
-    private readonly DataGridView _grid;
-    private readonly Label _lblStatus;
+    private readonly IDepartmentService _departmentService = null!;
+
+    private ClassicPageShell _shell = null!;
+    private TextBox _txtSearch = null!;
+    private TextBox _txtEditName = null!;
+    private TextBox _txtEditDescription = null!;
+    private IReadOnlyList<DepartmentListItemDto> _allDepartments = Array.Empty<DepartmentListItemDto>();
+    private bool _isLoading;
+
+    public DepartmentPage() : this(null!) { }
 
     public DepartmentPage(IDepartmentService departmentService)
     {
         _departmentService = departmentService;
+        BuildClassicLayout();
+        Load += DepartmentPage_Load;
+    }
 
+    private void BuildClassicLayout()
+    {
         Dock = DockStyle.Fill;
-        BackColor = Theme.Canvas;
-        Padding = new Padding(24, 18, 24, 16);
+        _shell = new ClassicPageShell(
+            "Khoa chuyên môn",
+            "Danh sách khoa và phòng đang quản lý trong bệnh viện.");
+        _shell.SetSectionTitles("Bảng điều khiển", "Tìm kiếm khoa", "Danh sách khoa chuyên môn");
 
-        var header = UiHelpers.CreatePageHeader(
-            "Quản lý Khoa & Chuyên khoa",
-            "Danh sách chuyên khoa trong bệnh viện (dùng cho Bác sĩ, Phòng khám và Điều phối lịch trực).");
-
-        var toolbar = new FlowLayoutPanel
+        _txtSearch = new TextBox
         {
-            Dock = DockStyle.Top,
-            Height = 46,
-            BackColor = Theme.Canvas,
-            Padding = new Padding(0, 6, 0, 6),
-            WrapContents = false
+            Width = 280,
+            Margin = new Padding(4),
+            Font = UiHelper.BodyFont,
+            PlaceholderText = "Tìm tên khoa, mô tả..."
         };
+        _txtSearch.TextChanged += (_, _) => ApplyFilter();
+        _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Từ khóa:"));
+        _shell.FilterPanel.Controls.Add(_txtSearch);
 
-        var btnAdd = UiHelpers.CreateButton("+ Thêm khoa", Theme.Blue, Color.White, 120, 32);
-        var btnEdit = UiHelpers.CreateButton("Sửa khoa", Theme.Surface, Theme.Navy, 105, 32);
-        var btnDelete = UiHelpers.CreateButton("Xóa khoa", Theme.Red, Color.White, 105, 32);
-        var btnRefresh = UiHelpers.CreateButton("Làm mới", Theme.Surface, Theme.Navy, 95, 32);
+        _addButton = ClassicPageShell.CreateClassicButton("Thêm", 95, ClassicButtonVariant.Primary, AppIcons.Act_Add);
+        _editButton = ClassicPageShell.CreateClassicButton("Sửa", 95, ClassicButtonVariant.Primary, AppIcons.Act_Edit);
+        _deleteButton = ClassicPageShell.CreateClassicButton("Xóa", 95, ClassicButtonVariant.Danger, AppIcons.Act_Delete);
+        _refreshButton = ClassicPageShell.CreateClassicButton("Làm mới", 110, ClassicButtonVariant.Default, AppIcons.Act_Refresh);
+        var exportButton = ClassicPageShell.CreateClassicButton("Xuất Excel", 130, ClassicButtonVariant.Success, AppIcons.Act_Export);
 
-        btnAdd.Click += async (_, _) => await OnAddAsync();
-        btnEdit.Click += async (_, _) => await OnEditAsync();
-        btnDelete.Click += async (_, _) => await OnDeleteAsync();
-        btnRefresh.Click += async (_, _) => await LoadAsync();
+        _addButton.Click += AddButton_Click;
+        _editButton.Click += EditButton_Click;
+        _deleteButton.Click += DeleteButton_Click;
+        _refreshButton.Click += RefreshButton_Click;
+        exportButton.Click += (_, _) => UiHelper.ExportGridToCsv(_departmentsGrid, "khoa-chuyen-mon", this);
+        _shell.ToolbarPanel.Controls.AddRange(new Control[] { _addButton, _editButton, _deleteButton, _refreshButton, exportButton });
 
-        toolbar.Controls.AddRange([btnAdd, btnEdit, btnDelete, btnRefresh]);
-
-        _grid = UiHelpers.CreateGrid();
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Id", HeaderText = "Mã", FillWeight = 25 });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Name", HeaderText = "Tên chuyên khoa", FillWeight = 90 });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Description", HeaderText = "Mô tả", FillWeight = 160 });
-
-        var statusPanel = new Panel { Dock = DockStyle.Bottom, Height = 28, BackColor = Theme.Canvas };
-        _lblStatus = new Label
+        _departmentsGrid = _shell.Grid;
+        _departmentsGrid.AutoGenerateColumns = false;
+        _departmentsGrid.Columns.AddRange(new DataGridViewColumn[]
         {
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Font = new Font("Segoe UI", 8.5F),
-            ForeColor = Theme.Muted,
-            Text = "Đang tải..."
+            new DataGridViewTextBoxColumn { Name = "colId", DataPropertyName = "Id", HeaderText = "Mã khoa", ReadOnly = true },
+            new DataGridViewTextBoxColumn { Name = "colName", DataPropertyName = "Name", HeaderText = "Tên khoa", ReadOnly = true },
+            new DataGridViewTextBoxColumn { Name = "colDescription", DataPropertyName = "Description", HeaderText = "Mô tả", ReadOnly = true }
+        });
+
+        _statusLabel = _shell.ConnectionStatusLabel;
+
+        _txtEditName = new TextBox { PlaceholderText = "Nhập tên khoa chuyên môn..." };
+        _txtEditDescription = new TextBox
+        {
+            Multiline = true,
+            ScrollBars = ScrollBars.Vertical,
+            Height = 62,
+            PlaceholderText = "Nhập mô tả khoa..."
         };
-        statusPanel.Controls.Add(_lblStatus);
+        _shell.SetInlineEditor("Thông tin khoa chuyên môn", ClassicPageShell.CreateInlineEditorGrid(
+            ("Tên khoa:", _txtEditName),
+            ("Mô tả:", _txtEditDescription)));
 
-        Controls.Add(_grid);
-        Controls.Add(statusPanel);
-        Controls.Add(toolbar);
-        Controls.Add(header);
-
-        Load += async (_, _) => await LoadAsync();
+        _departmentsGrid.SelectionChanged += (_, _) => PopulateEditorFromSelection();
+        Controls.Add(_shell);
     }
 
-    private async Task LoadAsync()
+    private async void DepartmentPage_Load(object? sender, EventArgs e)
     {
+        if (!DesignMode && _departmentService != null)
+        {
+            await LoadDepartmentsAsync();
+        }
+    }
+
+    private async void AddButton_Click(object? sender, EventArgs e) => await OnAddDepartmentAsync();
+    private async void EditButton_Click(object? sender, EventArgs e) => await OnEditDepartmentAsync();
+    private async void DeleteButton_Click(object? sender, EventArgs e) => await OnDeleteDepartmentAsync();
+    private async void RefreshButton_Click(object? sender, EventArgs e)
+    {
+        _txtEditName.Clear();
+        _txtEditDescription.Clear();
+        await LoadDepartmentsAsync();
+    }
+
+    private void PopulateEditorFromSelection()
+    {
+        if (_shell.IsSelectionSuppressed || _departmentsGrid.SelectedRows.Count == 0) return;
+        var d = GetSelectedDepartment();
+        if (d == null) return;
+        _txtEditName.Text = d.Name;
+        _txtEditDescription.Text = d.Description ?? string.Empty;
+    }
+
+    private DepartmentListItemDto? GetSelectedDepartment() =>
+        ClassicPageShell.GetSelectedRow<DepartmentListItemDto>(_departmentsGrid);
+
+    private async Task OnAddDepartmentAsync()
+    {
+        var name = _txtEditName.Text.Trim();
+        var desc = _txtEditDescription.Text.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            MessageBox.Show(this, "Vui lòng nhập Tên khoa ở khung thông tin phía trên.", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _txtEditName.Focus();
+            return;
+        }
         try
         {
-            var items = await _departmentService.GetDepartmentsAsync();
-            _grid.Rows.Clear();
-            foreach (var d in items)
+            await _departmentService.CreateDepartmentAsync(name, desc);
+            _statusLabel.Text = $"Đã thêm khoa/phòng '{name}' thành công.";
+            _statusLabel.ForeColor = Theme.Green;
+            _txtEditName.Clear();
+            _txtEditDescription.Clear();
+            await LoadDepartmentsAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Lỗi thêm khoa/phòng", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private async Task OnEditDepartmentAsync()
+    {
+        var selected = GetSelectedDepartment();
+        if (selected == null)
+        {
+            MessageBox.Show("Vui lòng chọn một khoa/phòng để sửa.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        var name = _txtEditName.Text.Trim();
+        var desc = _txtEditDescription.Text.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            MessageBox.Show(this, "Vui lòng nhập Tên khoa.", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _txtEditName.Focus();
+            return;
+        }
+        try
+        {
+            await _departmentService.UpdateDepartmentAsync(selected.Id, name, desc);
+            _statusLabel.Text = $"Đã cập nhật khoa/phòng '{name}' thành công.";
+            _statusLabel.ForeColor = Theme.Green;
+            await LoadDepartmentsAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Lỗi cập nhật", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private async Task OnDeleteDepartmentAsync()
+    {
+        var selected = GetSelectedDepartment();
+        if (selected == null)
+        {
+            MessageBox.Show("Vui lòng chọn một khoa/phòng để xóa.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            $"Bạn có chắc chắn muốn xóa khoa/phòng '{selected.Name}' (Mã: {selected.Id}) không?",
+            "Xác nhận xóa",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+
+        if (confirm == DialogResult.Yes)
+        {
+            try
             {
-                int idx = _grid.Rows.Add(d.Id, d.Name, d.Description);
-                _grid.Rows[idx].Tag = d;
+                await _departmentService.DeleteDepartmentAsync(selected.Id);
+                _statusLabel.Text = $"Đã xóa khoa/phòng '{selected.Name}' thành công.";
+                _statusLabel.ForeColor = Theme.Green;
+                await LoadDepartmentsAsync();
             }
-            _lblStatus.Text = $"Đã tải {items.Count} chuyên khoa.";
-            _lblStatus.ForeColor = Theme.Green;
-        }
-        catch (Exception ex)
-        {
-            _lblStatus.Text = $"Lỗi tải khoa: {ex.Message}";
-            _lblStatus.ForeColor = Theme.Red;
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Không thể xóa khoa/phòng", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
     }
 
-    private DepartmentListItemDto? GetSelected() => _grid.CurrentRow?.Tag as DepartmentListItemDto;
-
-    private async Task OnAddAsync()
+    private async Task LoadDepartmentsAsync()
     {
-        using var dlg = new DepartmentEditDialog();
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        if (_isLoading || IsDisposed || Disposing) return;
+        _isLoading = true;
+        SetButtonsEnabled(false);
+        Cursor = Cursors.WaitCursor;
+        _statusLabel.ForeColor = ThemeColors.MutedText;
+        _statusLabel.Text = "Đang tải dữ liệu...";
 
         try
         {
-            await _departmentService.CreateDepartmentAsync(dlg.DepartmentName, dlg.Description);
-            await LoadAsync();
+            _allDepartments = await _departmentService.GetDepartmentsAsync();
+            if (IsDisposed || Disposing) return;
+            _shell.BindWithoutSelection(ApplyFilter, () =>
+            {
+                _txtEditName.Clear();
+                _txtEditDescription.Clear();
+            });
+            _statusLabel.Text = $"Đã tải {_allDepartments.Count} khoa/phòng lúc {DateTime.Now:HH:mm:ss}.";
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Lỗi thêm khoa", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (IsDisposed || Disposing) return;
+            _statusLabel.Text = $"Lỗi tải danh sách khoa/phòng: {ex.Message}";
+            _statusLabel.ForeColor = Theme.Red;
+
+            MessageBox.Show(
+                this,
+                $"Không thể tải danh sách khoa/phòng từ cơ sở dữ liệu.\n\nChi tiết: {ex.Message}",
+                "Lỗi kết nối dữ liệu",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _isLoading = false;
+            if (!IsDisposed && !Disposing)
+            {
+                SetButtonsEnabled(true);
+                Cursor = Cursors.Default;
+            }
         }
     }
 
-    private async Task OnEditAsync()
+    private void ApplyFilter()
     {
-        var selected = GetSelected();
-        if (selected == null)
-        {
-            MessageBox.Show(this, "Vui lòng chọn chuyên khoa cần sửa.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        using var dlg = new DepartmentEditDialog(selected.Name, selected.Description, isEdit: true);
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-
-        try
-        {
-            await _departmentService.UpdateDepartmentAsync(selected.Id, dlg.DepartmentName, dlg.Description);
-            await LoadAsync();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Lỗi cập nhật khoa", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
+        var kw = _txtSearch.Text.Trim();
+        var filtered = string.IsNullOrEmpty(kw)
+            ? _allDepartments.ToList()
+            : _allDepartments.Where(d =>
+                d.Name.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
+                (d.Description != null && d.Description.Contains(kw, StringComparison.OrdinalIgnoreCase))).ToList();
+        _departmentsGrid.DataSource = filtered;
+        _shell.RecordCountLabel.Text = $"Tổng số: {filtered.Count} khoa/phòng";
     }
 
-    private async Task OnDeleteAsync()
+    private void SetButtonsEnabled(bool enabled)
     {
-        var selected = GetSelected();
-        if (selected == null)
-        {
-            MessageBox.Show(this, "Vui lòng chọn chuyên khoa cần xóa.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        if (MessageBox.Show(this, $"Xóa khoa '{selected.Name}'?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-        {
-            return;
-        }
-
-        try
-        {
-            await _departmentService.DeleteDepartmentAsync(selected.Id);
-            await LoadAsync();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Không thể xóa khoa", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
+        _addButton.Enabled = enabled;
+        _editButton.Enabled = enabled;
+        _deleteButton.Enabled = enabled;
+        _refreshButton.Enabled = enabled;
     }
 }
