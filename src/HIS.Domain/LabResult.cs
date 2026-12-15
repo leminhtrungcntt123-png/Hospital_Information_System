@@ -5,6 +5,7 @@ public class LabResult
     public int Id { get; set; }
     public int OrderId { get; set; }
     public string? Result { get; set; }
+    public string? ResultFilePath { get; set; }
     public int? PerformedBy { get; set; }
     public DateTime RecordedAt { get; set; }
 

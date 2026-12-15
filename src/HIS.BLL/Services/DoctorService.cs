@@ -295,11 +295,11 @@ public class DoctorService : IDoctorService
         return record.Id;
     }
 
-    public async Task<Result> SaveLabResultAsync(int doctorAccountId, int labOrderId, string resultText, CancellationToken cancellationToken = default)
+    public async Task<Result> SaveLabResultAsync(int doctorAccountId, int labOrderId, string resultText, string? resultFilePath = null, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(resultText))
+        if (string.IsNullOrWhiteSpace(resultText) && string.IsNullOrWhiteSpace(resultFilePath))
         {
-            return Result.Failure("Validation", "Vui lòng nhập nội dung kết quả cận lâm sàng.");
+            return Result.Failure("Validation", "Vui lòng nhập nội dung hoặc đính kèm tệp kết quả cận lâm sàng.");
         }
 
         var doctor = await _context.Doctors.AsNoTracking().FirstOrDefaultAsync(d => d.AccountId == doctorAccountId, cancellationToken);
@@ -328,19 +328,23 @@ public class DoctorService : IDoctorService
         }
 
         var now = _timeProvider.GetLocalNow().DateTime;
+        var cleanResult = string.IsNullOrWhiteSpace(resultText) ? string.Empty : resultText.Trim();
+        var cleanFilePath = TruncateText(resultFilePath, 500);
         if (labOrder.LabResult == null)
         {
             _context.LabResults.Add(new LabResult
             {
                 OrderId = labOrder.Id,
-                Result = resultText.Trim(),
+                Result = cleanResult,
+                ResultFilePath = cleanFilePath,
                 PerformedBy = doctorAccountId,
                 RecordedAt = now
             });
         }
         else
         {
-            labOrder.LabResult.Result = resultText.Trim();
+            labOrder.LabResult.Result = cleanResult;
+            labOrder.LabResult.ResultFilePath = cleanFilePath ?? labOrder.LabResult.ResultFilePath;
             labOrder.LabResult.PerformedBy = doctorAccountId;
             labOrder.LabResult.RecordedAt = now;
         }
@@ -694,5 +698,69 @@ public class DoctorService : IDoctorService
 
         var trimmed = value.Trim();
         return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
+    }
+
+    // Lấy danh sách chỉ định cận lâm sàng của bác sĩ
+    public async Task<IReadOnlyList<DoctorLabOrderDto>> GetLabOrdersAsync(
+        int doctorId,
+        LabOrderStatus? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.LabOrders
+            .AsNoTracking()
+            .Where(o => o.MedicalRecord.DoctorId == doctorId);
+
+        if (status.HasValue)
+        {
+            query = query.Where(o => o.Status == status.Value);
+        }
+
+        return await query
+            .OrderByDescending(o => o.CreatedAt)
+            .Select(o => new DoctorLabOrderDto(
+                o.Id,
+                o.MedicalRecordId,
+                o.MedicalRecord.AppointmentId,
+                o.MedicalRecord.Appointment.AppointmentCode,
+                o.MedicalRecord.Appointment.PatientId,
+                o.MedicalRecord.Appointment.Patient.FullName,
+                o.ServiceId,
+                o.Service.Name,
+                o.Service.Price,
+                o.Note,
+                o.Status,
+                o.LabResult != null ? o.LabResult.Result : null,
+                o.LabResult != null ? o.LabResult.ResultFilePath : null,
+                o.CreatedAt,
+                o.LabResult != null ? o.LabResult.RecordedAt : null,
+                o.MedicalRecord.PrimaryDiagnosisCode,
+                o.MedicalRecord.PrimaryDiagnosisDesc,
+                o.MedicalRecord.Conclusion))
+            .ToListAsync(cancellationToken);
+    }
+
+    // Lấy danh sách hồ sơ bệnh án đã hoàn tất của bác sĩ
+    public async Task<IReadOnlyList<DoctorCompletedRecordDto>> GetCompletedMedicalRecordsAsync(
+        int doctorId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.MedicalRecords
+            .AsNoTracking()
+            .Where(r => r.DoctorId == doctorId && r.Appointment.StatusId == (int)AppointmentStatusId.Completed)
+            .OrderByDescending(r => r.UpdatedAt)
+            .Select(r => new DoctorCompletedRecordDto(
+                r.Id,
+                r.AppointmentId,
+                r.Appointment.AppointmentCode,
+                r.Appointment.Patient.FullName,
+                r.Symptoms,
+                r.ClinicalExamination,
+                r.PrimaryDiagnosisCode,
+                r.PrimaryDiagnosisDesc,
+                r.SecondaryDiagnosis,
+                r.Conclusion,
+                r.CreatedAt,
+                r.UpdatedAt))
+            .ToListAsync(cancellationToken);
     }
 }

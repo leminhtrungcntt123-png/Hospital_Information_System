@@ -15,4 +15,13 @@ public interface IScheduleChangeService
     Task<ScheduleDecisionResult> ReviewAsync(int actorId, ScheduleDecisionRequest request, CancellationToken ct = default);
 
     Task<Result> ProcessDoctorLeaveAsync(int doctorId, DateOnly date, string? shift, int? replacementDoctorId, CancellationToken ct = default);
+
+    Task<Result<int>> CreateExceptionAsync(
+        int doctorAccountId,
+        DateOnly date,
+        HIS.Domain.ExamShift? shift,
+        HIS.Domain.ScheduleExceptionType type,
+        string reason,
+        int? replacementDoctorId = null,
+        CancellationToken ct = default);
 }

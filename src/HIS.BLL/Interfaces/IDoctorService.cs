@@ -22,8 +22,14 @@ public interface IDoctorService
     Task<int> CreateMedicalRecordAsync(CreateMedicalRecordRequest request, CancellationToken cancellationToken = default);
 
     // Cập nhật kết quả cận lâm sàng cho chỉ định
-    Task<Result> SaveLabResultAsync(int doctorAccountId, int labOrderId, string resultText, CancellationToken cancellationToken = default);
+    Task<Result> SaveLabResultAsync(int doctorAccountId, int labOrderId, string resultText, string? resultFilePath = null, CancellationToken cancellationToken = default);
 
     // Chẩn đoán tiếp, kê đơn và hoàn tất ca khám sau khi có kết quả cận lâm sàng
     Task<Result> CompleteRecordAfterLabsAsync(CompleteRecordAfterLabsRequest request, CancellationToken cancellationToken = default);
+
+    // Lấy danh sách chỉ định cận lâm sàng của bác sĩ
+    Task<IReadOnlyList<DoctorLabOrderDto>> GetLabOrdersAsync(int doctorId, LabOrderStatus? status = null, CancellationToken cancellationToken = default);
+
+    // Lấy danh sách hồ sơ bệnh án đã hoàn tất của bác sĩ
+    Task<IReadOnlyList<DoctorCompletedRecordDto>> GetCompletedMedicalRecordsAsync(int doctorId, CancellationToken cancellationToken = default);
 }

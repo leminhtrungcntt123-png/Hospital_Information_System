@@ -10,6 +10,50 @@ public partial class ScheduleChangeService(
     TimeProvider clock,
     INotificationService? notificationService = null) : IScheduleChangeService
 {
+    public async Task<Result<int>> CreateExceptionAsync(
+        int doctorAccountId,
+        DateOnly date,
+        ExamShift? shift,
+        ScheduleExceptionType type,
+        string reason,
+        int? replacementDoctorId = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            return Result.Failure<int>("VALIDATION", "Vui lòng nhập lý do xin nghỉ / đổi ca.");
+
+        var doctor = await db.Doctors.AsNoTracking().FirstOrDefaultAsync(d => d.AccountId == doctorAccountId, ct);
+        if (doctor == null)
+            return Result.Failure<int>("NOT_FOUND", "Không tìm thấy hồ sơ bác sĩ của tài khoản.");
+
+        if (replacementDoctorId.HasValue)
+        {
+            if (replacementDoctorId.Value == doctor.Id)
+                return Result.Failure<int>("VALIDATION", "Bác sĩ thay thế không được trùng với bác sĩ xin nghỉ.");
+
+            var repExists = await db.Doctors.AsNoTracking()
+                .AnyAsync(d => d.Id == replacementDoctorId.Value && d.DepartmentId == doctor.DepartmentId, ct);
+            if (!repExists)
+                return Result.Failure<int>("VALIDATION", "Bác sĩ thay thế phải thuộc cùng chuyên khoa.");
+        }
+
+        var entity = new ScheduleException
+        {
+            DoctorId = doctor.Id,
+            Date = date,
+            Shift = shift,
+            Type = type,
+            ReplacementDoctorId = replacementDoctorId,
+            Reason = reason.Trim(),
+            Status = ScheduleExceptionStatus.Pending,
+            CreatedAt = clock.GetLocalNow().DateTime
+        };
+
+        db.ScheduleExceptions.Add(entity);
+        await db.SaveChangesAsync(ct);
+        return Result.Success(entity.Id);
+    }
+
     public async Task<Result> ProcessDoctorLeaveAsync(int doctorId, DateOnly date, string? shift, int? replacementDoctorId, CancellationToken ct = default)
     {
         if (doctorId <= 0)

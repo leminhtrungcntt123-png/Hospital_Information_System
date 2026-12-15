@@ -79,3 +79,37 @@ public sealed class CompleteRecordAfterLabsRequest
     public bool ReplaceExistingPrescriptions { get; set; }
     public List<CreatePrescriptionItemDto> PrescriptionItems { get; set; } = [];
 }
+
+public record DoctorLabOrderDto(
+    int LabOrderId,
+    int MedicalRecordId,
+    int AppointmentId,
+    string AppointmentCode,
+    int PatientId,
+    string PatientName,
+    int ServiceId,
+    string ServiceName,
+    decimal ServicePrice,
+    string? Note,
+    HIS.Domain.LabOrderStatus Status,
+    string? ResultText,
+    string? ResultFilePath,
+    DateTime CreatedAt,
+    DateTime? RecordedAt,
+    string? PrimaryDiagnosisCode,
+    string? PrimaryDiagnosisDesc,
+    string? Conclusion);
+
+public record DoctorCompletedRecordDto(
+    int RecordId,
+    int AppointmentId,
+    string AppointmentCode,
+    string PatientName,
+    string? Symptoms,
+    string? ClinicalExamination,
+    string? PrimaryDiagnosisCode,
+    string? PrimaryDiagnosisDesc,
+    string? SecondaryDiagnosis,
+    string? Conclusion,
+    DateTime CreatedAt,
+    DateTime UpdatedAt);
