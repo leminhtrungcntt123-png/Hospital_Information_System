@@ -78,7 +78,9 @@ public partial class MainForm
         _adminTopNavPanel!.SendToBack();
         workspacePanel.BringToFront();
 
-        _adminGroups = AdminNavigation.BuildGroups(_session, _serviceProvider);
+        _adminGroups = (_session?.IsAdmin ?? false)
+            ? AdminNavigation.BuildGroups(_session, _serviceProvider)
+            : BuildRoleNavGroups();
 
         RenderTopNavButtons();
         _ = RefreshDatabaseStatusAsync();
@@ -272,7 +274,14 @@ public partial class MainForm
         return false;
     }
 
-    private IReadOnlyList<AdminNavGroup> BuildRoleNavGroups() => Array.Empty<AdminNavGroup>();
+    private IReadOnlyList<AdminNavGroup> BuildRoleNavGroups()
+    {
+        if (string.Equals(_session?.RoleCode?.Trim(), RolePermissions.DepartmentHeadRole, StringComparison.OrdinalIgnoreCase))
+        {
+            return DepartmentHeadNavigation.BuildGroups(_session, _serviceProvider);
+        }
+        return Array.Empty<AdminNavGroup>();
+    }
 
     private void RenderAllSidebarGroups()
     {
@@ -289,10 +298,10 @@ public partial class MainForm
         int maxTextWidth = 0;
         foreach (AdminNavGroup g in _adminGroups)
         {
-            maxTextWidth = Math.Max(maxTextWidth, TextRenderer.MeasureText(g.Title, UiHelper.SidebarGroupFont).Width + 68);
+            maxTextWidth = Math.Max(maxTextWidth, TextRenderer.MeasureText(g.Title, UiHelper.SidebarGroupFont).Width + 84);
             foreach (AdminNavItem item in g.Items)
             {
-                maxTextWidth = Math.Max(maxTextWidth, TextRenderer.MeasureText(item.Title, UiHelper.SidebarItemBoldFont).Width + 56);
+                maxTextWidth = Math.Max(maxTextWidth, TextRenderer.MeasureText(item.Title, UiHelper.SidebarItemBoldFont).Width + 84);
             }
         }
         if (_adminSidebarPanel != null)

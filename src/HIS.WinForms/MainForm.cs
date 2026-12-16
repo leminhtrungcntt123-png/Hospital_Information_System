@@ -439,7 +439,8 @@ public partial class MainForm : Form
     private void ApplyPermissions()
     {
         bool isAdmin = _session?.IsAdmin ?? false;
-        if (isAdmin)
+        bool isDepartmentHead = string.Equals(_session?.RoleCode?.Trim(), RolePermissions.DepartmentHeadRole, StringComparison.OrdinalIgnoreCase);
+        if (isAdmin || isDepartmentHead)
         {
             EnsureAdminClassicShell();
             return;
@@ -477,7 +478,8 @@ public partial class MainForm : Form
 
     private void NavigateDefaultLandingPage()
     {
-        if (_session?.IsAdmin == true)
+        if (_session?.IsAdmin == true
+            || string.Equals(_session?.RoleCode?.Trim(), RolePermissions.DepartmentHeadRole, StringComparison.OrdinalIgnoreCase))
         {
             NavigateAdminDefault();
             return;

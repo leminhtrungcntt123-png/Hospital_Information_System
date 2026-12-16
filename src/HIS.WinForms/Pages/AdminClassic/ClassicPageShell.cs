@@ -52,7 +52,7 @@ public class ClassicPageShell : UserControl
         BackColor = ThemeColors.ContentBackground;
         ForeColor = ThemeColors.Text;
         Font = ClassicThemeHelper.BodyFont;
-        Padding = new Padding(4);
+        Padding = new Padding(8);
 
         _root = new TableLayoutPanel
         {
@@ -103,7 +103,7 @@ public class ClassicPageShell : UserControl
             AutoSize = false,
             Height = 40,
             Padding = new Padding(2),
-            Margin = new Padding(0, 0, 0, 6),
+            Margin = new Padding(0, 0, 0, 10),
             BackColor = ThemeColors.RibbonLight
         };
         ClassicThemeHelper.AttachPanelBorder(_toolbarSection, ThemeColors.TopNavGradientBottom, 2);
@@ -138,20 +138,25 @@ public class ClassicPageShell : UserControl
             if (e.Control is Button btn)
             {
                 btn.Anchor = AnchorStyles.Left;
-                btn.Margin = new Padding(0, 1, 8, 1);
-                btn.Padding = new Padding(8, 1, 8, 1);
-                int targetH = TextRenderer.MeasureText("Ag", btn.Font).Height + 8;
+                btn.Margin = new Padding(0, 2, 10, 2);
+                btn.Padding = new Padding(10, 2, 10, 2);
+                btn.TextAlign = ContentAlignment.MiddleLeft;
+                int targetH = Math.Max(28, TextRenderer.MeasureText("Ág", btn.Font).Height + 10);
                 if (btn.Height > targetH) btn.Height = targetH;
-                if (btn.Image != null && btn.Image.Height > 18)
-                    btn.Image = UiHelper.ResizeIcon(btn.Image, 18);
+                if (btn.Image != null && btn.Image.Height > 16)
+                    btn.Image = UiHelper.ResizeIcon(btn.Image, 16);
+                int textW = TextRenderer.MeasureText(btn.Text, btn.Font).Width;
+                int iconW = btn.Image != null ? 24 : 0;
+                int minW = textW + iconW + btn.Padding.Horizontal + 10;
+                if (btn.Width < minW) btn.Width = minW;
             }
             else if (e.Control != null)
             {
                 UiHelper.StyleInputControl(e.Control);
                 if (e.Control is Label)
-                    e.Control.Margin = new Padding(2, 2, 4, 2);
+                    e.Control.Margin = new Padding(2, 4, 6, 4);
                 else
-                    e.Control.Margin = new Padding(0, 1, 10, 1);
+                    e.Control.Margin = new Padding(0, 2, 12, 2);
             }
         };
         KeepFilterPairsTogether(FilterPanel);
@@ -161,7 +166,7 @@ public class ClassicPageShell : UserControl
         {
             Dock = DockStyle.Fill,
             BackColor = ThemeColors.PanelBackground,
-            Padding = new Padding(10, 6, 10, 10),
+            Padding = new Padding(12, 8, 12, 12),
             Margin = new Padding(0)
         };
         (_bodySection, BodyTitleLabel) = CreateSectionBox("Danh sách dữ liệu", BodyPanel, fillBody: true);
@@ -338,28 +343,30 @@ public class ClassicPageShell : UserControl
         };
         UiHelper.AttachInputBorders(grid);
 
-        var pairs = new (Label Label, Control Input, bool IsMulti, int BaseWidth)[fields.Length];
+        var pairs = new (Label Label, Control Input)[fields.Length];
         for (int i = 0; i < fields.Length; i++)
         {
             var input = fields[i].Input;
-            bool isMulti = input is TextBox tb && tb.Multiline;
+            if (input is TextBox multiTb && multiTb.Multiline && multiTb.Height < 64)
+                multiTb.Height = 64;
+
             var lbl = CreateFilterLabel(fields[i].Label);
-            lbl.Anchor = isMulti ? (AnchorStyles.Left | AnchorStyles.Top) : AnchorStyles.Left;
-            lbl.Margin = isMulti ? new Padding(0, 10, 14, 6) : new Padding(0, 8, 14, 8);
+            lbl.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            lbl.Margin = new Padding(0, 9, 14, 6);
 
             UiHelper.StyleInputControl(input);
             if (input is CheckBox)
             {
                 input.AutoSize = true;
-                input.Anchor = AnchorStyles.Left;
+                input.Anchor = AnchorStyles.Left | AnchorStyles.Top;
             }
             else
             {
-                input.Dock = DockStyle.None;
-                input.Anchor = AnchorStyles.Left;
+                input.Dock = DockStyle.Top;
+                input.MinimumSize = new Size(180, 0);
             }
 
-            pairs[i] = (lbl, input, isMulti, isMulti ? 300 : 260);
+            pairs[i] = (lbl, input);
         }
 
         bool? currentTwoCol = null;
@@ -368,10 +375,7 @@ public class ClassicPageShell : UserControl
             int w = grid.ClientSize.Width;
             bool twoCol = w <= 0 || w >= 840;
             if (currentTwoCol == twoCol && grid.Controls.Count > 0)
-            {
-                ClampSingleColWidths(twoCol, w);
                 return;
-            }
 
             currentTwoCol = twoCol;
             grid.SuspendLayout();
@@ -386,9 +390,9 @@ public class ClassicPageShell : UserControl
                 grid.RowCount = rows;
                 grid.Padding = new Padding(24, 14, 24, 14);
                 grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
                 grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-                grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
                 for (int r = 0; r < rows; r++)
                     grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
@@ -396,10 +400,9 @@ public class ClassicPageShell : UserControl
                 {
                     int row = i / 2;
                     int col = (i % 2) * 2;
-                    int rightGap = (i % 2) == 0 ? 56 : 8;
-                    var (lbl, input, _, baseW) = pairs[i];
+                    int rightGap = (i % 2) == 0 ? 36 : 8;
+                    var (lbl, input) = pairs[i];
                     input.Margin = input is CheckBox ? new Padding(0, 8, rightGap, 8) : new Padding(0, 6, rightGap, 6);
-                    if (input is not CheckBox) input.Width = baseW;
                     grid.Controls.Add(lbl, col, row);
                     grid.Controls.Add(input, col + 1, row);
                 }
@@ -416,26 +419,14 @@ public class ClassicPageShell : UserControl
 
                 for (int i = 0; i < pairs.Length; i++)
                 {
-                    var (lbl, input, _, _) = pairs[i];
+                    var (lbl, input) = pairs[i];
                     input.Margin = input is CheckBox ? new Padding(0, 6, 8, 6) : new Padding(0, 5, 8, 5);
                     grid.Controls.Add(lbl, 0, i);
                     grid.Controls.Add(input, 1, i);
                 }
-                ClampSingleColWidths(false, w);
             }
 
             grid.ResumeLayout(true);
-        }
-
-        void ClampSingleColWidths(bool twoCol, int totalW)
-        {
-            if (twoCol || totalW <= 0) return;
-            int maxLabelW = pairs.Max(p => p.Label.PreferredWidth);
-            int maxInputW = Math.Max(150, totalW - grid.Padding.Horizontal - maxLabelW - 36);
-            foreach (var (_, input, _, baseW) in pairs)
-            {
-                if (input is not CheckBox) input.Width = Math.Min(baseW, maxInputW);
-            }
         }
 
         ApplyLayout();
@@ -459,11 +450,11 @@ public class ClassicPageShell : UserControl
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = ThemeColors.PanelBackground,
             Padding = new Padding(3),
-            Margin = new Padding(0, 0, 0, 8)
+            Margin = new Padding(0, 0, 0, 10)
         };
         AttachThickBorder(box, 3);
 
-        int headerH = Math.Max(28, TextRenderer.MeasureText("Ág", ClassicThemeHelper.GroupHeaderFont).Height + 10);
+        int headerH = Math.Max(34, TextRenderer.MeasureText("Ág", ClassicThemeHelper.GroupHeaderFont).Height + 14);
         var headerHost = new Panel
         {
             Dock = DockStyle.Top,
@@ -479,7 +470,7 @@ public class ClassicPageShell : UserControl
             ForeColor = Color.White,
             BackColor = Color.Transparent,
             TextAlign = ContentAlignment.MiddleLeft,
-            Padding = new Padding(8, 0, 8, 0),
+            Padding = new Padding(10, 0, 10, 0),
             UseMnemonic = false
         };
         headerHost.Controls.Add(header);
