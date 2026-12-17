@@ -280,6 +280,10 @@ public partial class MainForm
         {
             return DepartmentHeadNavigation.BuildGroups(_session, _serviceProvider);
         }
+        if (string.Equals(_session?.RoleCode?.Trim(), RolePermissions.DoctorRole, StringComparison.OrdinalIgnoreCase))
+        {
+            return DoctorNavigation.BuildGroups(_session, _serviceProvider);
+        }
         return Array.Empty<AdminNavGroup>();
     }
 
