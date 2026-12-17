@@ -1,8 +1,10 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using HIS.BLL.Security;
+using HIS.BLL.Services;
 using HIS.WinForms.Controls;
 using HIS.WinForms.Pages;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HIS.WinForms;
 
@@ -191,10 +193,7 @@ public partial class MainForm : Form
     {
         btnNavDashboard.Click += (_, _) => ShowDashboard();
 
-        btnNavReception.Click += (_, _) => ShowPlaceholder(
-            "reception",
-            "Tiếp đón & Hàng đợi",
-            "Check-in lịch hẹn, đăng ký khám trực tiếp và điều phối số thứ tự (Phase 1).");
+        btnNavReception.Click += (_, _) => ShowReceptionPage();
 
         btnNavPatients.Click += (_, _) => ShowPlaceholder(
             "patients",
@@ -206,10 +205,7 @@ public partial class MainForm : Form
             "Khám ngoại trú",
             "Gọi bệnh nhân theo ca, lập bệnh án, chỉ định cận lâm sàng và kê đơn thuốc (Phase 2).");
 
-        btnNavInpatient.Click += (_, _) => ShowPlaceholder(
-            "nurse",
-            "Điều dưỡng & Sinh hiệu",
-            "Bảng điều khiển điều dưỡng và ghi nhận chỉ số sinh hiệu trước khi khám (Phase 2).");
+        btnNavInpatient.Click += (_, _) => ShowVitalSignsPage();
 
         _btnNavScheduling.Text = "Lịch trực & Slot";
         _btnNavScheduling.UseMnemonic = false;
@@ -226,10 +222,7 @@ public partial class MainForm : Form
             "Thu ngân & VietQR",
             "Mở/đóng ca thu, thanh toán tiền mặt/chuyển khoản VietQR và in biên lai (Phase 3).");
 
-        btnNavReports.Click += (_, _) => ShowPlaceholder(
-            "reports",
-            "Báo cáo thống kê",
-            "Tổng hợp doanh thu, lượt khám và chỉ số vận hành bệnh viện (Phase 5).");
+        btnNavReports.Click += (_, _) => ShowReportsPage();
 
         lblBadgeReception.Click += (_, _) => btnNavReception.PerformClick();
         lblBadgeExamination.Click += (_, _) => btnNavExamination.PerformClick();
@@ -283,13 +276,32 @@ public partial class MainForm : Form
 
     private void WireToolbar()
     {
-        btnNewReception.Click += (_, _) => btnNavReception.PerformClick();
+        btnNewReception.Click += async (_, _) =>
+        {
+            ShowReceptionPage();
+            if (_currentPage is ReceptionPage receptionPage)
+            {
+                await receptionPage.OpenWalkInAsync();
+            }
+        };
 
-        btnRefresh.Click += (_, _) =>
+        btnRefresh.Click += async (_, _) =>
         {
             if (_currentPage is DashboardPage)
             {
                 ShowDashboard();
+            }
+            else if (_currentPage is ReceptionPage receptionPage)
+            {
+                await receptionPage.RefreshAsync();
+            }
+            else if (_currentPage is VitalSignsPage vitalSignsPage)
+            {
+                await vitalSignsPage.RefreshAsync();
+            }
+            else if (_currentPage is ReportsPage reportsPage)
+            {
+                await reportsPage.RefreshAsync();
             }
         };
 
@@ -325,6 +337,60 @@ public partial class MainForm : Form
 
         SetActiveNav(btnNavDashboard);
         ShowPage(page);
+    }
+
+    private void ShowReceptionPage()
+    {
+        if (!EnsureAccess(RolePermissions.Reception))
+        {
+            return;
+        }
+
+        var service = _serviceProvider?.GetService<IReceptionService>();
+        if (service is null || _session is null || _session.AccountId <= 0)
+        {
+            ShowPlaceholder("reception", "Tiếp đón & Hàng đợi", "Cần đăng nhập và kết nối cơ sở dữ liệu.");
+            return;
+        }
+
+        SetActiveNav(btnNavReception);
+        ShowPage(new ReceptionPage(service, _session.AccountId));
+    }
+
+    private void ShowVitalSignsPage()
+    {
+        if (!EnsureAccess(RolePermissions.Nurse))
+        {
+            return;
+        }
+
+        var service = _serviceProvider?.GetService<IVitalSignsService>();
+        if (service is null || _session is null || _session.AccountId <= 0)
+        {
+            ShowPlaceholder("nurse", "Điều dưỡng & Sinh hiệu", "Cần đăng nhập và kết nối cơ sở dữ liệu.");
+            return;
+        }
+
+        SetActiveNav(btnNavInpatient);
+        ShowPage(new VitalSignsPage(service, _session.AccountId));
+    }
+
+    private void ShowReportsPage()
+    {
+        if (!EnsureAccess(RolePermissions.Reports))
+        {
+            return;
+        }
+
+        var service = _serviceProvider?.GetService<IAdminReportService>();
+        if (service is null || _session is null || _session.AccountId <= 0)
+        {
+            ShowPlaceholder("reports", "Báo cáo thống kê", "Cần đăng nhập và kết nối cơ sở dữ liệu.");
+            return;
+        }
+
+        SetActiveNav(btnNavReports);
+        ShowPage(new ReportsPage(service, _session.AccountId));
     }
 
     private void ShowPlaceholder(string key, string title, string subtitle)
