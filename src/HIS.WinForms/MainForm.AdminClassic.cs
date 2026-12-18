@@ -284,6 +284,10 @@ public partial class MainForm
         {
             return DoctorNavigation.BuildGroups(_session, _serviceProvider);
         }
+        if (string.Equals(_session?.RoleCode?.Trim(), RolePermissions.NurseRole, StringComparison.OrdinalIgnoreCase))
+        {
+            return NurseNavigation.BuildGroups(_session, _serviceProvider);
+        }
         return Array.Empty<AdminNavGroup>();
     }
 
@@ -421,8 +425,19 @@ public partial class MainForm
         var page = item.CreatePage(nextScope?.ServiceProvider ?? _serviceProvider);
         ShowPage(page);
 
-        _currentPageScope?.Dispose();
+        var prevScope = _currentPageScope;
         _currentPageScope = nextScope;
+        if (prevScope != null)
+        {
+            try
+            {
+                prevScope.Dispose();
+            }
+            catch
+            {
+                // Ignore if an in-flight async EF/Npgsql read on the previous page has not drained yet.
+            }
+        }
     }
 
     private async Task RefreshDatabaseStatusAsync()

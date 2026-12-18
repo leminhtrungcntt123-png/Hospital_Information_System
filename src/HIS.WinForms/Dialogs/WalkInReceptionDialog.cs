@@ -39,9 +39,9 @@ public sealed class WalkInReceptionDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
         MinimizeBox = false;
-        Size = new Size(560, 610);
-        BackColor = Theme.Surface;
-        Font = new Font("Segoe UI", 9.5F);
+        Size = new Size(640, 640);
+        BackColor = ThemeColors.PanelBackground;
+        Font = UiHelper.BodyFont;
 
         BuildLayout();
         TogglePatientMode();
@@ -134,29 +134,11 @@ public sealed class WalkInReceptionDialog : Form
             Margin = new Padding(0, 10, 0, 0)
         };
 
-        var btnOk = new Button
-        {
-            Text = "Đăng ký & Cấp STT",
-            Size = new Size(150, 34),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Theme.Blue,
-            ForeColor = Color.White,
-            Cursor = Cursors.Hand
-        };
-        btnOk.FlatAppearance.BorderSize = 0;
+        var btnOk = Pages.AdminClassic.ClassicPageShell.CreateClassicButton("Đăng ký & Cấp STT", 165, ClassicButtonVariant.Success, AppIcons.Act_Approve);
         btnOk.Click += OnSubmit;
 
-        var btnCancel = new Button
-        {
-            Text = "Hủy",
-            Size = new Size(84, 34),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Theme.Surface,
-            ForeColor = Theme.Text,
-            DialogResult = DialogResult.Cancel,
-            Cursor = Cursors.Hand
-        };
-        btnCancel.FlatAppearance.BorderColor = Theme.LineDark;
+        var btnCancel = Pages.AdminClassic.ClassicPageShell.CreateClassicButton("Hủy", 90, ClassicButtonVariant.Default, AppIcons.Act_Close);
+        btnCancel.DialogResult = DialogResult.Cancel;
 
         buttons.Controls.AddRange([btnOk, btnCancel]);
         root.Controls.Add(buttons, 0, 9);
@@ -238,23 +220,27 @@ public sealed class WalkInReceptionDialog : Form
 
     private static void AddCell(TableLayoutPanel panel, int row, int col, string label, Control input)
     {
-        var box = new Panel { Dock = DockStyle.Fill, Height = 54, Padding = new Padding(0, 0, col == 0 ? 10 : 0, 4) };
-        var lbl = new Label { Text = label, AutoSize = true, ForeColor = Theme.Text, Location = new Point(0, 0) };
-        input.Location = new Point(0, 21);
-        input.Width = 230;
+        var box = new Panel { Dock = DockStyle.Fill, Height = 62, Padding = new Padding(2, 2, col == 0 ? 14 : 2, 4), BackColor = ThemeColors.PanelBackground };
+        var lbl = new Label { Text = label, AutoSize = true, Font = UiHelper.BodyBoldFont, ForeColor = ThemeColors.DarkBlue, Location = new Point(2, 0) };
+        UiHelper.StyleInputControl(input);
+        input.Location = new Point(2, 24);
+        input.Width = 260;
         input.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         box.Controls.AddRange([lbl, input]);
+        UiHelper.AttachInputBorders(box);
         panel.Controls.Add(box, col, row);
     }
 
     private static void AddFullRow(TableLayoutPanel panel, int row, string label, Control input)
     {
-        var box = new Panel { Dock = DockStyle.Fill, Height = 54, Padding = new Padding(0, 0, 0, 4) };
-        var lbl = new Label { Text = label, AutoSize = true, ForeColor = Theme.Text, Location = new Point(0, 0) };
-        input.Location = new Point(0, 21);
-        input.Width = 490;
+        var box = new Panel { Dock = DockStyle.Fill, Height = 62, Padding = new Padding(2, 2, 2, 4), BackColor = ThemeColors.PanelBackground };
+        var lbl = new Label { Text = label, AutoSize = true, Font = UiHelper.BodyBoldFont, ForeColor = ThemeColors.DarkBlue, Location = new Point(2, 0) };
+        UiHelper.StyleInputControl(input);
+        input.Location = new Point(2, 24);
+        input.Width = 540;
         input.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         box.Controls.AddRange([lbl, input]);
+        UiHelper.AttachInputBorders(box);
         panel.Controls.Add(box, 0, row);
         panel.SetColumnSpan(box, 2);
     }

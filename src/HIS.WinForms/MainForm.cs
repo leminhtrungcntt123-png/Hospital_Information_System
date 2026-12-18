@@ -547,7 +547,8 @@ public partial class MainForm : Form
     {
         if (_session?.IsAdmin == true
             || string.Equals(_session?.RoleCode?.Trim(), RolePermissions.DepartmentHeadRole, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(_session?.RoleCode?.Trim(), RolePermissions.DoctorRole, StringComparison.OrdinalIgnoreCase))
+            || string.Equals(_session?.RoleCode?.Trim(), RolePermissions.DoctorRole, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(_session?.RoleCode?.Trim(), RolePermissions.NurseRole, StringComparison.OrdinalIgnoreCase))
         {
             NavigateAdminDefault();
             return;
