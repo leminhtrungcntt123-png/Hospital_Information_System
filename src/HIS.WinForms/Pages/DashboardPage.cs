@@ -104,6 +104,16 @@ public partial class DashboardPage : UserControl
             else if (_session.IsDepartmentHead)
             {
                 var deptId = await headService.ResolveDepartmentIdByAccountIdAsync(_session.AccountId);
+                if (deptId <= 0)
+                {
+                    lblPatientsTitle.Text = "Lượt khám khoa hôm nay";
+                    lblPatientsValue.Text = "0";
+                    lblPatientsMeta.Text = "Chưa gán khoa phụ trách";
+                    BindRooms([]);
+                    BindQueueRows([]);
+                    return;
+                }
+
                 var ov = await headService.GetDepartmentOverviewAsync(deptId);
                 var rooms = await headService.GetRoomsInDepartmentAsync(deptId);
 

@@ -42,13 +42,27 @@ internal sealed class CreatePeriodDialog : Form
         Controls.Add(_txtName);
         y += 60;
 
+        int daysSinceMonday = ((int)DateTime.Today.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7;
+        var currentMonday = DateTime.Today.AddDays(-daysSinceMonday);
+        var nextMonday = currentMonday.AddDays(7);
+        var nextSunday = currentMonday.AddDays(13);
+
         Controls.Add(new Label { Text = "Từ ngày *", Location = new Point(22, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
         Controls.Add(new Label { Text = "Đến ngày *", Location = new Point(230, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
-        _dtpStart = new DateTimePicker { Location = new Point(22, y + 22), Size = new Size(190, 27), Format = DateTimePickerFormat.Short, Value = DateTime.Today.AddDays(1) };
-        _dtpEnd = new DateTimePicker { Location = new Point(230, y + 22), Size = new Size(192, 27), Format = DateTimePickerFormat.Short, Value = DateTime.Today.AddDays(14) };
+        _dtpStart = new DateTimePicker { Location = new Point(22, y + 22), Size = new Size(190, 27), Format = DateTimePickerFormat.Short, MinDate = currentMonday, MaxDate = nextSunday, Value = nextMonday };
+        _dtpEnd = new DateTimePicker { Location = new Point(230, y + 22), Size = new Size(192, 27), Format = DateTimePickerFormat.Short, MinDate = currentMonday, MaxDate = nextSunday, Value = nextSunday };
         Controls.Add(_dtpStart);
         Controls.Add(_dtpEnd);
-        y += 60;
+        y += 52;
+        Controls.Add(new Label
+        {
+            Text = $"Phạm vi hợp lệ: {currentMonday:dd/MM/yyyy} – {nextSunday:dd/MM/yyyy} (tối đa hết CN tuần sau)",
+            Location = new Point(22, y),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 8F, FontStyle.Italic),
+            ForeColor = Theme.Muted
+        });
+        y += 22;
 
         Controls.Add(new Label { Text = "Mở đăng ký ca từ", Location = new Point(22, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
         Controls.Add(new Label { Text = "Đóng đăng ký ca lúc", Location = new Point(230, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
@@ -178,19 +192,17 @@ internal sealed class CreateExceptionRequestDialog : Form
     private readonly DateTimePicker _dtpDate;
     private readonly ComboBox _cboShift;
     private readonly ComboBox _cboType;
-    private readonly ComboBox _cboReplacement;
     private readonly TextBox _txtReason;
 
     public DateOnly Date => DateOnly.FromDateTime(_dtpDate.Value);
     public ExamShift? Shift => _cboShift.SelectedIndex switch { 0 => ExamShift.Morning, 1 => ExamShift.Afternoon, _ => null };
     public ScheduleExceptionType ExceptionType => _cboType.SelectedIndex == 0 ? ScheduleExceptionType.Leave : ScheduleExceptionType.ShiftSwap;
-    public int? ReplacementDoctorId => _cboReplacement.SelectedItem is DoctorListItemDto d && d.Id > 0 ? d.Id : null;
     public string Reason => _txtReason.Text.Trim();
 
-    public CreateExceptionRequestDialog(IReadOnlyList<DoctorListItemDto> colleagues)
+    public CreateExceptionRequestDialog()
     {
         Text = "Gửi đơn xin nghỉ phép / đổi ca trực";
-        Size = new Size(470, 390);
+        Size = new Size(470, 330);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
@@ -216,15 +228,8 @@ internal sealed class CreateExceptionRequestDialog : Form
         Controls.Add(_cboType);
         y += 58;
 
-        Controls.Add(new Label { Text = "Gợi ý bác sĩ thay thế cùng khoa (tùy chọn)", Location = new Point(22, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
-        var list = new List<DoctorListItemDto> { new(0, "-- Hệ thống tự điều phối --", "", "", "") };
-        list.AddRange(colleagues);
-        _cboReplacement = new ComboBox { Location = new Point(22, y + 22), Size = new Size(408, 28), DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = "FullName", ValueMember = "Id", DataSource = list };
-        Controls.Add(_cboReplacement);
-        y += 58;
-
         Controls.Add(new Label { Text = "Lý do chi tiết *", Location = new Point(22, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
-        _txtReason = new TextBox { Location = new Point(22, y + 22), Size = new Size(408, 56), Multiline = true };
+        _txtReason = new TextBox { Location = new Point(22, y + 22), Size = new Size(408, 64), Multiline = true };
         Controls.Add(_txtReason);
 
         var footer = new Panel { Dock = DockStyle.Bottom, Height = 54, BackColor = Theme.Canvas };
@@ -309,5 +314,312 @@ internal sealed class AssignDutyShiftDialog : Form
         Controls.Add(footer);
         AcceptButton = btnSave;
         CancelButton = btnCancel;
+    }
+}
+
+internal enum ShiftDecisionAction
+{
+    None,
+    Approve,
+    Reallocate
+}
+
+internal sealed class ShiftDecisionDetailDialog : Form
+{
+    private readonly ComboBox _cboRoom;
+    private readonly DateTimePicker _dtpTargetDate;
+    private readonly ComboBox _cboTargetShift;
+
+    public ShiftDecisionAction Action { get; private set; } = ShiftDecisionAction.None;
+    public int SelectedRoomId => _cboRoom.SelectedItem is ClinicRoomDto r ? r.Id : 0;
+    public DateOnly TargetDate => DateOnly.FromDateTime(_dtpTargetDate.Value);
+    public ExamShift TargetShift => _cboTargetShift.SelectedIndex == 0 ? ExamShift.Morning : ExamShift.Afternoon;
+
+    public ShiftDecisionDetailDialog(
+        DecisionMatrixCandidateDto candidate,
+        DateOnly workDate,
+        ExamShift shift,
+        IReadOnlyList<ClinicRoomDto> rooms)
+    {
+        Text = $"Chi tiết đăng ký ca #{candidate.ScheduleId}";
+        Size = new Size(540, 510);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterParent;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        BackColor = Theme.Surface;
+        Font = new Font("Segoe UI", 9.5F);
+
+        int y = 16;
+        var title = new Label
+        {
+            Text = $"{candidate.DoctorName}" + (string.IsNullOrWhiteSpace(candidate.AcademicTitle) ? "" : $" ({candidate.AcademicTitle})"),
+            Location = new Point(22, y),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 12F, FontStyle.Bold),
+            ForeColor = Theme.Navy
+        };
+        Controls.Add(title);
+        y += 28;
+
+        var sub = new Label
+        {
+            Text = $"Ngày {workDate:dd/MM/yyyy} · {(shift == ExamShift.Morning ? "Ca Sáng" : "Ca Chiều")} · Trạng thái: {candidate.Status} · Loại HĐ: {candidate.EmploymentType}",
+            Location = new Point(22, y),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 9F),
+            ForeColor = Theme.Muted
+        };
+        Controls.Add(sub);
+        y += 28;
+
+        var infoBox = new Panel
+        {
+            Location = new Point(22, y),
+            Size = new Size(480, 118),
+            BackColor = Theme.Canvas,
+            BorderStyle = BorderStyle.FixedSingle,
+            Padding = new Padding(10)
+        };
+        var infoLines =
+            $"• Chuyên khoa: {candidate.Specialty ?? "—"}\r\n" +
+            $"• Ưu tiên luân phiên: {candidate.RotationBadgeText} (Điểm: {candidate.RotationPriorityScore})\r\n" +
+            $"• Số ca đã duyệt trong kỳ: {candidate.ApprovedShiftsThisPeriod} (Định mức tuần: {candidate.MinShiftsPerWeek} – {candidate.MaxShiftsPerWeek})\r\n" +
+            $"• Trùng ca trực đêm liền kề: {(candidate.HasNightDutyConflict ? "⚠ Có trùng trực đêm" : "Không")}\r\n" +
+            $"• Bệnh nhân tái khám đang theo: {candidate.ContinuityOfCareFollowUpCount}";
+        infoBox.Controls.Add(new Label
+        {
+            Text = infoLines,
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", 9F),
+            ForeColor = Theme.Navy
+        });
+        Controls.Add(infoBox);
+        y += 130;
+
+        Controls.Add(new Label { Text = "Nguyện vọng / Ghi chú của bác sĩ", Location = new Point(22, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
+        var txtNote = new TextBox
+        {
+            Location = new Point(22, y + 22),
+            Size = new Size(480, 56),
+            Multiline = true,
+            ReadOnly = true,
+            BackColor = Color.White,
+            Text = string.IsNullOrWhiteSpace(candidate.DoctorNote) ? "(Không có ghi chú)" : candidate.DoctorNote
+        };
+        Controls.Add(txtNote);
+        y += 88;
+
+        Controls.Add(new Label { Text = "Phòng khám gán *", Location = new Point(22, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
+        _cboRoom = new ComboBox
+        {
+            Location = new Point(22, y + 22),
+            Size = new Size(480, 28),
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            DisplayMember = "RoomNumber",
+            ValueMember = "Id",
+            DataSource = rooms.ToList()
+        };
+        if (candidate.RoomId.HasValue)
+        {
+            var matched = rooms.FirstOrDefault(r => r.Id == candidate.RoomId.Value);
+            if (matched != null) _cboRoom.SelectedItem = matched;
+        }
+        Controls.Add(_cboRoom);
+        y += 58;
+
+        Controls.Add(new Label { Text = "Nếu điều chuyển: Ngày mới", Location = new Point(22, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
+        Controls.Add(new Label { Text = "Ca mới", Location = new Point(270, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
+        _dtpTargetDate = new DateTimePicker { Location = new Point(22, y + 22), Size = new Size(230, 27), Format = DateTimePickerFormat.Short, Value = workDate.ToDateTime(TimeOnly.MinValue) };
+        _cboTargetShift = new ComboBox { Location = new Point(270, y + 22), Size = new Size(232, 27), DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboTargetShift.Items.AddRange(["Ca Sáng", "Ca Chiều"]);
+        _cboTargetShift.SelectedIndex = shift == ExamShift.Morning ? 0 : 1;
+        Controls.Add(_dtpTargetDate);
+        Controls.Add(_cboTargetShift);
+
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = 56, BackColor = Theme.Canvas };
+        var btnApprove = UiHelpers.CreateButton("✔ Duyệt & Gán phòng", Theme.Green, Color.White, 160, 34);
+        btnApprove.Location = new Point(22, 11);
+        btnApprove.Click += (_, _) =>
+        {
+            if (SelectedRoomId <= 0)
+            {
+                MessageBox.Show(this, "Vui lòng chọn phòng khám để duyệt ca.", "Thiếu phòng", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            Action = ShiftDecisionAction.Approve;
+            DialogResult = DialogResult.OK;
+        };
+
+        var btnRealloc = UiHelpers.CreateButton("⇄ Điều chuyển ca", Theme.Amber, Color.White, 150, 34);
+        btnRealloc.Location = new Point(192, 11);
+        btnRealloc.Click += (_, _) =>
+        {
+            if (SelectedRoomId <= 0)
+            {
+                MessageBox.Show(this, "Vui lòng chọn phòng khám khi điều chuyển.", "Thiếu phòng", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            Action = ShiftDecisionAction.Reallocate;
+            DialogResult = DialogResult.OK;
+        };
+
+        var btnClose = UiHelpers.CreateButton("Đóng", Theme.Surface, Theme.Navy, 90, 34);
+        btnClose.Location = new Point(412, 11);
+        btnClose.Click += (_, _) => DialogResult = DialogResult.Cancel;
+
+        footer.Controls.AddRange([btnApprove, btnRealloc, btnClose]);
+        Controls.Add(footer);
+        CancelButton = btnClose;
+    }
+}
+
+internal enum ExceptionReviewAction
+{
+    None,
+    Approve,
+    Reject
+}
+
+internal sealed class ExceptionReviewDialog : Form
+{
+    private readonly ComboBox _cboReplacement;
+    private readonly TextBox _txtRejectReason;
+
+    public ExceptionReviewAction Action { get; private set; } = ExceptionReviewAction.None;
+    public int? SelectedReplacementDoctorId => _cboReplacement.SelectedItem is AdminOption opt && opt.Id > 0 ? opt.Id : null;
+    public string? RejectReason => string.IsNullOrWhiteSpace(_txtRejectReason.Text) ? null : _txtRejectReason.Text.Trim();
+
+    public ExceptionReviewDialog(DepartmentExceptionItemDto ex, ExceptionApprovalPreviewDto? preview)
+    {
+        Text = $"Chi tiết đơn xin nghỉ / đổi ca #{ex.Id}";
+        Size = new Size(540, 500);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterParent;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        BackColor = Theme.Surface;
+        Font = new Font("Segoe UI", 9.5F);
+
+        int y = 16;
+        Controls.Add(new Label
+        {
+            Text = $"{ex.DoctorName} — {ex.Type} ({ex.Status})",
+            Location = new Point(22, y),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 12F, FontStyle.Bold),
+            ForeColor = Theme.Navy
+        });
+        y += 28;
+
+        Controls.Add(new Label
+        {
+            Text = $"Ngày nghỉ/đổi: {ex.Date:dd/MM/yyyy} · Ca: {(ex.Shift?.ToString() ?? "Cả ngày")} · Gửi lúc: {ex.CreatedAt:dd/MM/yyyy HH:mm}",
+            Location = new Point(22, y),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 9F),
+            ForeColor = Theme.Muted
+        });
+        y += 26;
+
+        var affectedCount = preview?.AffectedAppointmentsCount ?? ex.AffectedAppointmentsCount;
+        var replacements = preview?.AvailableReplacements ?? ex.AvailableReplacements ?? [];
+
+        var impactBanner = new Label
+        {
+            Text = preview != null
+                ? $"Tác động dự kiến: {affectedCount} lịch hẹn bị ảnh hưởng · {replacements.Count} bác sĩ cùng khoa khả dụng thay thế"
+                : $"BS đề xuất: {ex.ReplacementDoctorName ?? "Không chỉ định"}" + (ex.ApprovedByName != null ? $" · Người duyệt: {ex.ApprovedByName}" : ""),
+            Location = new Point(22, y),
+            Size = new Size(480, 28),
+            TextAlign = ContentAlignment.MiddleLeft,
+            BackColor = affectedCount > 0 ? Color.FromArgb(255, 244, 229) : Color.FromArgb(236, 253, 245),
+            ForeColor = affectedCount > 0 ? Theme.Amber : Theme.Green,
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            Padding = new Padding(8, 0, 8, 0)
+        };
+        Controls.Add(impactBanner);
+        y += 38;
+
+        Controls.Add(new Label { Text = "Lý do bác sĩ gửi", Location = new Point(22, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
+        var txtReason = new TextBox
+        {
+            Location = new Point(22, y + 22),
+            Size = new Size(480, 62),
+            Multiline = true,
+            ReadOnly = true,
+            BackColor = Color.White,
+            Text = ex.Reason
+        };
+        Controls.Add(txtReason);
+        y += 94;
+
+        Controls.Add(new Label
+        {
+            Text = $"Bác sĩ thay thế (Đề xuất từ BS: {ex.ReplacementDoctorName ?? "Không"})",
+            Location = new Point(22, y),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            ForeColor = Theme.Navy
+        });
+        var repOptions = new List<AdminOption> { new(0, "-- Tự động phân bổ đều trong khoa --") };
+        repOptions.AddRange(replacements);
+        _cboReplacement = new ComboBox
+        {
+            Location = new Point(22, y + 22),
+            Size = new Size(480, 28),
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            DisplayMember = "Name",
+            ValueMember = "Id",
+            DataSource = repOptions
+        };
+        if (ex.ReplacementDoctorId.HasValue)
+        {
+            var matched = repOptions.FirstOrDefault(r => r.Id == ex.ReplacementDoctorId.Value);
+            if (matched != null) _cboReplacement.SelectedItem = matched;
+        }
+        Controls.Add(_cboReplacement);
+        y += 58;
+
+        Controls.Add(new Label { Text = "Ghi chú từ chối (nếu từ chối)", Location = new Point(22, y), AutoSize = true, Font = new Font("Segoe UI", 9F, FontStyle.Bold), ForeColor = Theme.Navy });
+        _txtRejectReason = new TextBox
+        {
+            Location = new Point(22, y + 22),
+            Size = new Size(480, 48),
+            Multiline = true,
+            PlaceholderText = "Nhập lý do từ chối đơn (tùy chọn)..."
+        };
+        Controls.Add(_txtRejectReason);
+
+        bool canReview = ex.Status == ScheduleExceptionStatus.Pending;
+        _cboReplacement.Enabled = canReview;
+        _txtRejectReason.Enabled = canReview;
+
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = 56, BackColor = Theme.Canvas };
+        var btnApprove = UiHelpers.CreateButton("✔ Phê duyệt & Điều phối", Theme.Green, Color.White, 175, 34);
+        btnApprove.Location = new Point(22, 11);
+        btnApprove.Enabled = canReview;
+        btnApprove.Click += (_, _) =>
+        {
+            Action = ExceptionReviewAction.Approve;
+            DialogResult = DialogResult.OK;
+        };
+
+        var btnReject = UiHelpers.CreateButton("✖ Từ chối", Theme.Red, Color.White, 110, 34);
+        btnReject.Location = new Point(207, 11);
+        btnReject.Enabled = canReview;
+        btnReject.Click += (_, _) =>
+        {
+            Action = ExceptionReviewAction.Reject;
+            DialogResult = DialogResult.OK;
+        };
+
+        var btnClose = UiHelpers.CreateButton("Đóng", Theme.Surface, Theme.Navy, 90, 34);
+        btnClose.Location = new Point(412, 11);
+        btnClose.Click += (_, _) => DialogResult = DialogResult.Cancel;
+
+        footer.Controls.AddRange([btnApprove, btnReject, btnClose]);
+        Controls.Add(footer);
+        CancelButton = btnClose;
     }
 }

@@ -11,4 +11,5 @@ public class LabResult
 
     public LabOrder Order { get; set; } = null!;
     public Account? PerformedByAccount { get; set; }
+    public ICollection<LabResultItem> Items { get; set; } = [];
 }

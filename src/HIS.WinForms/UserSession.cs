@@ -27,6 +27,10 @@ public sealed class UserSession
 
     public string? DepartmentName => User?.DepartmentName;
 
+    public bool IsParaclinicalDepartment =>
+        !string.IsNullOrWhiteSpace(DepartmentName) &&
+        DepartmentName.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
+
     public bool IsAdmin => string.Equals(RoleCode, RolePermissions.AdminRole, StringComparison.OrdinalIgnoreCase);
 
     public bool IsDepartmentHead => string.Equals(RoleCode, RolePermissions.DepartmentHeadRole, StringComparison.OrdinalIgnoreCase);

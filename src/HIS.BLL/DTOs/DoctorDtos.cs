@@ -113,3 +113,73 @@ public record DoctorCompletedRecordDto(
     string? Conclusion,
     DateTime CreatedAt,
     DateTime UpdatedAt);
+
+public record LabTestParameterDto(
+    int Id,
+    int ServiceId,
+    string ServiceName,
+    string Name,
+    string? Unit,
+    string? ReferenceRange,
+    int DisplayOrder,
+    bool IsActive);
+
+public record SaveLabTestParameterRequest(
+    int? Id,
+    int ServiceId,
+    string Name,
+    string? Unit,
+    string? ReferenceRange,
+    int DisplayOrder,
+    bool IsActive = true);
+
+public record LabResultItemInputDto(
+    int? ParameterId,
+    string ParameterName,
+    string? Unit,
+    string? ReferenceRange,
+    string Value,
+    bool IsAbnormal);
+
+public record LabResultItemDto(
+    int Id,
+    int? ParameterId,
+    string ParameterName,
+    string? Unit,
+    string? ReferenceRange,
+    string Value,
+    bool IsAbnormal);
+
+public record ParaclinicalOrderDto(
+    int LabOrderId,
+    int MedicalRecordId,
+    int AppointmentId,
+    string AppointmentCode,
+    int PatientId,
+    string PatientName,
+    DateOnly PatientDateOfBirth,
+    string? PatientGender,
+    string? OrderingDoctorName,
+    string? OrderingDepartmentName,
+    int ServiceId,
+    string ServiceName,
+    decimal ServicePrice,
+    string? OrderNote,
+    HIS.Domain.LabOrderStatus Status,
+    bool IsPaid,
+    string? Symptoms,
+    string? ClinicalExamination,
+    string? PreliminaryDiagnosis,
+    string? ResultText,
+    string? ResultFilePath,
+    string? PerformedByName,
+    DateTime CreatedAt,
+    DateTime? RecordedAt,
+    IReadOnlyList<LabResultItemDto> Items);
+
+public record SaveParaclinicalResultRequest(
+    int PerformerAccountId,
+    int LabOrderId,
+    string? ResultText,
+    string? ResultFilePath,
+    IReadOnlyList<LabResultItemInputDto> Items);

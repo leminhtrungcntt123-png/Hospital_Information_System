@@ -34,6 +34,8 @@ public partial class MainForm : Form
     private readonly ToolStripMenuItem _menuItemCatalog = new("Quản lý danh mục (Phòng, DV, Thuốc, BHYT)");
     private readonly ToolStripMenuItem _menuItemScheduling = new("Quản lý lịch trực và sinh slot");
     private readonly NavButton _btnNavScheduling = new();
+    private readonly NavButton _btnNavCompletedRecords = new();
+    private readonly NavButton _btnNavParaclinical = new();
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
@@ -217,6 +219,20 @@ public partial class MainForm : Form
         _btnNavScheduling.Click += (_, _) => ShowSchedulingPage();
         navHost.Controls.Add(_btnNavScheduling);
 
+        _btnNavCompletedRecords.Text = "Hồ sơ đã hoàn tất";
+        _btnNavCompletedRecords.UseMnemonic = false;
+        _btnNavCompletedRecords.Size = new Size(262, 51);
+        _btnNavCompletedRecords.Name = "btnNavCompletedRecords";
+        _btnNavCompletedRecords.Click += (_, _) => ShowCompletedRecordsPage();
+        navHost.Controls.Add(_btnNavCompletedRecords);
+
+        _btnNavParaclinical.Text = "Cận lâm sàng";
+        _btnNavParaclinical.UseMnemonic = false;
+        _btnNavParaclinical.Size = new Size(262, 51);
+        _btnNavParaclinical.Name = "btnNavParaclinical";
+        _btnNavParaclinical.Click += (_, _) => ShowParaclinicalPage();
+        navHost.Controls.Add(_btnNavParaclinical);
+
         btnNavPharmacy.Click += (_, _) => ShowPlaceholder(
             "cashier",
             "Thu ngân & VietQR",
@@ -346,6 +362,26 @@ public partial class MainForm : Form
             _serviceProvider.GetRequiredService<IDepartmentService>(),
             _serviceProvider.GetRequiredService<ISlotGenerationService>(),
             _serviceProvider.GetRequiredService<IScheduleChangeService>(),
+            _session));
+    }
+
+    private void ShowCompletedRecordsPage()
+    {
+        if (!EnsureAccess(RolePermissions.Examination) || _serviceProvider == null || _session == null) return;
+        SetActiveNav(_btnNavCompletedRecords);
+        ShowPage(new CompletedRecordsPage(
+            _serviceProvider.GetRequiredService<IDoctorService>(),
+            _serviceProvider.GetRequiredService<IDepartmentHeadService>(),
+            _session));
+    }
+
+    private void ShowParaclinicalPage()
+    {
+        if (!EnsureAccess(RolePermissions.Examination) || _serviceProvider == null || _session == null) return;
+        SetActiveNav(_btnNavParaclinical);
+        ShowPage(new ParaclinicalPage(
+            _serviceProvider.GetRequiredService<IDoctorService>(),
+            _serviceProvider.GetRequiredService<IHospitalCatalogService>(),
             _session));
     }
 
@@ -494,7 +530,16 @@ public partial class MainForm : Form
         bool canCashier = CanAccess(RolePermissions.Cashier);
         bool canReports = CanAccess(RolePermissions.Reports);
 
+        bool hideTopMenuBar = _session?.IsDoctor == true || _session?.IsDepartmentHead == true;
+        menuBarPanel.Visible = !hideTopMenuBar;
+        _btnNavScheduling.Text = (_session?.IsAdmin == true || _session?.IsDepartmentHead == true)
+            ? "Lịch trực & Slot"
+            : "Lịch trực của tôi";
         btnMenuSystem.Visible = isAdmin;
+        btnMenuBusiness.Visible = !hideTopMenuBar;
+        btnMenuCatalog.Visible = !hideTopMenuBar;
+        btnMenuReports.Visible = !hideTopMenuBar;
+        btnMenuHelp.Visible = !hideTopMenuBar;
         menuItemAdmin.Visible = isAdmin;
         _menuItemStaff.Visible = isAdmin;
         _menuItemDepartment.Visible = isAdmin;
@@ -536,8 +581,14 @@ public partial class MainForm : Form
             case RolePermissions.AdminRole when CanAccess(RolePermissions.Dashboard):
                 ShowDashboard();
                 break;
+            case RolePermissions.DepartmentHeadRole when _session?.IsParaclinicalDepartment == true && CanAccess(RolePermissions.Examination):
+                _btnNavParaclinical.PerformClick();
+                break;
             case RolePermissions.DepartmentHeadRole when CanAccess(RolePermissions.Scheduling):
                 _btnNavScheduling.PerformClick();
+                break;
+            case RolePermissions.DoctorRole when _session?.IsParaclinicalDepartment == true && CanAccess(RolePermissions.Examination):
+                _btnNavParaclinical.PerformClick();
                 break;
             case RolePermissions.DoctorRole when CanAccess(RolePermissions.Examination):
                 btnNavExamination.PerformClick();
@@ -602,13 +653,19 @@ public partial class MainForm : Form
             btnNavDashboard.Visible = false;
         }
 
+        bool isClsDept = _session?.IsParaclinicalDepartment == true;
+        bool showClinicalExam = canExamination && !isClsDept;
+        bool showParaclinical = canExamination && isClsDept;
+
         bool clinicalVisible = canReception || canPatients || canExamination || canNurse || canScheduling;
         if (clinicalVisible)
         {
             y = PlaceNavLabel(lblNavGroupClinical, y, true);
             y = PlaceNavButton(btnNavReception, lblBadgeReception, y, canReception);
             y = PlaceNavButton(btnNavPatients, null, y, canPatients);
-            y = PlaceNavButton(btnNavExamination, lblBadgeExamination, y, canExamination);
+            y = PlaceNavButton(btnNavExamination, lblBadgeExamination, y, showClinicalExam);
+            y = PlaceNavButton(_btnNavCompletedRecords, null, y, showClinicalExam);
+            y = PlaceNavButton(_btnNavParaclinical, null, y, showParaclinical);
             y = PlaceNavButton(btnNavInpatient, null, y, canNurse);
             y = PlaceNavButton(_btnNavScheduling, null, y, canScheduling);
         }
@@ -618,6 +675,8 @@ public partial class MainForm : Form
             btnNavReception.Visible = false;
             btnNavPatients.Visible = false;
             btnNavExamination.Visible = false;
+            _btnNavCompletedRecords.Visible = false;
+            _btnNavParaclinical.Visible = false;
             btnNavInpatient.Visible = false;
             _btnNavScheduling.Visible = false;
             lblBadgeReception.Visible = false;
