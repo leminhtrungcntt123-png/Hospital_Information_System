@@ -82,8 +82,9 @@ public static class UiHelper
 
         if (icon != null)
         {
-            btn.Image = ResizeIcon(icon, 22);
+            btn.Image = ResizeIcon(icon, 18);
             btn.ImageAlign = ContentAlignment.MiddleLeft;
+            btn.TextAlign = ContentAlignment.MiddleLeft;
             btn.TextImageRelation = TextImageRelation.ImageBeforeText;
         }
         else
@@ -92,8 +93,8 @@ public static class UiHelper
         }
 
         int textW = TextRenderer.MeasureText(btn.Text, btn.Font).Width;
-        int iconExtra = icon != null ? 30 : 0;
-        int desiredW = Math.Max(minWidth, textW + btn.Padding.Horizontal + 16 + iconExtra);
+        int iconExtra = icon != null ? 28 : 0;
+        int desiredW = Math.Max(minWidth, textW + btn.Padding.Horizontal + 18 + iconExtra);
         if (btn.Width < desiredW)
             btn.Width = desiredW;
     }
@@ -280,11 +281,17 @@ public static class UiHelper
         {
             case TextBox tb:
                 tb.BorderStyle = BorderStyle.FixedSingle;
-                tb.BackColor = ThemeColors.PanelBackground;
+                tb.BackColor = tb.ReadOnly ? ThemeColors.ContentBackground : ThemeColors.PanelBackground;
                 tb.ForeColor = ThemeColors.Text;
                 tb.Font = BodyFont;
                 tb.Anchor = AnchorStyles.Left;
                 tb.Margin = new Padding(0, 4, 14, 4);
+                if (tb.ReadOnly) tb.TabStop = false;
+                if (tb.Multiline)
+                {
+                    tb.WordWrap = true;
+                    if (tb.ScrollBars == ScrollBars.None) tb.ScrollBars = ScrollBars.Vertical;
+                }
                 if (!string.IsNullOrEmpty(tb.PlaceholderText))
                 {
                     int needed = TextRenderer.MeasureText(tb.PlaceholderText, tb.Font).Width + 24;
@@ -549,9 +556,9 @@ public static class UiHelper
         btn.FlatAppearance.BorderSize = 0;
         btn.FlatAppearance.MouseOverBackColor = ThemeColors.SidebarHover;
         btn.FlatAppearance.MouseDownBackColor = ThemeColors.RibbonDark;
-        btn.Height = Math.Max(32, TextRenderer.MeasureText("Ág", ToolbarButtonFont).Height + 10);
-        btn.Padding = new Padding(8, 0, 8, 0);
-        btn.Margin = new Padding(0, 1, 7, 1);
+        btn.Height = Math.Max(34, TextRenderer.MeasureText("Ág", ToolbarButtonFont).Height + 12);
+        btn.Padding = new Padding(10, 0, 10, 0);
+        btn.Margin = new Padding(0, 2, 8, 2);
         btn.ImageAlign = ContentAlignment.MiddleLeft;
         btn.TextAlign = ContentAlignment.MiddleLeft;
         btn.TextImageRelation = TextImageRelation.ImageBeforeText;
@@ -561,8 +568,8 @@ public static class UiHelper
             btn.Image = ResizeIcon(btn.Image, iconSize);
 
         int textW = TextRenderer.MeasureText(btn.Text, btn.Font).Width;
-        int iconW = btn.Image != null ? iconSize + 6 : 0;
-        btn.Width = textW + iconW + btn.Padding.Horizontal + 2;
+        int iconW = btn.Image != null ? iconSize + 8 : 0;
+        btn.Width = textW + iconW + btn.Padding.Horizontal + 24;
     }
 
     [DllImport("dwmapi.dll")]

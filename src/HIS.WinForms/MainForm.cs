@@ -515,7 +515,8 @@ public partial class MainForm : Form
     private void ApplyPermissions()
     {
         bool isAdmin = _session?.IsAdmin ?? false;
-        if (isAdmin)
+        bool isNurse = _session?.IsNurse ?? false;
+        if (isAdmin || isNurse)
         {
             EnsureAdminClassicShell();
             return;
@@ -562,7 +563,7 @@ public partial class MainForm : Form
 
     private void NavigateDefaultLandingPage()
     {
-        if (_session?.IsAdmin == true)
+        if (_session?.IsAdmin == true || _session?.IsNurse == true)
         {
             NavigateAdminDefault();
             return;
