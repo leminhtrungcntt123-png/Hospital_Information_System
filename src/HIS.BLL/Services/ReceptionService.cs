@@ -1,616 +1,453 @@
+using System.ComponentModel.DataAnnotations;
+using System.Data;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using HIS.BLL.Common;
 using HIS.BLL.DTOs;
-using HIS.BLL.Interfaces;
+using HIS.BLL.Options;
 using HIS.DAL;
 using HIS.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace HIS.BLL.Services;
 
-public class ReceptionService : IReceptionService
+public sealed class ReceptionService(
+    AppDbContext db,
+    TimeProvider clock,
+    IOptions<BookingOptions> options) : IReceptionService
 {
-    private static readonly string[] WaitingCodes = { AppointmentStatus.Codes.Pending, AppointmentStatus.Codes.Confirmed };
-    private static readonly string[] ReceivedCodes = { AppointmentStatus.Codes.CheckedIn, AppointmentStatus.Codes.InProgress, AppointmentStatus.Codes.Completed };
-    private static readonly string[] CancelledCodes = { AppointmentStatus.Codes.Cancelled };
+    private DateTime Now => DateTime.SpecifyKind(clock.GetLocalNow().DateTime, DateTimeKind.Unspecified);
 
-    private readonly AppDbContext _context;
+    private DateOnly Today => DateOnly.FromDateTime(Now);
 
-    public ReceptionService(AppDbContext context)
+    private async Task<Nurse?> NurseAsync(int accountId, CancellationToken ct) =>
+        await db.Nurses
+            .Include(n => n.Department)
+            .SingleOrDefaultAsync(
+                n => n.AccountId == accountId
+                    && n.Account.IsActive
+                    && n.Account.Role.Code == "NURSE"
+                    && n.DepartmentId != null,
+                ct);
+
+    public async Task<Result<ReceptionDesk>> GetDeskAsync(
+        int staffAccountId,
+        string? search,
+        CancellationToken ct = default)
     {
-        _context = context;
-    }
+        var nurse = await NurseAsync(staffAccountId, ct);
 
-    public async Task<ReceptionCountsDto> GetCountsAsync(CancellationToken cancellationToken = default)
-    {
-        var statusMap = await LoadStatusMapAsync(cancellationToken);
-        var waitingIds = ResolveIds(statusMap, WaitingCodes);
-        var receivedIds = ResolveIds(statusMap, ReceivedCodes);
-        var cancelledIds = ResolveIds(statusMap, CancelledCodes);
-
-        DateTime today = DateTime.Today;
-        DateTime tomorrow = today.AddDays(1);
-        IQueryable<Appointment> todayAppointments = InDay(_context.Appointments.AsNoTracking(), today);
-
-        int waiting = waitingIds.Count == 0
-            ? 0
-            : await todayAppointments.CountAsync(a => waitingIds.Contains(a.StatusId), cancellationToken);
-
-        int received = receivedIds.Count == 0
-            ? 0
-            : await todayAppointments.CountAsync(a => receivedIds.Contains(a.StatusId), cancellationToken);
-
-        int scheduled = waitingIds.Count == 0
-            ? 0
-            : await _context.Appointments.AsNoTracking()
-                .CountAsync(a => a.Slot != null
-                                 && a.Slot.StartTime >= tomorrow
-                                 && waitingIds.Contains(a.StatusId), cancellationToken);
-
-        int cancelled = cancelledIds.Count == 0
-            ? 0
-            : await todayAppointments.CountAsync(a => cancelledIds.Contains(a.StatusId), cancellationToken);
-
-        return new ReceptionCountsDto(waiting, received, scheduled, cancelled);
-    }
-
-    public async Task<IReadOnlyList<ReceptionItemDto>> GetReceptionListAsync(
-        ReceptionTab tab,
-        string? search = null,
-        CancellationToken cancellationToken = default)
-    {
-        var statusMap = await LoadStatusMapAsync(cancellationToken);
-
-        List<int> statusIds = tab switch
+        if (nurse == null)
         {
-            ReceptionTab.Waiting => ResolveIds(statusMap, WaitingCodes),
-            ReceptionTab.Received => ResolveIds(statusMap, ReceivedCodes),
-            ReceptionTab.Scheduled => ResolveIds(statusMap, WaitingCodes),
-            ReceptionTab.Cancelled => ResolveIds(statusMap, CancelledCodes),
-            _ => new List<int>()
-        };
-
-        if (statusIds.Count == 0)
-        {
-            return Array.Empty<ReceptionItemDto>();
+            return Result.Failure<ReceptionDesk>("Forbidden", "Tài khoản chưa có quyền tiếp nhận trong khoa.");
         }
 
-        DateTime today = DateTime.Today;
-        DateTime tomorrow = today.AddDays(1);
+        var start = Today.ToDateTime(TimeOnly.MinValue);
+        var end = start.AddDays(1);
+        search = search?.Trim();
 
-        IQueryable<Appointment> query = _context.Appointments
+        var visits = db.Appointments
             .AsNoTracking()
-            .Include(a => a.Patient)
-            .Include(a => a.Status)
-            .Include(a => a.Room)
-                .ThenInclude(r => r!.Department)
-            .Include(a => a.Slot)
-                .ThenInclude(s => s!.Doctor)
-            .Include(a => a.Slot)
-                .ThenInclude(s => s!.Room)
-                    .ThenInclude(r => r!.Department);
+            .Where(a => a.DepartmentId == nurse.DepartmentId
+                && !a.AppointmentCode.StartsWith("DEP-")
+                && ((a.Slot != null
+                        && a.Slot.StartTime >= start
+                        && a.Slot.StartTime < end)
+                    || (a.Slot == null
+                        && a.CreatedAt >= start
+                        && a.CreatedAt < end)));
 
-        query = tab == ReceptionTab.Scheduled
-            ? query.Where(a => a.Slot != null && a.Slot.StartTime >= tomorrow)
-            : InDay(query, today);
-
-        query = query.Where(a => statusIds.Contains(a.StatusId));
-
-        if (!string.IsNullOrWhiteSpace(search))
+        if (!string.IsNullOrEmpty(search))
         {
-            string keyword = search.Trim();
-            string pattern = $"%{keyword}%";
-            int? patientIdFromCode = TryParsePatientCode(keyword);
-
-            query = query.Where(a =>
-                EF.Functions.ILike(a.AppointmentCode, pattern) ||
-                EF.Functions.ILike(a.Patient.FullName, pattern) ||
-                EF.Functions.ILike(a.Patient.PhoneNumber, pattern) ||
-                (a.Patient.NationalId != null && EF.Functions.ILike(a.Patient.NationalId, pattern)) ||
-                (a.Patient.InsuranceCardNumber != null && EF.Functions.ILike(a.Patient.InsuranceCardNumber, pattern)) ||
-                (patientIdFromCode != null && a.PatientId == patientIdFromCode));
+            visits = visits
+                .Where(a => a.AppointmentCode == search
+                    || a.Patient.PhoneNumber == search
+                    || a.Patient.NationalId == search
+                    || a.QueueNumber == search);
+        }
+        else
+        {
+            visits = visits.Where(a => a.StatusId >= 1 && a.StatusId <= 6);
         }
 
-        List<Appointment> rows = await query.ToListAsync(cancellationToken);
+        var rows = await visits
+            .OrderByDescending(a => a.PriorityLevel)
+            .ThenBy(a => a.Slot != null ? a.Slot.StartTime : a.CreatedAt)
+            .Select(a => new ReceptionVisit(
+                a.Id,
+                a.AppointmentCode,
+                a.Patient.FullName,
+                a.Patient.DateOfBirth,
+                a.Patient.PhoneNumber,
+                a.Doctor != null ? a.Doctor.FullName : "Chưa phân công",
+                a.Room != null ? a.Room.RoomNumber : "",
+                a.Slot != null ? a.Slot.StartTime : a.CreatedAt,
+                a.BookingChannel,
+                a.StatusId,
+                a.QueueNumber,
+                a.PriorityLevel))
+            .Take(100)
+            .ToListAsync(ct);
 
-        List<ReceptionItemDto> items = rows.Select(a => MapItem(a)).ToList();
+        var schedules = await db.DoctorSchedules
+            .AsNoTracking()
+            .Include(s => s.Doctor)
+            .Include(s => s.Room)
+            .Where(s => s.Doctor.DepartmentId == nurse.DepartmentId
+                && s.Doctor.Account.IsActive
+                && s.Status == DoctorScheduleStatus.Approved
+                && s.WorkDate == Today
+                && s.RoomId != null
+                // cùng điều kiện với đăng ký vãng lai (phòng phải thuộc khoa), tránh hiện ca rồi báo "không còn tiếp nhận"
+                && s.Room != null && s.Room.DepartmentId == nurse.DepartmentId
+                && !db.ScheduleExceptions
+                    .Any(e => e.DoctorId == s.DoctorId
+                        && e.Date == Today
+                        && e.Status == ScheduleExceptionStatus.Approved
+                        && (e.Shift == null
+                            || e.Shift == s.Shift)))
+            .OrderBy(s => s.StartTime)
+            .ThenBy(s => s.Doctor.FullName)
+            .ToListAsync(ct);
 
-        IEnumerable<ReceptionItemDto> ordered = tab switch
-        {
-            ReceptionTab.Waiting => items
-                .OrderByDescending(i => i.PriorityLevel)
-                .ThenBy(i => i.AppointmentTime),
-            ReceptionTab.Received => items.OrderByDescending(i => i.AppointmentTime),
-            ReceptionTab.Scheduled => items.OrderBy(i => i.AppointmentTime),
-            ReceptionTab.Cancelled => items.OrderByDescending(i => i.AppointmentTime),
-            _ => items
-        };
+        var choices = schedules
+            .Where(s => Today.ToDateTime(s.StartTime) <= Now
+                && Today.ToDateTime(s.EndTime) >= Now)
+            .Select(s => new ReceptionSchedule(
+                s.Id,
+                $"{s.Doctor.FullName} · Phòng {(s.Room != null ? s.Room.RoomNumber : "")} · {s.StartTime:HH:mm}–{s.EndTime:HH:mm}"))
+            .ToList();
 
-        return ordered.ToList();
+        var patients = !string.IsNullOrEmpty(search)
+            && search.Length >= 9
+                ? await db.Patients
+                    .AsNoTracking()
+                    .Where(p => p.PhoneNumber == search
+                        || p.NationalId == search)
+                    .OrderBy(p => p.FullName)
+                    .Select(p => new ReceptionPatient(
+                        p.Id,
+                        p.FullName,
+                        p.DateOfBirth,
+                        p.PhoneNumber))
+                    .Take(20)
+                    .ToListAsync(ct)
+                : [];
+
+        return Result.Success(new ReceptionDesk(
+            nurse.Department!.Name,
+            Today,
+            rows,
+            choices,
+            patients));
     }
 
-    public async Task<ReceptionPatientDto?> FindPatientAsync(string keyword, CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(keyword))
+    public Task<Result<string>> CheckInAsync(
+        int staffAccountId,
+        int appointmentId,
+        bool identityVerified,
+        CancellationToken ct = default) => WriteAsync(
+        staffAccountId,
+        async nurse =>
         {
-            return null;
-        }
+            Require(identityVerified, "Cần đối chiếu danh tính người khám trước khi tiếp nhận.");
 
-        string normalized = keyword.Trim();
-        int? patientIdFromCode = TryParsePatientCode(normalized);
+            var a = await db.Appointments
+                .Include(a => a.Slot)
+                .Include(a => a.Patient)
+                .SingleOrDefaultAsync(a => a.Id == appointmentId
+                    && a.DepartmentId == nurse.DepartmentId, ct);
+            Require(a != null, "Không tìm thấy lịch trong khoa phụ trách.");
 
-        Patient? patient = null;
-
-        if (patientIdFromCode is int patientId)
-        {
-            patient = await _context.Patients.AsNoTracking()
-                .FirstOrDefaultAsync(p => p.Id == patientId, cancellationToken);
-        }
-
-        patient ??= await _context.Patients.AsNoTracking()
-            .FirstOrDefaultAsync(p =>
-                p.PhoneNumber == normalized ||
-                p.NationalId == normalized ||
-                p.InsuranceCardNumber == normalized, cancellationToken);
-
-        patient ??= await _context.Patients.AsNoTracking()
-            .FirstOrDefaultAsync(p => EF.Functions.ILike(p.FullName, normalized), cancellationToken);
-
-        return patient == null ? null : MapPatient(patient);
-    }
-
-    public async Task<IReadOnlyList<DepartmentOptionDto>> GetDepartmentsAsync(CancellationToken cancellationToken = default)
-    {
-        return await _context.Departments
-            .AsNoTracking()
-            .OrderBy(d => d.Name)
-            .Select(d => new DepartmentOptionDto(d.Id, d.Name))
-            .ToListAsync(cancellationToken);
-    }
-
-    public async Task<IReadOnlyList<DoctorOptionDto>> GetDoctorsAsync(int? departmentId = null, CancellationToken cancellationToken = default)
-    {
-        IQueryable<Doctor> query = _context.Doctors.AsNoTracking();
-
-        if (departmentId is int id && id > 0)
-        {
-            query = query.Where(d => d.DepartmentId == id);
-        }
-
-        return await query
-            .OrderBy(d => d.FullName)
-            .Select(d => new DoctorOptionDto(d.Id, d.DepartmentId, d.FullName, d.Specialty ?? string.Empty))
-            .ToListAsync(cancellationToken);
-    }
-
-    public async Task<CreateReceptionResult> CreateReceptionAsync(
-        CreateReceptionRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        ValidateRequest(request);
-
-        DateTime now = DateTime.Now;
-        string fullName = request.FullName.Trim();
-        string phoneNumber = NormalizePhone(request.PhoneNumber);
-        string? nationalId = NullIfWhiteSpace(request.NationalId);
-        string? address = NullIfWhiteSpace(request.Address);
-        string? insuranceCard = NullIfWhiteSpace(request.InsuranceCardNumber);
-
-        Department department = await _context.Departments
-            .AsNoTracking()
-            .FirstOrDefaultAsync(d => d.Id == request.DepartmentId, cancellationToken)
-            ?? throw new ArgumentException("Khoa/phòng đã chọn không tồn tại.");
-
-        Doctor? doctor = null;
-        if (request.DoctorId is int doctorId)
-        {
-            doctor = await _context.Doctors
-                .AsNoTracking()
-                .FirstOrDefaultAsync(d => d.Id == doctorId && d.DepartmentId == department.Id, cancellationToken)
-                ?? throw new ArgumentException("Bác sĩ đã chọn không thuộc khoa/phòng này.");
-        }
-
-        int? roomId = null;
-        if (doctor != null)
-        {
-            roomId = await _context.DoctorSchedules
-                .AsNoTracking()
-                .Where(s => s.DoctorId == doctor.Id && s.IsActive)
-                .OrderBy(s => s.Id)
-                .Select(s => (int?)s.RoomId)
-                .FirstOrDefaultAsync(cancellationToken);
-        }
-
-        roomId ??= await _context.ClinicRooms
-            .AsNoTracking()
-            .Where(r => r.DepartmentId == department.Id)
-            .OrderBy(r => r.Id)
-            .Select(r => (int?)r.Id)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        if (roomId == null)
-        {
-            throw new InvalidOperationException("Khoa đã chọn chưa được cấu hình phòng khám.");
-        }
-
-        var statusMap = await LoadStatusMapAsync(cancellationToken);
-        if (!statusMap.TryGetValue(AppointmentStatus.Codes.CheckedIn, out int checkedInStatusId))
-        {
-            throw new InvalidOperationException("Cơ sở dữ liệu chưa có trạng thái CHECKED_IN. Vui lòng nạp dữ liệu danh mục trạng thái.");
-        }
-
-        Role patientRole = await _context.Roles
-            .AsNoTracking()
-            .FirstOrDefaultAsync(r => r.Code == "PATIENT", cancellationToken)
-            ?? throw new InvalidOperationException("Cơ sở dữ liệu chưa có vai trò PATIENT. Vui lòng nạp dữ liệu danh mục vai trò.");
-
-        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
-
-        try
-        {
-            Patient patient;
-            bool isNewPatient = false;
-
-            if (request.PatientId is int existingPatientId)
+            if (a!.StatusId is >= 3 and <= 6
+                    && a.CheckedInAt != null
+                    && a.QueueNumber != null)
             {
-                patient = await _context.Patients
-                    .FirstOrDefaultAsync(p => p.Id == existingPatientId, cancellationToken)
-                    ?? throw new ArgumentException("Không tìm thấy hồ sơ bệnh nhân đã chọn.");
+                return a.QueueNumber;
+            }
 
-                patient.PhoneNumber = phoneNumber;
-                patient.Address = address;
-                patient.InsuranceCardNumber = insuranceCard;
+            Require(
+                a.StatusId == (int)AppointmentStatusId.Confirmed
+                    && a.BookingChannel == BookingChannel.Web
+                    && a.Slot != null
+                    && a.RoomId != null,
+                "Chỉ tiếp nhận lịch web đã xác nhận và có phòng khám.");
+            Require(a.Slot!.Status != SlotStatus.Blocked, "Ca khám đã bị khóa. Vui lòng kiểm tra lịch điều chỉnh.");
+
+            var schedule = await db.DoctorSchedules
+                .Where(s => s.DoctorId == a.DoctorId
+                    && s.RoomId == a.RoomId
+                    && s.Doctor.Account.IsActive
+                    && s.Doctor.DepartmentId == nurse.DepartmentId
+                    && s.Room != null
+                    && s.Room.DepartmentId == nurse.DepartmentId
+                    && s.WorkDate == Today
+                    && s.Status == DoctorScheduleStatus.Approved
+                    && s.Shift == (a.Slot.StartTime.Hour < 12 ? ExamShift.Morning : ExamShift.Afternoon))
+                .FirstOrDefaultAsync(ct);
+            Require(
+                schedule != null
+                    && CanCheckIn(Now, a.Slot.StartTime, Today.ToDateTime(schedule.EndTime), options.Value.CheckInEarlyMinutes),
+                "Chỉ tiếp nhận lịch khám thuộc ngày hôm nay và bác sĩ có lịch trực hợp lệ.");
+            Require(
+                !await db.ScheduleExceptions
+                    .AnyAsync(
+                    e => e.DoctorId == a.DoctorId
+                        && e.Date == Today
+                        && e.Status == ScheduleExceptionStatus.Approved
+                        && (e.Shift == null
+                            || e.Shift == schedule!.Shift),
+                    ct),
+                "Bác sĩ đã có thay đổi lịch được duyệt.");
+
+            var link = await db.AccountPatientProfiles
+                .SingleOrDefaultAsync(l => l.AccountId == a.BookedBy
+                    && l.PatientId == a.PatientId, ct);
+
+            if (link?.Status == LinkStatus.Pending)
+            {
+                link.Status = LinkStatus.Active;
+                link.VerifiedBy = staffAccountId;
+                link.VerifiedAt = Now;
+                // Identity verification does not grant access to another adult's medical records.
+                link.CanViewRecords = link.Relationship == PatientRelationship.Self
+                    || link.Relationship == PatientRelationship.Child
+                    && a.Patient.DateOfBirth.AddYears(18) > Today;
+            }
+
+            a.QueueNumber = await IssueNumberAsync(a.RoomId!.Value, schedule!.Shift, BookingChannel.Web, ct);
+            a.CheckedInAt = Now;
+            a.StatusId = (int)AppointmentStatusId.CheckedIn;
+            db.AppointmentStatusHistories.Add(new AppointmentStatusHistory { Appointment = a, OldStatusId = 2, NewStatusId = 3, PerformedBy = staffAccountId, ChangedAt = Now });
+            Audit(staffAccountId, a.PatientId, "CHECK_IN_WEB");
+
+            return a.QueueNumber;
+        },
+        ct);
+
+    public Task<Result<string>> RegisterWalkInAsync(
+        int staffAccountId,
+        WalkInReceptionRequest request,
+        CancellationToken ct = default) => WriteAsync(
+        staffAccountId,
+        async nurse =>
+        {
+            Require(
+                Validator.TryValidateObject(request, new ValidationContext(request), [], true),
+                "Kiểm tra lại thông tin đăng ký.");
+            Require(request.IdentityVerified, "Cần đối chiếu danh tính người khám trước khi tiếp nhận.");
+
+            var schedule = await db.DoctorSchedules
+                .Include(s => s.Doctor)
+                .SingleOrDefaultAsync(
+                s => s.Id == request.ScheduleId
+                    && s.Doctor.DepartmentId == nurse.DepartmentId
+                    && s.Room != null
+                    && s.Room.DepartmentId == nurse.DepartmentId
+                    && s.Doctor.Account.IsActive
+                    && s.Status == DoctorScheduleStatus.Approved
+                    && s.WorkDate == Today,
+                ct);
+            Require(
+                schedule != null
+                    && Now >= Today.ToDateTime(schedule.StartTime)
+                    && Now <= Today.ToDateTime(schedule.EndTime),
+                "Ca khám không còn tiếp nhận trong khoa này.");
+            Require(
+                !await db.ScheduleExceptions
+                    .AnyAsync(
+                    e => e.DoctorId == schedule!.DoctorId
+                        && e.Date == Today
+                        && e.Status == ScheduleExceptionStatus.Approved
+                        && (e.Shift == null
+                            || e.Shift == schedule.Shift),
+                    ct),
+                "Bác sĩ đã có thay đổi lịch được duyệt.");
+            Patient? patient;
+
+            if (request.PatientId.HasValue)
+            {
+                patient = await db.Patients
+                    .SingleOrDefaultAsync(p => p.Id == request.PatientId, ct);
+                Require(patient != null, "Hồ sơ người khám không tồn tại.");
+                if (!string.IsNullOrWhiteSpace(request.Allergies))
+                {
+                    patient!.Allergies = request.Allergies.Trim();
+                }
             }
             else
             {
-                Patient? duplicate = null;
-                if (nationalId != null)
+                Require(
+                    !string.IsNullOrWhiteSpace(request.FullName)
+                        && request.FullName.Trim().Length >= 2
+                        && !request.FullName.Contains('<')
+                        && !request.FullName.Contains('>'),
+                    "Nhập họ tên người khám hợp lệ.");
+                Require(
+                    request.DateOfBirth.HasValue
+                        && request.DateOfBirth <= Today
+                        && request.DateOfBirth >= Today.AddYears(-130),
+                    "Ngày sinh không hợp lệ.");
+                Require(
+                    Regex.IsMatch(request.PhoneNumber?.Trim() ?? "", @"^[0-9+ ()-]{9,15}$"),
+                    "Số điện thoại không hợp lệ.");
+                Require(request.Gender == null
+                        || Enum.IsDefined(request.Gender.Value), "Giới tính không hợp lệ.");
+                var nationalId = string.IsNullOrWhiteSpace(request.NationalId) ? null : request.NationalId.Trim();
+                Require(
+                    nationalId == null
+                        || !await db.Patients
+                        .AnyAsync(p => p.NationalId == nationalId, ct),
+                    "CCCD đã có hồ sơ. Hãy tìm và chọn hồ sơ sẵn có.");
+                Require(
+                    !await db.Patients
+                        .AnyAsync(
+                        p => p.FullName == request.FullName!.Trim()
+                            && p.DateOfBirth == request.DateOfBirth
+                            && p.PhoneNumber == request.PhoneNumber!.Trim(),
+                        ct),
+                    "Người khám đã có hồ sơ. Hãy tìm và chọn hồ sơ sẵn có.");
+                patient = new Patient
                 {
-                    duplicate = await _context.Patients
-                        .FirstOrDefaultAsync(p => p.NationalId == nationalId, cancellationToken);
-                }
-
-                if (duplicate != null)
-                {
-                    patient = duplicate;
-                    patient.PhoneNumber = phoneNumber;
-                    patient.Address = address;
-                    patient.InsuranceCardNumber = insuranceCard;
-                }
-                else
-                {
-                    var account = new Account
-                    {
-                        Username = await GenerateUsernameAsync(cancellationToken),
-                        PasswordHash = BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N")),
-                        RoleId = patientRole.Id,
-                        IsActive = true,
-                        CreatedAt = now,
-                        UpdatedAt = now
-                    };
-
-                    patient = new Patient
-                    {
-                        Account = account,
-                        FullName = fullName,
-                        DateOfBirth = request.DateOfBirth,
-                        Gender = request.Gender,
-                        NationalId = nationalId,
-                        PhoneNumber = phoneNumber,
-                        Address = address,
-                        InsuranceCardNumber = insuranceCard,
-                        CreatedAt = now
-                    };
-
-                    _context.Patients.Add(patient);
-                    isNewPatient = true;
-                }
+                    FullName = request.FullName!.Trim(),
+                    DateOfBirth = request.DateOfBirth!.Value,
+                    PhoneNumber = request.PhoneNumber!.Trim(),
+                    NationalId = nationalId,
+                    Address = request.Address?.Trim(),
+                    Gender = request.Gender,
+                    Allergies = string.IsNullOrWhiteSpace(request.Allergies) ? null : request.Allergies.Trim(),
+                    CreatedAt = Now
+                };
+                db.Patients.Add(patient);
             }
 
-            string queueNumber = await GenerateQueueNumberAsync(DateTime.Today, cancellationToken);
+            var dayStart = Today.ToDateTime(TimeOnly.MinValue);
+            var dayEnd = dayStart.AddDays(1);
+            Require(
+                patient!.Id == 0
+                    || !await db.Appointments
+                    .AnyAsync(
+                    a => a.PatientId == patient.Id
+                        && a.DepartmentId == nurse.DepartmentId
+                        && !a.AppointmentCode.StartsWith("DEP-")
+                        && a.StatusId >= 1
+                        && a.StatusId <= 5
+                        && ((a.Slot != null
+                                && a.Slot.StartTime >= dayStart
+                                && a.Slot.StartTime < dayEnd)
+                            || a.Slot == null
+                            && a.CreatedAt >= dayStart
+                            && a.CreatedAt < dayEnd),
+                    ct),
+                "Người khám đã có lượt đang hiệu lực hôm nay tại khoa.");
 
-            var appointment = new Appointment
+            var a = new Appointment
             {
-                AppointmentCode = await GenerateAppointmentCodeAsync(cancellationToken),
+                AppointmentCode = "HIS-" + Today.ToString("yyyyMMdd") + "-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)),
                 Patient = patient,
-                StatusId = checkedInStatusId,
-                BookingChannel = BookingChannelCodes.OnSite,
-                VisitType = "WALK_IN",
-                PriorityLevel = Math.Clamp(request.PriorityLevel, 0, 3),
-                QueueNumber = queueNumber,
-                Reason = Truncate(NullIfWhiteSpace(request.Reason), 255),
-                RoomId = roomId,
-                CreatedAt = now,
-                UpdatedAt = now
+                DepartmentId = nurse.DepartmentId,
+                DoctorId = schedule!.DoctorId,
+                RoomId = schedule.RoomId,
+                BookingChannel = BookingChannel.OnSite,
+                VisitType = VisitType.WalkIn,
+                StatusId = 3,
+                CheckedInAt = Now,
+                QueueNumber = await IssueNumberAsync(schedule.RoomId!.Value, schedule.Shift, BookingChannel.OnSite, ct),
+                PriorityLevel = request.PriorityLevel,
+                Reason = request.Reason?.Trim(),
+                CreatedAt = Now,
+                UpdatedAt = Now
             };
+            db.Appointments.Add(a);
+            db.AppointmentStatusHistories.Add(new AppointmentStatusHistory { Appointment = a, NewStatusId = 3, PerformedBy = staffAccountId, ChangedAt = Now });
+            await db.SaveChangesAsync(ct);
+            Audit(staffAccountId, patient.Id, "REGISTER_WALK_IN");
 
-            appointment.StatusHistories.Add(new AppointmentStatusHistory
+            return a.QueueNumber;
+        },
+        ct);
+
+    public static bool CanCheckIn(
+        DateTime now,
+        DateTime slot,
+        DateTime shiftEnd,
+        int earlyMinutes) => now.Date == slot.Date;
+
+    private async Task<string> IssueNumberAsync(
+        int roomId,
+        ExamShift shift,
+        BookingChannel channel,
+        CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock({roomId}, {Today.DayNumber * 10 + (int)shift * 2 + (int)channel})",
+            ct);
+
+        var counter = await db.QueueCounters
+            .SingleOrDefaultAsync(q => q.QueueDate == Today
+                && q.RoomId == roomId
+                && q.Shift == shift
+                && q.Channel == channel, ct);
+
+        if (counter == null)
+        {
+            counter = new QueueCounter
             {
-                NewStatusId = checkedInStatusId,
-                ChangedAt = now
-            });
-
-            _context.Appointments.Add(appointment);
-            await _context.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-
-            return new CreateReceptionResult(
-                appointment.Id,
-                appointment.AppointmentCode,
-                patient.Id,
-                patient.Id.ToPatientCode(),
-                queueNumber,
-                isNewPatient);
+                QueueDate = Today,
+                RoomId = roomId,
+                Shift = shift,
+                Channel = channel
+            };
+            db.QueueCounters.Add(counter);
         }
-        catch (DbUpdateException ex)
+
+        counter.LastNumber++;
+
+        return (channel == BookingChannel.Web ? "O" : "W") + counter.LastNumber.ToString("D2");
+    }
+
+    private void Audit(
+        int accountId,
+        int patientId,
+        string action) => db.AccessLogs.Add(new AccessLog { AccountId = accountId, PatientId = patientId, Action = action, OccurredAt = Now });
+
+    private sealed class ReceptionException(string message) : Exception(message);
+
+    private static void Require(bool valid, string message)
+    {
+        if (!valid)
         {
-            await transaction.RollbackAsync(cancellationToken);
-            throw new InvalidOperationException(
-                "Không thể lưu hồ sơ tiếp nhận. Số CCCD hoặc thông tin bệnh nhân có thể đã tồn tại.",
-                ex);
+            throw new ReceptionException(message);
         }
     }
 
-    public async Task<ReceptionActionResult> CheckInAsync(int appointmentId, CancellationToken cancellationToken = default)
+    private async Task<Result<string>> WriteAsync(
+        int accountId,
+        Func<Nurse, Task<string>> action,
+        CancellationToken ct)
     {
-        var statusMap = await LoadStatusMapAsync(cancellationToken);
-        if (!statusMap.TryGetValue(AppointmentStatus.Codes.CheckedIn, out int checkedInStatusId))
+        try
         {
-            throw new InvalidOperationException("Cơ sở dữ liệu chưa có trạng thái CHECKED_IN.");
+            return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+                {
+                    db.ChangeTracker.Clear();
+                    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+                    var nurse = await NurseAsync(accountId, ct);
+                    Require(nurse != null, "Tài khoản chưa có quyền tiếp nhận trong khoa.");
+                    await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({nurse!.DepartmentId!.Value}, {Today.DayNumber})", ct);
+                    var number = await action(nurse);
+                    await db.SaveChangesAsync(ct);
+                    await tx.CommitAsync(ct);
+
+                    return Result.Success(number);
+                });
         }
-
-        Appointment? appointment = await _context.Appointments
-            .Include(a => a.Patient)
-            .Include(a => a.Status)
-            .Include(a => a.Slot)
-            .FirstOrDefaultAsync(a => a.Id == appointmentId, cancellationToken);
-
-        if (appointment == null)
+        catch (ReceptionException e)
         {
-            return new ReceptionActionResult(false, "Không tìm thấy lượt khám cần tiếp nhận.");
+            db.ChangeTracker.Clear();
+
+            return Result.Failure<string>("Reception", e.Message);
         }
-
-        if (appointment.Status.Code is not (AppointmentStatus.Codes.Pending or AppointmentStatus.Codes.Confirmed))
-        {
-            return new ReceptionActionResult(
-                false,
-                $"Lượt khám {appointment.AppointmentCode} đang ở trạng thái \"{appointment.Status.Name}\", không thể tiếp nhận.");
-        }
-
-        DateTime now = DateTime.Now;
-        string queueNumber = appointment.QueueNumber ?? string.Empty;
-
-        if (string.IsNullOrWhiteSpace(queueNumber))
-        {
-            queueNumber = await GenerateQueueNumberAsync(DateTime.Today, cancellationToken);
-            appointment.QueueNumber = queueNumber;
-        }
-
-        int oldStatusId = appointment.StatusId;
-        appointment.StatusId = checkedInStatusId;
-        appointment.UpdatedAt = now;
-
-        if (appointment.RoomId == null && appointment.Slot?.RoomId is int slotRoomId)
-        {
-            appointment.RoomId = slotRoomId;
-        }
-
-        _context.AppointmentStatusHistories.Add(new AppointmentStatusHistory
-        {
-            AppointmentId = appointment.Id,
-            OldStatusId = oldStatusId,
-            NewStatusId = checkedInStatusId,
-            ChangedAt = now
-        });
-
-        await _context.SaveChangesAsync(cancellationToken);
-
-        return new ReceptionActionResult(
-            true,
-            $"Đã tiếp nhận bệnh nhân {appointment.Patient.FullName}.",
-            queueNumber);
-    }
-
-    private static void ValidateRequest(CreateReceptionRequest request)
-    {
-        if (string.IsNullOrWhiteSpace(request.FullName))
-        {
-            throw new ArgumentException("Vui lòng nhập họ tên bệnh nhân.");
-        }
-
-        if (request.FullName.Trim().Length > 100)
-        {
-            throw new ArgumentException("Họ tên bệnh nhân không được vượt quá 100 ký tự.");
-        }
-
-        if (request.DateOfBirth == default || request.DateOfBirth > DateOnly.FromDateTime(DateTime.Today))
-        {
-            throw new ArgumentException("Ngày sinh không hợp lệ.");
-        }
-
-        if (request.Gender is not (GenderCodes.Male or GenderCodes.Female or GenderCodes.Other))
-        {
-            throw new ArgumentException("Vui lòng chọn giới tính.");
-        }
-
-        string phone = NormalizePhone(request.PhoneNumber);
-        if (phone.Length is < 9 or > 15 || !phone.All(char.IsDigit))
-        {
-            throw new ArgumentException("Số điện thoại phải gồm 9 đến 15 chữ số.");
-        }
-
-        if (request.DepartmentId <= 0)
-        {
-            throw new ArgumentException("Vui lòng chọn khoa/phòng khám.");
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.NationalId) && request.NationalId.Trim().Length > 20)
-        {
-            throw new ArgumentException("Số CCCD/hộ chiếu không được vượt quá 20 ký tự.");
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.InsuranceCardNumber) && request.InsuranceCardNumber.Trim().Length > 20)
-        {
-            throw new ArgumentException("Số BHYT không được vượt quá 20 ký tự.");
-        }
-    }
-
-    private async Task<Dictionary<string, int>> LoadStatusMapAsync(CancellationToken cancellationToken)
-    {
-        List<AppointmentStatus> statuses = await _context.AppointmentStatuses
-            .AsNoTracking()
-            .ToListAsync(cancellationToken);
-
-        return statuses.ToDictionary(s => s.Code, s => s.Id, StringComparer.OrdinalIgnoreCase);
-    }
-
-    private async Task<string> GenerateAppointmentCodeAsync(CancellationToken cancellationToken)
-    {
-        for (int attempt = 0; attempt < 10; attempt++)
-        {
-            string code = $"LK{DateTime.Now:yyMMddHHmm}{Random.Shared.Next(10, 100)}";
-            bool exists = await _context.Appointments
-                .AsNoTracking()
-                .AnyAsync(a => a.AppointmentCode == code, cancellationToken);
-
-            if (!exists)
-            {
-                return code;
-            }
-
-            await Task.Delay(5, cancellationToken);
-        }
-
-        throw new InvalidOperationException("Không thể sinh mã lượt khám mới. Vui lòng thử lại.");
-    }
-
-    private async Task<string> GenerateQueueNumberAsync(DateTime day, CancellationToken cancellationToken)
-    {
-        List<string> queueNumbers = await InDay(_context.Appointments.AsNoTracking(), day)
-            .Where(a => a.QueueNumber != null)
-            .Select(a => a.QueueNumber!)
-            .ToListAsync(cancellationToken);
-
-        int maxNumber = 0;
-        foreach (string queueNumber in queueNumbers)
-        {
-            if (queueNumber.Length > 1 && int.TryParse(queueNumber.AsSpan(1), out int number))
-            {
-                maxNumber = Math.Max(maxNumber, number);
-            }
-        }
-
-        return $"A{maxNumber + 1:D3}";
-    }
-
-    private async Task<string> GenerateUsernameAsync(CancellationToken cancellationToken)
-    {
-        for (int attempt = 0; attempt < 10; attempt++)
-        {
-            string username = $"bn{DateTime.Now:yyMMddHHmmss}{Random.Shared.Next(100, 1000)}";
-            bool exists = await _context.Accounts
-                .AsNoTracking()
-                .AnyAsync(a => a.Username == username, cancellationToken);
-
-            if (!exists)
-            {
-                return username;
-            }
-
-            await Task.Delay(5, cancellationToken);
-        }
-
-        throw new InvalidOperationException("Không thể sinh tài khoản bệnh nhân mới. Vui lòng thử lại.");
-    }
-
-    private static IQueryable<Appointment> InDay(IQueryable<Appointment> query, DateTime day)
-    {
-        DateTime end = day.AddDays(1);
-
-        return query.Where(a =>
-            (a.Slot != null && a.Slot.StartTime >= day && a.Slot.StartTime < end) ||
-            (a.SlotId == null && a.CreatedAt >= day && a.CreatedAt < end));
-    }
-
-    private static List<int> ResolveIds(IReadOnlyDictionary<string, int> statusMap, IEnumerable<string> codes)
-    {
-        return codes
-            .Where(code => statusMap.ContainsKey(code))
-            .Select(code => statusMap[code])
-            .ToList();
-    }
-
-    private static ReceptionItemDto MapItem(Appointment appointment)
-    {
-        string departmentName = appointment.Room?.Department.Name
-            ?? appointment.Slot?.Room?.Department?.Name
-            ?? "Chưa phân khoa";
-
-        string doctorName = appointment.Slot?.Doctor.FullName ?? string.Empty;
-        DateTime appointmentTime = appointment.Slot?.StartTime ?? appointment.CreatedAt;
-
-        return new ReceptionItemDto(
-            appointment.Id,
-            appointment.AppointmentCode,
-            appointment.Patient.Id,
-            appointment.Patient.Id.ToPatientCode(),
-            appointment.Patient.FullName,
-            appointment.Patient.Gender.ToGenderVietnamese(),
-            appointment.Patient.DateOfBirth,
-            appointment.Patient.InsuranceCardNumber ?? string.Empty,
-            departmentName,
-            doctorName,
-            appointment.Status.Code,
-            appointment.Status.Name,
-            appointmentTime,
-            appointment.BookingChannel.ToChannelVietnamese(),
-            appointment.VisitType,
-            appointment.PriorityLevel,
-            appointment.PriorityLevel.ToPriorityVietnamese(),
-            appointment.QueueNumber ?? string.Empty,
-            appointment.Reason ?? string.Empty);
-    }
-
-    private static ReceptionPatientDto MapPatient(Patient patient)
-    {
-        return new ReceptionPatientDto(
-            patient.Id,
-            patient.Id.ToPatientCode(),
-            patient.FullName,
-            patient.DateOfBirth,
-            patient.Gender ?? string.Empty,
-            patient.PhoneNumber,
-            patient.NationalId ?? string.Empty,
-            patient.Address ?? string.Empty,
-            patient.InsuranceCardNumber ?? string.Empty);
-    }
-
-    private static int? TryParsePatientCode(string keyword)
-    {
-        if (keyword.StartsWith("BN", StringComparison.OrdinalIgnoreCase)
-            && int.TryParse(keyword.AsSpan(2), out int patientId))
-        {
-            return patientId;
-        }
-
-        return null;
-    }
-
-    private static string NormalizePhone(string? phoneNumber)
-    {
-        if (string.IsNullOrWhiteSpace(phoneNumber))
-        {
-            return string.Empty;
-        }
-
-        return new string(phoneNumber.Where(c => !char.IsWhiteSpace(c) && c != '.' && c != '-').ToArray());
-    }
-
-    private static string? NullIfWhiteSpace(string? value)
-    {
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-    }
-
-    private static string Truncate(string? value, int maxLength)
-    {
-        return value == null || value.Length <= maxLength ? value ?? string.Empty : value[..maxLength];
     }
 }

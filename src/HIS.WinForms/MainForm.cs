@@ -1,11 +1,10 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using HIS.BLL;
-using HIS.BLL.DTOs;
-using HIS.BLL.Interfaces;
 using HIS.BLL.Security;
+using HIS.BLL.Services;
 using HIS.WinForms.Controls;
 using HIS.WinForms.Pages;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HIS.WinForms;
 
@@ -24,12 +23,7 @@ public partial class MainForm : Form
     private const int HTBOTTOMRIGHT = 17;
     private const int ResizeBorder = 6;
 
-    private readonly IBookingService _bookingService;
-    private readonly IAdminService _adminService;
-    private readonly IReceptionService _receptionService;
-    private readonly IStaffService? _staffService;
-    private readonly IDepartmentService? _departmentService;
-    private readonly IAuthService? _authService;
+    private readonly IServiceProvider? _serviceProvider;
     private readonly UserSession? _session;
     private UserControl? _currentPage;
 
@@ -37,9 +31,11 @@ public partial class MainForm : Form
 
     private readonly ToolStripMenuItem _menuItemStaff = new("Quản lý nhân sự và tài khoản");
     private readonly ToolStripMenuItem _menuItemDepartment = new("Quản lý khoa và phòng");
-    private readonly ToolStripMenuItem _menuItemScheduling = new("Quản lý lịch khám và sinh slot");
-    private readonly ISchedulingService? _schedulingService;
+    private readonly ToolStripMenuItem _menuItemCatalog = new("Quản lý danh mục (Phòng, DV, Thuốc, BHYT)");
+    private readonly ToolStripMenuItem _menuItemScheduling = new("Quản lý lịch trực và sinh slot");
     private readonly NavButton _btnNavScheduling = new();
+    private readonly NavButton _btnNavCompletedRecords = new();
+    private readonly NavButton _btnNavParaclinical = new();
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
@@ -48,36 +44,22 @@ public partial class MainForm : Form
     private static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 
     // Constructor không tham số để Visual Studio Designer có thể mở form
-    public MainForm() : this(null!, null!, null!, null!, null!, null!, null!, null!)
+    public MainForm() : this(null!, null!)
     {
     }
 
     // Constructor dùng Dependency Injection khi chạy thật
-    public MainForm(
-        IBookingService bookingService,
-        IAdminService adminService,
-        IReceptionService receptionService,
-        IStaffService staffService,
-        IDepartmentService departmentService,
-        IAuthService authService,
-        UserSession session,
-        ISchedulingService? schedulingService = null)
+    public MainForm(IServiceProvider serviceProvider, UserSession session)
     {
-        _bookingService = bookingService;
-        _adminService = adminService;
-        _receptionService = receptionService;
-        _staffService = staffService;
-        _departmentService = departmentService;
-        _authService = authService;
+        _serviceProvider = serviceProvider;
         _session = session;
-        _schedulingService = schedulingService;
 
         InitializeComponent();
         DoubleBuffered = true;
         KeyPreview = true;
 
+        ConfigureNavLabels();
         BuildSessionMenu();
-
         WireNavigation();
         WireToolbar();
         WireWindowChrome();
@@ -95,7 +77,7 @@ public partial class MainForm : Form
             UpdateClock();
             clockTimer.Start();
             lblBadgeReception.Visible = false;
-            Shown += async (_, _) => await UpdateReceptionBadgeAsync();
+            lblBadgeExamination.Visible = false;
         }
     }
 
@@ -109,8 +91,6 @@ public partial class MainForm : Form
     {
         base.OnHandleCreated(e);
 
-        // Form viền mặc định bị tắt nên phải giới hạn vùng maximized theo vùng làm việc
-        // để cửa sổ không che mất taskbar
         if (LicenseManager.UsageMode != LicenseUsageMode.Designtime)
         {
             MaximizedBounds = Screen.FromHandle(Handle).WorkingArea;
@@ -159,32 +139,27 @@ public partial class MainForm : Form
             m.Result = (IntPtr)HTBOTTOM;
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
+    private void ConfigureNavLabels()
     {
-        base.OnKeyDown(e);
-
-        if (e.KeyCode == Keys.F3)
-        {
-            txtGlobalSearch.Focus();
-            e.Handled = true;
-        }
+        btnNavInpatient.Text = "Điều dưỡng & Sinh hiệu";
+        btnNavPharmacy.Text = "Thu ngân & VietQR";
+        lblNavGroupParaclinical.Text = "TÀI CHÍNH & BÁO CÁO";
     }
 
     private void WireWindowChrome()
     {
+        titleBarPanel.MouseDown += TitleBarMouseDown;
+        lblAppTitle.MouseDown += TitleBarMouseDown;
+        logoMark.MouseDown += TitleBarMouseDown;
+
+        titleBarPanel.DoubleClick += (_, _) => ToggleMaximize();
+        lblAppTitle.DoubleClick += (_, _) => ToggleMaximize();
+
         btnMinimize.Click += (_, _) => WindowState = FormWindowState.Minimized;
         btnMaximize.Click += (_, _) => ToggleMaximize();
         btnClose.Click += (_, _) => Close();
 
-        btnMinimize.FlatAppearance.MouseOverBackColor = Color.FromArgb(29, 79, 126);
-        btnMaximize.FlatAppearance.MouseOverBackColor = Color.FromArgb(29, 79, 126);
-        btnClose.FlatAppearance.MouseOverBackColor = Color.FromArgb(217, 72, 79);
-
-        foreach (Control control in new Control[] { titleBarPanel, logoMark, lblAppTitle, windowControlsPanel })
-        {
-            control.MouseDown += TitleBarMouseDown;
-            control.DoubleClick += (_, _) => ToggleMaximize();
-        }
+        Resize += (_, _) => btnMaximize.Text = WindowState == FormWindowState.Maximized ? "❐" : "□";
     }
 
     private void TitleBarMouseDown(object? sender, MouseEventArgs e)
@@ -200,17 +175,19 @@ public partial class MainForm : Form
         if (WindowState == FormWindowState.Maximized)
         {
             WindowState = FormWindowState.Normal;
-            return;
         }
-
-        MaximizedBounds = Screen.FromControl(this).WorkingArea;
-        WindowState = FormWindowState.Maximized;
+        else
+        {
+            MaximizedBounds = Screen.FromHandle(Handle).WorkingArea;
+            WindowState = FormWindowState.Maximized;
+        }
     }
 
     private void BuildSessionMenu()
     {
         menuSystem.Items.Add(_menuItemStaff);
         menuSystem.Items.Add(_menuItemDepartment);
+        menuSystem.Items.Add(_menuItemCatalog);
         menuSystem.Items.Add(_menuItemScheduling);
     }
 
@@ -218,58 +195,72 @@ public partial class MainForm : Form
     {
         btnNavDashboard.Click += (_, _) => ShowDashboard();
 
-        btnNavReception.Click += (_, _) => ShowReceptionPage();
+        btnNavReception.Click += (_, _) => ShowPlaceholder(
+            "reception",
+            "Tiếp đón & Hàng đợi",
+            "Check-in lịch hẹn, đăng ký khám trực tiếp và điều phối số thứ tự (Phase 1).");
 
         btnNavPatients.Click += (_, _) => ShowPlaceholder(
             "patients",
             "Quản lý bệnh nhân",
-            "Tra cứu và quản lý hồ sơ hành chính, lịch sử khám chữa bệnh.");
+            "Tra cứu hồ sơ hành chính và lịch sử khám chữa bệnh.");
 
-        btnNavExamination.Click += (_, _) => ShowPlaceholder(
-            "examination",
-            "Khám ngoại trú",
-            "Tiếp nhận thông tin lâm sàng, chỉ định cận lâm sàng và kê đơn thuốc.");
+        btnNavExamination.Click += (_, _) => ShowConsultationPage();
 
         btnNavInpatient.Click += (_, _) => ShowPlaceholder(
-            "inpatient",
-            "Quản lý nội trú",
-            "Theo dõi giường bệnh, hồ sơ điều trị và tình trạng khoa phòng.");
+            "nurse",
+            "Điều dưỡng & Sinh hiệu",
+            "Bảng điều khiển điều dưỡng và ghi nhận chỉ số sinh hiệu trước khi khám (Phase 2).");
 
-        _btnNavScheduling.Text = "Lịch khám & Slot";
+        _btnNavScheduling.Text = "Lịch trực & Slot";
         _btnNavScheduling.UseMnemonic = false;
         _btnNavScheduling.Size = new Size(262, 51);
         _btnNavScheduling.Name = "btnNavScheduling";
-        _btnNavScheduling.Click += (_, _) => ShowScheduleSlotPage();
+        _btnNavScheduling.Click += (_, _) => ShowSchedulingPage();
         navHost.Controls.Add(_btnNavScheduling);
 
-        btnNavPharmacy.Click += (_, _) => ShowPlaceholder(
-            "pharmacy",
-            "Dược và kho thuốc",
-            "Quản lý cấp phát, tồn kho và cảnh báo dược.");
+        _btnNavCompletedRecords.Text = "Hồ sơ đã hoàn tất";
+        _btnNavCompletedRecords.UseMnemonic = false;
+        _btnNavCompletedRecords.Size = new Size(262, 51);
+        _btnNavCompletedRecords.Name = "btnNavCompletedRecords";
+        _btnNavCompletedRecords.Click += (_, _) => ShowCompletedRecordsPage();
+        navHost.Controls.Add(_btnNavCompletedRecords);
 
-        btnNavReports.Click += (_, _) => ShowPlaceholder(
-            "reports",
-            "Báo cáo thống kê",
-            "Tổng hợp số liệu hoạt động khám chữa bệnh và vận hành bệnh viện.");
+        _btnNavParaclinical.Text = "Cận lâm sàng";
+        _btnNavParaclinical.UseMnemonic = false;
+        _btnNavParaclinical.Size = new Size(262, 51);
+        _btnNavParaclinical.Name = "btnNavParaclinical";
+        _btnNavParaclinical.Click += (_, _) => ShowParaclinicalPage();
+        navHost.Controls.Add(_btnNavParaclinical);
+
+        btnNavPharmacy.Click += (_, _) => ShowPlaceholder(
+            "cashier",
+            "Thu ngân & VietQR",
+            "Mở/đóng ca thu, thanh toán tiền mặt/chuyển khoản VietQR và in biên lai (Phase 3).");
+
+        btnNavReports.Click += (_, _) => ShowReportsPage();
 
         lblBadgeReception.Click += (_, _) => btnNavReception.PerformClick();
         lblBadgeExamination.Click += (_, _) => btnNavExamination.PerformClick();
 
         btnMenuSystem.Click += (_, _) => menuSystem.Show(btnMenuSystem, new Point(0, btnMenuSystem.Height));
-        menuItemAdmin.Click += (_, _) => ShowAdminPage();
+        btnMenuCatalog.Click += (_, _) => ShowCatalogPage();
+        btnMenuReports.Click += (_, _) => ShowReportsPage();
+        menuItemAdmin.Click += (_, _) => ShowReportsPage();
         _menuItemStaff.Click += (_, _) => ShowStaffPage();
         _menuItemDepartment.Click += (_, _) => ShowDepartmentPage();
-        _menuItemScheduling.Click += (_, _) => ShowScheduleSlotPage();
-        btnSettings.Click += (_, _) => ShowAdminPage();
+        _menuItemCatalog.Click += (_, _) => ShowCatalogPage();
+        _menuItemScheduling.Click += (_, _) => _btnNavScheduling.PerformClick();
+        btnSettings.Click += (_, _) => menuItemAdmin.PerformClick();
 
         btnHelp.Click += (_, _) => MessageBox.Show(
             this,
-            "Hệ thống quản lý bệnh viện HIS phiên bản 2.5.1.\nLiên hệ phòng Công nghệ thông tin khi cần hỗ trợ.",
+            "Hệ thống quản lý bệnh viện MediCare HIS (WinForms).\nLiên hệ phòng Công nghệ thông tin khi cần hỗ trợ.",
             "Trợ giúp sử dụng",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
 
-        btnLogout.Click += async (_, _) =>
+        btnLogout.Click += (_, _) =>
         {
             DialogResult result = MessageBox.Show(
                 this,
@@ -283,18 +274,6 @@ public partial class MainForm : Form
                 return;
             }
 
-            try
-            {
-                if (_authService != null && _session?.User is { } user)
-                {
-                    await _authService.LogoutAsync(user.AccountId);
-                }
-            }
-            catch
-            {
-                // Ghi nhật ký lỗi không được chặn thao tác đăng xuất
-            }
-
             _session?.SignOut();
             LogoutRequested = true;
             Close();
@@ -303,31 +282,19 @@ public partial class MainForm : Form
 
     private void WireToolbar()
     {
-        btnNewReception.Click += (_, _) =>
-        {
-            ShowReceptionPage();
-
-            if (_currentPage is ReceptionPage page)
-            {
-                page.OpenNewReception();
-            }
-        };
+        btnNewReception.Click += (_, _) => btnNavReception.PerformClick();
 
         btnRefresh.Click += async (_, _) =>
         {
-            if (_currentPage is DashboardPage)
+            if (_currentPage is DashboardPage dashboardPage)
             {
-                ShowDashboard();
-            }
-            else if (_currentPage is ReceptionPage receptionPage)
-            {
-                await receptionPage.RefreshAsync();
+                await dashboardPage.RefreshAsync();
             }
         };
 
         btnNotifications.Click += (_, _) => MessageBox.Show(
             this,
-            "Bạn có 3 thông báo mới từ hệ thống.",
+            "Chưa có thông báo mới từ hệ thống.",
             "Thông báo",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
@@ -347,73 +314,16 @@ public partial class MainForm : Form
 
     private void ShowDashboard()
     {
-        var page = new DashboardPage();
+        if (!EnsureAccess(RolePermissions.Dashboard))
+        {
+            return;
+        }
+
+        var page = new DashboardPage(_serviceProvider, _session);
         page.NavigateRequested += OpenView;
 
         SetActiveNav(btnNavDashboard);
-        lblBreadcrumb.Text = "HIS   ›   Bàn làm việc";
         ShowPage(page);
-    }
-
-    private void ShowReceptionPage()
-    {
-        if (!EnsureAccess(RolePermissions.Reception))
-        {
-            return;
-        }
-
-        if (_receptionService == null)
-        {
-            MessageBox.Show(
-                this,
-                "Trang tiếp đón cần kết nối cơ sở dữ liệu.",
-                "Tiếp đón bệnh nhân",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            return;
-        }
-
-        if (_currentPage is ReceptionPage)
-        {
-            return;
-        }
-
-        SetActiveNav(btnNavReception);
-        lblBreadcrumb.Text = "HIS   ›   Tiếp đón bệnh nhân";
-
-        var page = new ReceptionPage(_receptionService);
-        page.CountsChanged += counts => UpdateReceptionBadge(counts.Waiting);
-        ShowPage(page);
-    }
-
-    private async Task UpdateReceptionBadgeAsync()
-    {
-        if (_receptionService == null || !CanAccess(RolePermissions.Reception))
-        {
-            return;
-        }
-
-        try
-        {
-            ReceptionCountsDto counts = await _receptionService.GetCountsAsync();
-            UpdateReceptionBadge(counts.Waiting);
-        }
-        catch
-        {
-            lblBadgeReception.Visible = false;
-        }
-    }
-
-    private void UpdateReceptionBadge(int waitingCount)
-    {
-        if (!CanAccess(RolePermissions.Reception))
-        {
-            lblBadgeReception.Visible = false;
-            return;
-        }
-
-        lblBadgeReception.Text = Math.Min(waitingCount, 99).ToString();
-        lblBadgeReception.Visible = waitingCount > 0;
     }
 
     private void ShowPlaceholder(string key, string title, string subtitle)
@@ -425,95 +335,84 @@ public partial class MainForm : Form
         }
 
         SetActiveNav(GetNavButton(key));
-        lblBreadcrumb.Text = $"HIS   ›   {title}";
         ShowPage(new PlaceholderPage(title, subtitle));
     }
 
-    private void ShowAdminPage()
+    private void ShowConsultationPage()
     {
-        if (!EnsureAccess(RolePermissions.Admin))
-        {
-            return;
-        }
+        if (!EnsureAccess(RolePermissions.Examination) || _serviceProvider == null || _session == null) return;
+        SetActiveNav(btnNavExamination);
+        ShowPage(new ConsultationPage(
+            _serviceProvider.GetRequiredService<IDoctorService>(),
+            _serviceProvider.GetRequiredService<IQueueService>(),
+            _serviceProvider.GetRequiredService<IVitalSignsService>(),
+            _serviceProvider.GetRequiredService<IHospitalCatalogService>(),
+            _serviceProvider.GetRequiredService<IDepartmentService>(),
+            _serviceProvider.GetRequiredService<IDepartmentHeadService>(),
+            _session));
+    }
 
-        if (_adminService == null)
-        {
-            MessageBox.Show(
-                this,
-                "Trang quản lý hệ thống cần kết nối cơ sở dữ liệu.",
-                "Quản lý hệ thống",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            return;
-        }
+    private void ShowSchedulingPage()
+    {
+        if (!EnsureAccess(RolePermissions.Scheduling) || _serviceProvider == null || _session == null) return;
+        SetActiveNav(_btnNavScheduling);
+        ShowPage(new SchedulingPage(
+            _serviceProvider.GetRequiredService<IDepartmentHeadService>(),
+            _serviceProvider.GetRequiredService<IDoctorService>(),
+            _serviceProvider.GetRequiredService<IDepartmentService>(),
+            _serviceProvider.GetRequiredService<ISlotGenerationService>(),
+            _serviceProvider.GetRequiredService<IScheduleChangeService>(),
+            _session));
+    }
 
-        SetActiveNav(null);
-        lblBreadcrumb.Text = "HIS   ›   Quản lý hệ thống";
-        ShowPage(new AdminPage(_adminService));
+    private void ShowCompletedRecordsPage()
+    {
+        if (!EnsureAccess(RolePermissions.Examination) || _serviceProvider == null || _session == null) return;
+        SetActiveNav(_btnNavCompletedRecords);
+        ShowPage(new CompletedRecordsPage(
+            _serviceProvider.GetRequiredService<IDoctorService>(),
+            _serviceProvider.GetRequiredService<IDepartmentHeadService>(),
+            _session));
+    }
+
+    private void ShowParaclinicalPage()
+    {
+        if (!EnsureAccess(RolePermissions.Examination) || _serviceProvider == null || _session == null) return;
+        SetActiveNav(_btnNavParaclinical);
+        ShowPage(new ParaclinicalPage(
+            _serviceProvider.GetRequiredService<IDoctorService>(),
+            _serviceProvider.GetRequiredService<IHospitalCatalogService>(),
+            _session));
     }
 
     private void ShowStaffPage()
     {
-        if (!EnsureAccess(RolePermissions.Admin))
-        {
-            return;
-        }
-
-        if (_staffService == null)
-        {
-            MessageBox.Show(
-                this,
-                "Trang nhân sự cần kết nối cơ sở dữ liệu.",
-                "Nhân sự",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            return;
-        }
-
+        if (!EnsureAccess(RolePermissions.Staff) || _serviceProvider == null) return;
         SetActiveNav(null);
-        lblBreadcrumb.Text = "HIS   ›   Nhân sự";
-        ShowPage(new StaffPage(_staffService));
+        ShowPage(new StaffPage(_serviceProvider.GetRequiredService<IStaffService>()));
     }
 
     private void ShowDepartmentPage()
     {
-        if (!EnsureAccess(RolePermissions.Admin))
-        {
-            return;
-        }
-
-        if (_departmentService == null)
-        {
-            MessageBox.Show(
-                this,
-                "Trang quản lý khoa và phòng cần kết nối cơ sở dữ liệu.",
-                "Quản lý khoa và phòng",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            return;
-        }
-
+        if (!EnsureAccess(RolePermissions.Department) || _serviceProvider == null) return;
         SetActiveNav(null);
-        lblBreadcrumb.Text = "HIS   ›   Quản lý khoa và phòng";
-        ShowPage(new DepartmentPage(_departmentService));
+        ShowPage(new DepartmentPage(_serviceProvider.GetRequiredService<IDepartmentService>()));
     }
 
-    private void ShowScheduleSlotPage()
+    private void ShowCatalogPage()
     {
-        if (_schedulingService == null)
-        {
-            MessageBox.Show(
-                this,
-                "Trang lịch khám & slot cần kết nối cơ sở dữ liệu.",
-                "Lịch khám & Slot",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            return;
-        }
+        if (!EnsureAccess(RolePermissions.Catalog) || _serviceProvider == null) return;
+        SetActiveNav(null);
+        ShowPage(new CatalogPage(
+            _serviceProvider.GetRequiredService<IHospitalCatalogService>(),
+            _serviceProvider.GetRequiredService<IDepartmentService>()));
+    }
 
-        SetActiveNav(_btnNavScheduling);
-        lblBreadcrumb.Text = "HIS   ›   Lịch khám && Khung giờ (Slot)";
-        ShowPage(new ScheduleSlotPage(_schedulingService, _departmentService));
+    private void ShowReportsPage()
+    {
+        if (!EnsureAccess(RolePermissions.Reports) || _serviceProvider == null || _session == null) return;
+        SetActiveNav(btnNavReports);
+        ShowPage(new ReportsPage(_serviceProvider.GetRequiredService<IAdminReportService>(), _session));
     }
 
     private void ShowPage(UserControl page)
@@ -546,11 +445,16 @@ public partial class MainForm : Form
             case "examination":
                 btnNavExamination.PerformClick();
                 break;
+            case "nurse":
             case "inpatient":
                 btnNavInpatient.PerformClick();
                 break;
+            case "cashier":
             case "pharmacy":
                 btnNavPharmacy.PerformClick();
+                break;
+            case "scheduling":
+                _btnNavScheduling.PerformClick();
                 break;
             case "reports":
                 btnNavReports.PerformClick();
@@ -564,7 +468,7 @@ public partial class MainForm : Form
     private void SetActiveNav(NavButton? active)
     {
         NavButton[] buttons =
-        {
+        [
             btnNavDashboard,
             btnNavReception,
             btnNavPatients,
@@ -573,7 +477,7 @@ public partial class MainForm : Form
             _btnNavScheduling,
             btnNavPharmacy,
             btnNavReports
-        };
+        ];
 
         foreach (NavButton button in buttons)
         {
@@ -587,43 +491,61 @@ public partial class MainForm : Form
         "reception" => btnNavReception,
         "patients" => btnNavPatients,
         "examination" => btnNavExamination,
-        "inpatient" => btnNavInpatient,
+        "nurse" => btnNavInpatient,
         "scheduling" => _btnNavScheduling,
-        "pharmacy" => btnNavPharmacy,
+        "cashier" => btnNavPharmacy,
         "reports" => btnNavReports,
         _ => null
     };
 
     private void ApplySession()
     {
-        if (_session?.User is not { } user)
+        if (_session?.User is null)
         {
             return;
         }
 
-        accountName.Text = user.DisplayName;
-        accountRole.Text = user.RoleName;
-        accountAvatar.Text = GetInitials(user.DisplayName);
+        accountName.Text = _session.FullName;
+        accountRole.Text = string.IsNullOrWhiteSpace(_session.DepartmentName)
+            ? _session.RoleName
+            : $"{_session.RoleName} · {_session.DepartmentName}";
+        accountAvatar.Text = GetInitials(_session.FullName);
     }
 
     private void ApplyPermissions()
     {
         bool isAdmin = _session?.IsAdmin ?? false;
+        bool isNurse = _session?.IsNurse ?? false;
+        if (isAdmin || isNurse)
+        {
+            EnsureAdminClassicShell();
+            return;
+        }
 
         bool canDashboard = CanAccess(RolePermissions.Dashboard);
         bool canReception = CanAccess(RolePermissions.Reception);
         bool canPatients = CanAccess(RolePermissions.Patients);
         bool canExamination = CanAccess(RolePermissions.Examination);
-        bool canInpatient = CanAccess(RolePermissions.Inpatient);
-        bool canPharmacy = CanAccess(RolePermissions.Pharmacy);
+        bool canNurse = CanAccess(RolePermissions.Nurse);
+        bool canScheduling = CanAccess(RolePermissions.Scheduling);
+        bool canCashier = CanAccess(RolePermissions.Cashier);
         bool canReports = CanAccess(RolePermissions.Reports);
-        bool canScheduling = isAdmin || canReception || canExamination;
 
+        bool hideTopMenuBar = _session?.IsDoctor == true || _session?.IsDepartmentHead == true;
+        menuBarPanel.Visible = !hideTopMenuBar;
+        _btnNavScheduling.Text = (_session?.IsAdmin == true || _session?.IsDepartmentHead == true)
+            ? "Lịch trực & Slot"
+            : "Lịch trực của tôi";
         btnMenuSystem.Visible = isAdmin;
+        btnMenuBusiness.Visible = !hideTopMenuBar;
+        btnMenuCatalog.Visible = !hideTopMenuBar;
+        btnMenuReports.Visible = !hideTopMenuBar;
+        btnMenuHelp.Visible = !hideTopMenuBar;
         menuItemAdmin.Visible = isAdmin;
         _menuItemStaff.Visible = isAdmin;
         _menuItemDepartment.Visible = isAdmin;
-        _menuItemScheduling.Visible = isAdmin;
+        _menuItemCatalog.Visible = isAdmin;
+        _menuItemScheduling.Visible = isAdmin || canScheduling;
         btnSettings.Visible = isAdmin;
         btnHelp.Top = isAdmin ? 51 : 9;
 
@@ -636,41 +558,58 @@ public partial class MainForm : Form
         }
 
         LayoutMenuBar(isAdmin);
-        LayoutNavigation(canDashboard, canReception, canPatients, canExamination, canInpatient, canScheduling, canPharmacy, canReports);
+        LayoutNavigation(canDashboard, canReception, canPatients, canExamination, canNurse, canScheduling, canCashier, canReports);
     }
 
-    /// <summary>
-    /// Tự động điều hướng màn hình khởi đầu theo vai trò đăng nhập (HIS-22)
-    /// </summary>
     private void NavigateDefaultLandingPage()
     {
+        if (_session?.IsAdmin == true || _session?.IsNurse == true)
+        {
+            NavigateAdminDefault();
+            return;
+        }
+
+        if (_session?.IsCashierAccount == true && CanAccess(RolePermissions.Cashier))
+        {
+            btnNavPharmacy.PerformClick();
+            return;
+        }
+
         string roleCode = _session?.RoleCode?.Trim().ToUpperInvariant() ?? string.Empty;
 
         switch (roleCode)
         {
-            case "RECEPTIONIST" when CanAccess(RolePermissions.Reception):
-                ShowReceptionPage();
+            case RolePermissions.AdminRole when CanAccess(RolePermissions.Dashboard):
+                ShowDashboard();
                 break;
-            case "DOCTOR" when CanAccess(RolePermissions.Examination):
+            case RolePermissions.DepartmentHeadRole when _session?.IsParaclinicalDepartment == true && CanAccess(RolePermissions.Examination):
+                _btnNavParaclinical.PerformClick();
+                break;
+            case RolePermissions.DepartmentHeadRole when CanAccess(RolePermissions.Scheduling):
+                _btnNavScheduling.PerformClick();
+                break;
+            case RolePermissions.DoctorRole when _session?.IsParaclinicalDepartment == true && CanAccess(RolePermissions.Examination):
+                _btnNavParaclinical.PerformClick();
+                break;
+            case RolePermissions.DoctorRole when CanAccess(RolePermissions.Examination):
                 btnNavExamination.PerformClick();
+                break;
+            case RolePermissions.NurseRole when CanAccess(RolePermissions.Reception):
+                btnNavReception.PerformClick();
                 break;
             default:
                 if (CanAccess(RolePermissions.Dashboard))
-                {
                     ShowDashboard();
-                }
                 else if (CanAccess(RolePermissions.Reception))
-                {
-                    ShowReceptionPage();
-                }
+                    btnNavReception.PerformClick();
                 else if (CanAccess(RolePermissions.Examination))
-                {
                     btnNavExamination.PerformClick();
-                }
+                else if (CanAccess(RolePermissions.Cashier))
+                    btnNavPharmacy.PerformClick();
+                else if (CanAccess(RolePermissions.Scheduling))
+                    _btnNavScheduling.PerformClick();
                 else
-                {
-                    ShowDashboard();
-                }
+                    ShowPlaceholder("dashboard", "Bàn làm việc", "Không gian làm việc nội bộ.");
                 break;
         }
     }
@@ -696,26 +635,39 @@ public partial class MainForm : Form
         bool canReception,
         bool canPatients,
         bool canExamination,
-        bool canInpatient,
+        bool canNurse,
         bool canScheduling,
-        bool canPharmacy,
+        bool canCashier,
         bool canReports)
     {
-        int y = 5;
+        int y = 0;
 
-        y = PlaceNavLabel(lblNavGroupOverview, y, canDashboard);
-        y = PlaceNavButton(btnNavDashboard, null, y, canDashboard);
+        if (canDashboard)
+        {
+            y = PlaceNavLabel(lblNavGroupOverview, y, true);
+            y = PlaceNavButton(btnNavDashboard, null, y, true);
+            y += 12;
+        }
+        else
+        {
+            lblNavGroupOverview.Visible = false;
+            btnNavDashboard.Visible = false;
+        }
 
-        bool clinicalVisible = canReception || canPatients || canExamination || canInpatient || canScheduling;
+        bool isClsDept = _session?.IsParaclinicalDepartment == true;
+        bool showClinicalExam = canExamination && !isClsDept;
+        bool showParaclinical = canExamination && isClsDept;
 
+        bool clinicalVisible = canReception || canPatients || canExamination || canNurse || canScheduling;
         if (clinicalVisible)
         {
-            y += 12;
             y = PlaceNavLabel(lblNavGroupClinical, y, true);
             y = PlaceNavButton(btnNavReception, lblBadgeReception, y, canReception);
             y = PlaceNavButton(btnNavPatients, null, y, canPatients);
-            y = PlaceNavButton(btnNavExamination, lblBadgeExamination, y, canExamination);
-            y = PlaceNavButton(btnNavInpatient, null, y, canInpatient);
+            y = PlaceNavButton(btnNavExamination, lblBadgeExamination, y, showClinicalExam);
+            y = PlaceNavButton(_btnNavCompletedRecords, null, y, showClinicalExam);
+            y = PlaceNavButton(_btnNavParaclinical, null, y, showParaclinical);
+            y = PlaceNavButton(btnNavInpatient, null, y, canNurse);
             y = PlaceNavButton(_btnNavScheduling, null, y, canScheduling);
         }
         else
@@ -724,19 +676,20 @@ public partial class MainForm : Form
             btnNavReception.Visible = false;
             btnNavPatients.Visible = false;
             btnNavExamination.Visible = false;
+            _btnNavCompletedRecords.Visible = false;
+            _btnNavParaclinical.Visible = false;
             btnNavInpatient.Visible = false;
             _btnNavScheduling.Visible = false;
             lblBadgeReception.Visible = false;
             lblBadgeExamination.Visible = false;
         }
 
-        bool paraclinicalVisible = canPharmacy || canReports;
-
-        if (paraclinicalVisible)
+        bool financeVisible = canCashier || canReports;
+        if (financeVisible)
         {
             y += 12;
             y = PlaceNavLabel(lblNavGroupParaclinical, y, true);
-            y = PlaceNavButton(btnNavPharmacy, null, y, canPharmacy);
+            y = PlaceNavButton(btnNavPharmacy, null, y, canCashier);
             y = PlaceNavButton(btnNavReports, null, y, canReports);
         }
         else
@@ -810,10 +763,14 @@ public partial class MainForm : Form
         "reception" => RolePermissions.Reception,
         "patients" => RolePermissions.Patients,
         "examination" => RolePermissions.Examination,
-        "inpatient" => RolePermissions.Inpatient,
-        "pharmacy" => RolePermissions.Pharmacy,
+        "nurse" => RolePermissions.Nurse,
+        "cashier" => RolePermissions.Cashier,
+        "scheduling" => RolePermissions.Scheduling,
         "reports" => RolePermissions.Reports,
         "admin" => RolePermissions.Admin,
+        "staff" => RolePermissions.Staff,
+        "department" => RolePermissions.Department,
+        "catalog" => RolePermissions.Catalog,
         _ => null
     };
 
@@ -841,7 +798,7 @@ public partial class MainForm : Form
     private void UpdateClock()
     {
         DateTime now = DateTime.Now;
-        lblStatusRight.Text = $"Trạm TIEPDON-03          {now:HH:mm:ss}";
+        lblStatusRight.Text = $"MediCare HIS          {now:HH:mm:ss}";
         lblSessionDate.Text = now.ToString("dd/MM/yyyy HH:mm");
     }
 }

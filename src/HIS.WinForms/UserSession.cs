@@ -5,43 +5,67 @@ namespace HIS.WinForms;
 
 public sealed class UserSession
 {
-    public const string AdminRoleCode = "ADMIN";
-
     public static UserSession? Current { get; private set; }
 
-    public AuthUserDto? User { get; private set; }
+    private HashSet<string> _permissions = new(StringComparer.OrdinalIgnoreCase);
+
+    public AuthResponse? User { get; private set; }
 
     public bool IsAuthenticated => User != null;
 
+    public int AccountId => User?.AccountId ?? 0;
+
     public string Username => User?.Username ?? string.Empty;
 
-    public string FullName => User?.DisplayName ?? string.Empty;
+    public string FullName => string.IsNullOrWhiteSpace(User?.FullName)
+        ? Username
+        : User!.FullName!;
 
-    public string RoleCode => User?.RoleCode ?? string.Empty;
+    public string RoleCode => User?.Role ?? string.Empty;
 
-    public string RoleName => User?.RoleName ?? string.Empty;
+    public string RoleName => RolePermissions.GetRoleDisplayName(RoleCode, Username);
 
-    public bool IsAdmin => string.Equals(RoleCode, AdminRoleCode, StringComparison.OrdinalIgnoreCase);
+    public string? DepartmentName => User?.DepartmentName;
+
+    public bool IsParaclinicalDepartment =>
+        !string.IsNullOrWhiteSpace(DepartmentName) &&
+        DepartmentName.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsAdmin => string.Equals(RoleCode, RolePermissions.AdminRole, StringComparison.OrdinalIgnoreCase);
+
+    public bool IsDepartmentHead => string.Equals(RoleCode, RolePermissions.DepartmentHeadRole, StringComparison.OrdinalIgnoreCase);
+
+    public bool IsDoctor => string.Equals(RoleCode, RolePermissions.DoctorRole, StringComparison.OrdinalIgnoreCase);
+
+    public bool IsNurse => string.Equals(RoleCode, RolePermissions.NurseRole, StringComparison.OrdinalIgnoreCase);
+
+    public bool IsCashierAccount => RolePermissions.IsCashierAccount(RoleCode, Username);
+
+    public IReadOnlyCollection<string> Permissions => _permissions;
 
     public UserSession()
     {
         Current = this;
     }
 
-    public void SignIn(AuthUserDto user)
+    public void SignIn(AuthResponse user)
     {
         User = user;
+        _permissions = new HashSet<string>(
+            RolePermissions.For(user.Role, user.Username),
+            StringComparer.OrdinalIgnoreCase);
         Current = this;
     }
 
     public void SignOut()
     {
         User = null;
+        _permissions.Clear();
         if (ReferenceEquals(Current, this))
         {
             Current = null;
         }
     }
 
-    public bool Can(string module) => User?.Permissions.Contains(module) == true;
+    public bool Can(string module) => _permissions.Contains(module);
 }

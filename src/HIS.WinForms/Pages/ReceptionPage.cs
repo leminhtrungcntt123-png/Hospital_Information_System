@@ -1,504 +1,383 @@
-using System.Drawing;
-using System.Text;
-using HIS.BLL;
 using HIS.BLL.DTOs;
-using HIS.BLL.Interfaces;
+using HIS.BLL.Services;
 using HIS.Domain;
+using HIS.WinForms.Controls;
 using HIS.WinForms.Dialogs;
 
 namespace HIS.WinForms.Pages;
 
-public partial class ReceptionPage : UserControl
+public sealed class ReceptionPage : UserControl
 {
-    private const int PageSize = 10;
+    private readonly IReceptionService _receptionService;
+    private readonly int _staffAccountId;
 
-    private static readonly Font TabActiveFont = new("Segoe UI", 9F, FontStyle.Bold);
-    private static readonly Font TabInactiveFont = new("Segoe UI", 9F, FontStyle.Regular);
-    private static readonly Font PagerFont = new("Segoe UI", 8.5F, FontStyle.Regular);
-    private static readonly Font PagerActiveFont = new("Segoe UI", 8.5F, FontStyle.Bold);
+    private readonly Label _lblHeader = new();
+    private readonly TextBox _txtSearch = new();
+    private readonly Button _btnSearch = new();
+    private readonly Button _btnClear = new();
+    private readonly Button _btnWalkIn = new();
+    private readonly Button _btnReload = new();
 
-    private readonly IReceptionService? _receptionService;
-    private readonly SemaphoreSlim _loadLock = new(1, 1);
+    private readonly DataGridView _grid = new();
+    private readonly CheckBox _chkIdentityVerified = new();
+    private readonly Button _btnCheckIn = new();
+    private readonly Label _lblMatchInfo = new();
+    private readonly Label _lblStatus = new();
 
-    private List<ReceptionItemDto> _items = new();
-    private ReceptionTab _activeTab = ReceptionTab.Waiting;
-    private int _page = 1;
-    private int _loadVersion;
+    private ReceptionDesk? _desk;
+    private bool _isBusy;
 
-    public event Action<ReceptionCountsDto>? CountsChanged;
-
-    public ReceptionPage() : this(null)
-    {
-    }
-
-    public ReceptionPage(IReceptionService? receptionService)
+    public ReceptionPage(IReceptionService receptionService, int staffAccountId)
     {
         _receptionService = receptionService;
+        _staffAccountId = staffAccountId;
 
-        InitializeComponent();
-        ApplyTabVisual();
-        WireEvents();
+        BackColor = Theme.Canvas;
+        Font = new Font("Segoe UI", 9.5F);
+        Padding = new Padding(16);
 
-        Load += async (_, _) => await ReloadAsync();
-    }
-
-    public void OpenNewReception()
-    {
-        BtnNewReception_Click(this, EventArgs.Empty);
+        BuildLayout();
+        Load += async (_, _) => await RefreshAsync();
     }
 
     public async Task RefreshAsync()
     {
-        _page = 1;
-        await ReloadAsync();
-    }
+        if (_isBusy) return;
+        _isBusy = true;
+        SetBusy(true, "Đang tải danh sách tiếp đón...");
 
-    private void WireEvents()
-    {
-        btnTabWaiting.Click += TabButton_Click;
-        btnTabReceived.Click += TabButton_Click;
-        btnTabScheduled.Click += TabButton_Click;
-        btnTabCancelled.Click += TabButton_Click;
-
-        btnNewReception.Click += BtnNewReception_Click;
-        btnRefresh.Click += async (_, _) =>
+        try
         {
-            _page = 1;
-            await ReloadAsync();
-        };
-
-        btnSearch.Click += async (_, _) =>
-        {
-            _page = 1;
-            await ReloadAsync();
-        };
-
-        txtSearch.KeyDown += async (_, e) =>
-        {
-            if (e.KeyCode != Keys.Enter)
+            var result = await _receptionService.GetDeskAsync(_staffAccountId, _txtSearch.Text);
+            if (!result.IsSuccess || result.Value is null)
             {
+                _desk = null;
+                _grid.Rows.Clear();
+                _lblMatchInfo.Text = string.Empty;
+                UpdateActionState();
+                SetStatus(result.Error.Message, isError: true);
                 return;
             }
 
+            _desk = result.Value;
+            _lblHeader.Text = $"Tiếp đón & Hàng đợi · {_desk.Department} · {_desk.Date:dd/MM/yyyy}";
+            BindVisits(_desk.Visits);
+
+            _lblMatchInfo.Text = _desk.Patients.Count > 0
+                ? $"Tìm thấy {_desk.Patients.Count} hồ sơ bệnh nhân khớp (có thể chọn khi đăng ký Walk-in)."
+                : string.Empty;
+
+            SetStatus($"Hiển thị {_desk.Visits.Count} lượt khám · {_desk.Schedules.Count} ca đang tiếp nhận.", isError: false);
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"Lỗi tải dữ liệu tiếp đón: {ex.Message}", isError: true);
+        }
+        finally
+        {
+            _isBusy = false;
+            SetBusy(false);
+        }
+    }
+
+    public async Task OpenWalkInAsync()
+    {
+        if (_isBusy) return;
+        if (_desk is null)
+        {
+            await RefreshAsync();
+            if (_desk is null) return;
+        }
+
+        if (_desk.Schedules.Count == 0)
+        {
+            MessageBox.Show(this, "Hiện chưa có ca bác sĩ nào đang trực và mở tiếp nhận trong khoa.", "Không có ca khám",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        using var dialog = new WalkInReceptionDialog(_desk.Schedules, _desk.Patients);
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultRequest is null)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        SetBusy(true, "Đang đăng ký bệnh nhân Walk-in...");
+        try
+        {
+            var result = await _receptionService.RegisterWalkInAsync(_staffAccountId, dialog.ResultRequest);
+            if (!result.IsSuccess)
+            {
+                MessageBox.Show(this, result.Error.Message, "Không thể đăng ký Walk-in",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                SetStatus(result.Error.Message, isError: true);
+                return;
+            }
+
+            MessageBox.Show(this, $"Đăng ký Walk-in thành công.\nSố thứ tự: {result.Value}", "Tiếp nhận thành công",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _isBusy = false;
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Lỗi hệ thống", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            SetStatus($"Lỗi đăng ký Walk-in: {ex.Message}", isError: true);
+        }
+        finally
+        {
+            _isBusy = false;
+            SetBusy(false);
+        }
+    }
+
+    private void BuildLayout()
+    {
+        var root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 4,
+            BackColor = Theme.Canvas
+        };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        // 1. Header
+        _lblHeader.Text = "Tiếp đón & Hàng đợi";
+        _lblHeader.Font = new Font("Segoe UI Semibold", 14F);
+        _lblHeader.ForeColor = Theme.Navy;
+        _lblHeader.AutoSize = true;
+        _lblHeader.Margin = new Padding(0, 0, 0, 8);
+
+        // 2. Search & toolbar
+        var bar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            WrapContents = true,
+            BackColor = Theme.Canvas,
+            Margin = new Padding(0, 0, 0, 10)
+        };
+
+        _txtSearch.Width = 280;
+        _txtSearch.BorderStyle = BorderStyle.FixedSingle;
+        _txtSearch.PlaceholderText = "Tìm theo Mã hẹn, SĐT, CCCD hoặc STT...";
+        _txtSearch.Margin = new Padding(0, 4, 6, 4);
+        _txtSearch.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
             e.SuppressKeyPress = true;
-            _page = 1;
-            await ReloadAsync();
+            await RefreshAsync();
         };
 
-        btnExport.Click += BtnExport_Click;
+        StyleButton(_btnSearch, "Tìm kiếm", Theme.Navy, Color.White, 92);
+        _btnSearch.Click += async (_, _) => await RefreshAsync();
 
-        gridReceptions.CellFormatting += GridReceptions_CellFormatting;
-        gridReceptions.CellContentClick += GridReceptions_CellContentClick;
-        gridReceptions.CellMouseEnter += GridReceptions_CellMouseEnter;
-        gridReceptions.CellMouseLeave += (_, _) => gridReceptions.Cursor = Cursors.Default;
+        StyleButton(_btnClear, "Xóa lọc", Theme.Surface, Theme.Text, 82, bordered: true);
+        _btnClear.Click += async (_, _) =>
+        {
+            _txtSearch.Clear();
+            await RefreshAsync();
+        };
+
+        StyleButton(_btnWalkIn, "+ Tiếp nhận Walk-in", Theme.Blue, Color.White, 160);
+        _btnWalkIn.Click += async (_, _) => await OpenWalkInAsync();
+
+        StyleButton(_btnReload, "Làm mới", Theme.Surface, Theme.Navy, 88, bordered: true);
+        _btnReload.Click += async (_, _) => await RefreshAsync();
+
+        bar.Controls.AddRange([_txtSearch, _btnSearch, _btnClear, _btnWalkIn, _btnReload]);
+
+        // 3. Visits grid card
+        var gridCard = new CardPanel { Dock = DockStyle.Fill, Padding = new Padding(12) };
+        ConfigureGrid();
+        gridCard.Controls.Add(_grid);
+
+        // 4. Bottom check-in & status panel
+        var bottomCard = new CardPanel { Dock = DockStyle.Fill, Padding = new Padding(12), Margin = new Padding(0, 10, 0, 0) };
+        var bottomLayout = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2 };
+
+        var actionRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
+        _chkIdentityVerified.Text = "Đã đối chiếu giấy tờ tùy thân (CCCD / BHYT)";
+        _chkIdentityVerified.Checked = true;
+        _chkIdentityVerified.AutoSize = true;
+        _chkIdentityVerified.Margin = new Padding(0, 7, 16, 4);
+
+        StyleButton(_btnCheckIn, "Check-in & Cấp STT", Theme.Green, Color.White, 155);
+        _btnCheckIn.Enabled = false;
+        _btnCheckIn.Click += async (_, _) => await CheckInSelectedAsync();
+
+        _lblMatchInfo.AutoSize = true;
+        _lblMatchInfo.ForeColor = Theme.Blue;
+        _lblMatchInfo.Margin = new Padding(14, 7, 0, 4);
+
+        actionRow.Controls.AddRange([_chkIdentityVerified, _btnCheckIn, _lblMatchInfo]);
+
+        _lblStatus.AutoSize = true;
+        _lblStatus.ForeColor = Theme.Muted;
+        _lblStatus.Margin = new Padding(0, 6, 0, 0);
+
+        bottomLayout.Controls.Add(actionRow, 0, 0);
+        bottomLayout.Controls.Add(_lblStatus, 0, 1);
+        bottomCard.Controls.Add(bottomLayout);
+
+        root.Controls.Add(_lblHeader, 0, 0);
+        root.Controls.Add(bar, 0, 1);
+        root.Controls.Add(gridCard, 0, 2);
+        root.Controls.Add(bottomCard, 0, 3);
+        Controls.Add(root);
     }
 
-    private async void TabButton_Click(object? sender, EventArgs e)
+    private void ConfigureGrid()
     {
-        if (sender is not Button button || button.Tag is not string tag)
-        {
-            return;
-        }
+        _grid.Dock = DockStyle.Fill;
+        _grid.BackgroundColor = Theme.Surface;
+        _grid.BorderStyle = BorderStyle.None;
+        _grid.AllowUserToAddRows = false;
+        _grid.AllowUserToDeleteRows = false;
+        _grid.ReadOnly = true;
+        _grid.MultiSelect = false;
+        _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        _grid.RowHeadersVisible = false;
+        _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        _grid.RowTemplate.Height = 34;
 
-        if (!Enum.TryParse(tag, out ReceptionTab tab) || tab == _activeTab)
-        {
-            return;
-        }
+        _grid.Columns.Add("Queue", "STT");
+        _grid.Columns.Add("Code", "Mã hẹn");
+        _grid.Columns.Add("Patient", "Bệnh nhân");
+        _grid.Columns.Add("Phone", "SĐT");
+        _grid.Columns.Add("Doctor", "Bác sĩ");
+        _grid.Columns.Add("Room", "Phòng");
+        _grid.Columns.Add("Time", "Giờ hẹn");
+        _grid.Columns.Add("Channel", "Kênh");
+        _grid.Columns.Add("Status", "Trạng thái");
 
-        _activeTab = tab;
-        _page = 1;
-        ApplyTabVisual();
-        await ReloadAsync(loadCounts: false);
+        _grid.Columns["Queue"]!.FillWeight = 45;
+        _grid.Columns["Code"]!.FillWeight = 85;
+        _grid.Columns["Patient"]!.FillWeight = 135;
+        _grid.Columns["Phone"]!.FillWeight = 85;
+        _grid.Columns["Doctor"]!.FillWeight = 110;
+        _grid.Columns["Room"]!.FillWeight = 55;
+        _grid.Columns["Time"]!.FillWeight = 60;
+        _grid.Columns["Channel"]!.FillWeight = 65;
+        _grid.Columns["Status"]!.FillWeight = 95;
+
+        _grid.SelectionChanged += (_, _) => UpdateActionState();
     }
 
-    private async void BtnNewReception_Click(object? sender, EventArgs e)
+    private void BindVisits(IReadOnlyList<ReceptionVisit> visits)
     {
-        if (_receptionService == null)
+        _grid.Rows.Clear();
+        foreach (var v in visits)
         {
-            return;
+            int idx = _grid.Rows.Add(
+                v.QueueNumber ?? "—",
+                v.Code,
+                v.PatientName,
+                v.Phone,
+                v.Doctor,
+                string.IsNullOrWhiteSpace(v.Room) ? "—" : v.Room,
+                v.ArrivalTime.ToString("HH:mm"),
+                v.Channel == BookingChannel.Web ? "Đặt Web" : "Trực tiếp",
+                FormatStatus(v.StatusId));
+
+            _grid.Rows[idx].Tag = v;
         }
-
-        using var dialog = new NewReceptionDialog(_receptionService);
-
-        if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
-        {
-            return;
-        }
-
-        _activeTab = ReceptionTab.Received;
-        _page = 1;
-        ApplyTabVisual();
-        await ReloadAsync();
-        SelectAppointment(dialog.CreatedAppointmentId);
+        UpdateActionState();
     }
 
-    private async void GridReceptions_CellContentClick(object? sender, DataGridViewCellEventArgs e)
+    private async Task CheckInSelectedAsync()
     {
-        if (_receptionService == null
-            || e.RowIndex < 0
-            || e.ColumnIndex != colAction.Index
-            || _activeTab != ReceptionTab.Waiting
-            || gridReceptions.Rows[e.RowIndex].Tag is not ReceptionItemDto item)
-        {
-            return;
-        }
+        if (_isBusy || SelectedVisit() is not { } visit) return;
 
-        DialogResult confirm = MessageBox.Show(
-            FindForm(),
-            $"Tiếp nhận bệnh nhân {item.PatientName}?\nKhoa: {item.DepartmentName}\nMã lượt khám: {item.AppointmentCode}",
-            "Xác nhận tiếp nhận",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Question);
-
-        if (confirm != DialogResult.Yes)
-        {
-            return;
-        }
-
-        gridReceptions.Enabled = false;
-        UseWaitCursor = true;
-
+        _isBusy = true;
+        SetBusy(true, $"Đang check-in lịch hẹn {visit.Code}...");
         try
         {
-            ReceptionActionResult result = await _receptionService.CheckInAsync(item.AppointmentId);
-
-            if (!result.Success)
+            var result = await _receptionService.CheckInAsync(_staffAccountId, visit.Id, _chkIdentityVerified.Checked);
+            if (!result.IsSuccess)
             {
-                MessageBox.Show(FindForm(), result.Message, "Không thể tiếp nhận", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                await ReloadAsync();
+                MessageBox.Show(this, result.Error.Message, "Không thể check-in",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                SetStatus(result.Error.Message, isError: true);
                 return;
             }
 
-            MessageBox.Show(
-                FindForm(),
-                $"{result.Message}\nSố thứ tự: {result.QueueNumber}",
-                "Tiếp nhận thành công",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-
-            _activeTab = ReceptionTab.Received;
-            _page = 1;
-            ApplyTabVisual();
-            await ReloadAsync();
-            SelectAppointment(item.AppointmentId);
+            MessageBox.Show(this, $"Check-in thành công cho {visit.PatientName}.\nSố thứ tự: {result.Value}",
+                "Check-in thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _isBusy = false;
+            await RefreshAsync();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(FindForm(), ex.Message, "Lỗi tiếp nhận", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, ex.Message, "Lỗi hệ thống", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            SetStatus($"Lỗi check-in: {ex.Message}", isError: true);
         }
         finally
         {
-            gridReceptions.Enabled = true;
-            UseWaitCursor = false;
+            _isBusy = false;
+            SetBusy(false);
         }
     }
 
-    private async Task ReloadAsync(bool loadCounts = true)
+    private ReceptionVisit? SelectedVisit() =>
+        _grid.SelectedRows.Count > 0 ? _grid.SelectedRows[0].Tag as ReceptionVisit : null;
+
+    private void UpdateActionState()
     {
-        if (_receptionService == null)
-        {
-            return;
-        }
-
-        int version = ++_loadVersion;
-        await _loadLock.WaitAsync();
-
-        try
-        {
-            if (version != _loadVersion)
-            {
-                return;
-            }
-
-            if (loadCounts)
-            {
-                ReceptionCountsDto counts = await _receptionService.GetCountsAsync();
-                if (version != _loadVersion)
-                {
-                    return;
-                }
-
-                UpdateTabCounts(counts);
-                CountsChanged?.Invoke(counts);
-            }
-
-            IReadOnlyList<ReceptionItemDto> items = await _receptionService.GetReceptionListAsync(_activeTab, txtSearch.Text);
-            if (version != _loadVersion)
-            {
-                return;
-            }
-
-            _items = items.ToList();
-            _page = Math.Clamp(_page, 1, Math.Max(1, TotalPages));
-            RenderPage();
-        }
-        catch (Exception ex)
-        {
-            if (version == _loadVersion)
-            {
-                lblListSubtitle.Text = "Không thể tải dữ liệu tiếp đón.";
-                MessageBox.Show(FindForm(), ex.Message, "Lỗi tải dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-        finally
-        {
-            _loadLock.Release();
-        }
+        var visit = SelectedVisit();
+        bool canCheckIn = visit is not null
+            && (visit.StatusId == (int)AppointmentStatusId.Pending
+                || visit.StatusId == (int)AppointmentStatusId.Confirmed);
+        _btnCheckIn.Enabled = !_isBusy && canCheckIn;
     }
 
-    private int TotalPages => Math.Max(1, (int)Math.Ceiling(_items.Count / (double)PageSize));
-
-    private void RenderPage()
+    private static string FormatStatus(int statusId) => (AppointmentStatusId)statusId switch
     {
-        gridReceptions.Rows.Clear();
+        AppointmentStatusId.Pending => "Chờ xác nhận",
+        AppointmentStatusId.Confirmed => "Đã xác nhận",
+        AppointmentStatusId.CheckedIn => "Đã tiếp nhận",
+        AppointmentStatusId.ReadyForDoctor => "Chờ khám BS",
+        AppointmentStatusId.InProgress => "Đang khám",
+        AppointmentStatusId.Completed => "Hoàn tất",
+        AppointmentStatusId.Cancelled => "Đã hủy",
+        AppointmentStatusId.NoShow => "Vắng mặt",
+        AppointmentStatusId.Expired => "Hết hạn",
+        AppointmentStatusId.RescheduleRequired => "Cần đổi lịch",
+        _ => $"#{statusId}"
+    };
 
-        IEnumerable<ReceptionItemDto> pageItems = _items
-            .Skip((_page - 1) * PageSize)
-            .Take(PageSize);
-
-        foreach (ReceptionItemDto item in pageItems)
-        {
-            int rowIndex = gridReceptions.Rows.Add(
-                item.AppointmentCode,
-                item.PatientCode,
-                item.PatientName,
-                item.Gender,
-                item.DateOfBirth.ToString("dd/MM/yyyy"),
-                DisplayOrDash(item.InsuranceCardNumber),
-                item.DepartmentName,
-                DisplayOrDash(item.DoctorName),
-                FormatAppointmentTime(item.AppointmentTime),
-                DisplayOrDash(item.QueueNumber),
-                item.StatusName,
-                _activeTab == ReceptionTab.Waiting ? "Tiếp nhận" : string.Empty);
-
-            gridReceptions.Rows[rowIndex].Tag = item;
-        }
-
-        colAction.Visible = _activeTab == ReceptionTab.Waiting;
-        gridReceptions.ClearSelection();
-
-        int first = _items.Count == 0 ? 0 : ((_page - 1) * PageSize) + 1;
-        int last = Math.Min(_page * PageSize, _items.Count);
-        lblPageInfo.Text = $"Hiển thị {first}–{last} / {_items.Count} hồ sơ";
-
-        string tabName = _activeTab switch
-        {
-            ReceptionTab.Waiting => "chờ tiếp nhận",
-            ReceptionTab.Received => "đã tiếp nhận",
-            ReceptionTab.Scheduled => "lịch hẹn",
-            _ => "đã hủy"
-        };
-
-        lblListSubtitle.Text = $"Ngày {DateTime.Today:dd/MM/yyyy} · {_items.Count} hồ sơ {tabName}";
-        lblListTitle.Text = _activeTab == ReceptionTab.Scheduled ? "Danh sách lịch hẹn" : "Danh sách tiếp đón";
-
-        BuildPager();
+    private static void StyleButton(Button btn, string text, Color back, Color fore, int width, bool bordered = false)
+    {
+        btn.Text = text;
+        btn.Size = new Size(width, 30);
+        btn.Margin = new Padding(4, 2, 4, 2);
+        btn.FlatStyle = FlatStyle.Flat;
+        btn.BackColor = back;
+        btn.ForeColor = fore;
+        btn.FlatAppearance.BorderSize = bordered ? 1 : 0;
+        if (bordered) btn.FlatAppearance.BorderColor = Theme.LineDark;
+        btn.Cursor = Cursors.Hand;
     }
 
-    private void BuildPager()
+    private void SetBusy(bool busy, string? message = null)
     {
-        pagerPanel.SuspendLayout();
-
-        Control[] oldButtons = pagerPanel.Controls.Cast<Control>().ToArray();
-        pagerPanel.Controls.Clear();
-
-        foreach (Control control in oldButtons)
-        {
-            control.Dispose();
-        }
-
-        pagerPanel.Controls.Add(CreatePagerButton("‹", _page - 1, _page > 1, false));
-
-        int start = Math.Max(1, _page - 2);
-        int end = Math.Min(TotalPages, start + 4);
-        start = Math.Max(1, end - 4);
-
-        for (int pageNumber = start; pageNumber <= end; pageNumber++)
-        {
-            pagerPanel.Controls.Add(CreatePagerButton(pageNumber.ToString(), pageNumber, true, pageNumber == _page));
-        }
-
-        pagerPanel.Controls.Add(CreatePagerButton("›", _page + 1, _page < TotalPages, false));
-
-        pagerPanel.ResumeLayout();
+        UseWaitCursor = busy;
+        _btnSearch.Enabled = !busy;
+        _btnClear.Enabled = !busy;
+        _btnWalkIn.Enabled = !busy;
+        _btnReload.Enabled = !busy;
+        UpdateActionState();
+        if (message is not null) SetStatus(message, isError: false);
     }
 
-    private Button CreatePagerButton(string text, int targetPage, bool enabled, bool active)
+    private void SetStatus(string message, bool isError)
     {
-        var button = new Button
-        {
-            Text = text,
-            Size = new Size(32, 28),
-            Margin = new Padding(0, 0, 4, 0),
-            FlatStyle = FlatStyle.Flat,
-            Font = active ? PagerActiveFont : PagerFont,
-            BackColor = active ? Theme.Blue : Color.White,
-            ForeColor = active ? Color.White : enabled ? Color.FromArgb(83, 97, 116) : Color.FromArgb(189, 197, 206),
-            Enabled = enabled,
-            Cursor = enabled ? Cursors.Hand : Cursors.Default,
-            TabStop = false
-        };
-
-        button.FlatAppearance.BorderColor = active ? Theme.Blue : Theme.Line;
-        button.FlatAppearance.BorderSize = 1;
-        button.FlatAppearance.MouseOverBackColor = active ? Theme.Blue : Theme.BlueSoft;
-        button.FlatAppearance.MouseDownBackColor = active ? Theme.BlueDark : Theme.BlueSoft;
-
-        if (enabled && !active)
-        {
-            button.Click += (_, _) =>
-            {
-                _page = Math.Clamp(targetPage, 1, TotalPages);
-                RenderPage();
-            };
-        }
-
-        return button;
-    }
-
-    private void GridReceptions_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
-    {
-        if (e.RowIndex < 0 || e.ColumnIndex != colStatus.Index)
-        {
-            return;
-        }
-
-        string status = e.Value?.ToString() ?? string.Empty;
-
-        e.CellStyle.ForeColor = status switch
-        {
-            "Chờ xác nhận" => Theme.Amber,
-            "Đã xác nhận" => Theme.Blue,
-            "Đã tiếp nhận" => Theme.Green,
-            "Đang khám" => Theme.Purple,
-            "Đã hoàn tất" => Color.FromArgb(71, 90, 111),
-            "Đã hủy" => Theme.Red,
-            _ => Theme.Muted
-        };
-    }
-
-    private void GridReceptions_CellMouseEnter(object? sender, DataGridViewCellEventArgs e)
-    {
-        bool isAction = e.RowIndex >= 0
-            && e.ColumnIndex == colAction.Index
-            && _activeTab == ReceptionTab.Waiting;
-
-        gridReceptions.Cursor = isAction ? Cursors.Hand : Cursors.Default;
-    }
-
-    private void BtnExport_Click(object? sender, EventArgs e)
-    {
-        if (_items.Count == 0)
-        {
-            MessageBox.Show(FindForm(), "Không có dữ liệu để xuất.", "Xuất CSV", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        using var dialog = new SaveFileDialog
-        {
-            Filter = "Tệp CSV (*.csv)|*.csv",
-            FileName = $"tiep-don-{DateTime.Now:yyyyMMdd-HHmm}.csv",
-            Title = "Xuất danh sách tiếp đón"
-        };
-
-        if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
-        {
-            return;
-        }
-
-        try
-        {
-            var content = new StringBuilder();
-            content.AppendLine("Mã lượt khám,Mã BN,Họ và tên,Giới tính,Ngày sinh,Số BHYT,Chuyên khoa,Bác sĩ,Thời gian,Số thứ tự,Trạng thái,Đặt qua");
-
-            foreach (ReceptionItemDto item in _items)
-            {
-                content.AppendLine(string.Join(",",
-                    Csv(item.AppointmentCode),
-                    Csv(item.PatientCode),
-                    Csv(item.PatientName),
-                    Csv(item.Gender),
-                    Csv(item.DateOfBirth.ToString("dd/MM/yyyy")),
-                    Csv(item.InsuranceCardNumber),
-                    Csv(item.DepartmentName),
-                    Csv(item.DoctorName),
-                    Csv(item.AppointmentTime.ToString("dd/MM/yyyy HH:mm")),
-                    Csv(item.QueueNumber),
-                    Csv(item.StatusName),
-                    Csv(item.BookingChannel)));
-            }
-
-            File.WriteAllText(dialog.FileName, content.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-
-            MessageBox.Show(FindForm(), $"Đã xuất {_items.Count} hồ sơ ra tệp:\n{dialog.FileName}", "Xuất CSV thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(FindForm(), ex.Message, "Lỗi xuất CSV", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-    }
-
-    private void ApplyTabVisual()
-    {
-        (Button button, ReceptionTab tab)[] tabs =
-        {
-            (btnTabWaiting, ReceptionTab.Waiting),
-            (btnTabReceived, ReceptionTab.Received),
-            (btnTabScheduled, ReceptionTab.Scheduled),
-            (btnTabCancelled, ReceptionTab.Cancelled)
-        };
-
-        foreach ((Button button, ReceptionTab tab) in tabs)
-        {
-            bool active = tab == _activeTab;
-            button.BackColor = active ? Color.White : Theme.Canvas;
-            button.ForeColor = active ? Theme.Blue : Theme.Muted;
-            button.Font = active ? TabActiveFont : TabInactiveFont;
-        }
-
-        Button activeButton = _activeTab switch
-        {
-            ReceptionTab.Waiting => btnTabWaiting,
-            ReceptionTab.Received => btnTabReceived,
-            ReceptionTab.Scheduled => btnTabScheduled,
-            _ => btnTabCancelled
-        };
-
-        tabIndicator.Left = activeButton.Left;
-        tabIndicator.Width = activeButton.Width;
-    }
-
-    private void UpdateTabCounts(ReceptionCountsDto counts)
-    {
-        btnTabWaiting.Text = $"Chờ tiếp nhận ({counts.Waiting})";
-        btnTabReceived.Text = $"Đã tiếp nhận ({counts.Received})";
-        btnTabScheduled.Text = $"Lịch hẹn ({counts.Scheduled})";
-        btnTabCancelled.Text = $"Đã hủy ({counts.Cancelled})";
-    }
-
-    private void SelectAppointment(int appointmentId)
-    {
-        foreach (DataGridViewRow row in gridReceptions.Rows)
-        {
-            if (row.Tag is ReceptionItemDto item && item.AppointmentId == appointmentId)
-            {
-                row.Selected = true;
-                gridReceptions.CurrentCell = row.Cells[colPatientName.Index];
-                return;
-            }
-        }
-    }
-
-    private static string FormatAppointmentTime(DateTime time)
-    {
-        return time.Date == DateTime.Today ? time.ToString("HH:mm") : time.ToString("dd/MM HH:mm");
-    }
-
-    private static string DisplayOrDash(string value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
-
-    private static string Csv(string value)
-    {
-        return $"\"{value.Replace("\"", "\"\"")}\"";
+        _lblStatus.Text = message;
+        _lblStatus.ForeColor = isError ? Theme.Red : Theme.Muted;
     }
 }

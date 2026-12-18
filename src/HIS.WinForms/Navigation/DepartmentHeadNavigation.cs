@@ -1,0 +1,42 @@
+using HIS.BLL.Services;
+using HIS.WinForms.Pages.DepartmentHeadClassic;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HIS.WinForms.Navigation;
+
+/// <summary>
+/// Cây điều hướng Classic cho vai trò Trưởng khoa (DEPARTMENT_HEAD),
+/// dùng chung khung Top Nav -> Sidebar -> Content với Admin Classic.
+/// </summary>
+public static class DepartmentHeadNavigation
+{
+    public static IReadOnlyList<AdminNavGroup> BuildGroups(
+        UserSession? session,
+        IServiceProvider? serviceProvider)
+    {
+        int actorId = session?.User?.AccountId ?? 0;
+
+        T? Svc<T>(IServiceProvider? sp) where T : class
+            => sp?.GetService<T>() ?? serviceProvider?.GetService<T>();
+
+        return new AdminNavGroup[]
+        {
+            new("dept-overview", "Tổng quan khoa", new AdminNavItem[]
+            {
+                new("dept-dashboard", "Tổng quan vận hành", sp => new DepartmentHeadDashboardPage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_Dashboard)
+            }, AppIcons.Nav_Overview),
+            new("dept-scheduling", "Lịch khám & Điều phối", new AdminNavItem[]
+            {
+                new("dept-schedules", "Lịch khám mẫu & Phân công", sp => new DepartmentSchedulePage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_WeeklyBoard),
+                new("dept-shift-bidding", "Kỳ trực & Điều phối ca", sp => new DepartmentShiftBiddingPage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_Slots),
+                new("dept-exceptions", "Duyệt nghỉ phép & Đổi ca", sp => new DepartmentExceptionPage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_ApproveChange),
+                new("dept-duty-shifts", "Phân công ca trực đêm", sp => new DepartmentDutyShiftPage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_Appointments)
+            }, AppIcons.Nav_Schedule),
+            new("dept-supervision", "Giám sát & Nhân sự", new AdminNavItem[]
+            {
+                new("dept-medical-records", "Giám sát bệnh án khoa", sp => new DepartmentMedicalRecordsPage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_AuditLog),
+                new("dept-resources", "Nhân sự, Phòng & Bệnh nhân", sp => new DepartmentResourcesPage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_Staff)
+            }, AppIcons.Nav_OrgStaff)
+        };
+    }
+}

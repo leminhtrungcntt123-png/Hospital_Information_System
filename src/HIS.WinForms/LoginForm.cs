@@ -1,5 +1,6 @@
 using HIS.BLL.DTOs;
-using HIS.BLL.Interfaces;
+using HIS.BLL.Security;
+using HIS.BLL.Services;
 
 namespace HIS.WinForms;
 
@@ -71,17 +72,27 @@ public partial class LoginForm : Form
 
         try
         {
-            LoginResult result = await _authService.LoginAsync(username, password);
+            var result = await _authService.LoginAsync(new LoginRequest(username, password));
 
-            if (!result.Succeeded || result.User is null)
+            if (!result.IsSuccess || result.Value is null)
             {
-                ShowError(result.ErrorMessage ?? "Đăng nhập thất bại.");
+                ShowError(string.IsNullOrWhiteSpace(result.Error.Message)
+                    ? "Đăng nhập thất bại."
+                    : result.Error.Message);
                 txtPassword.SelectAll();
                 txtPassword.Focus();
                 return;
             }
 
-            _session.SignIn(result.User);
+            if (!RolePermissions.IsStaffRole(result.Value.Role))
+            {
+                ShowError("Tài khoản Bệnh nhân chỉ sử dụng trên Cổng Web Bệnh nhân, không có quyền đăng nhập ứng dụng nội bộ.");
+                txtPassword.SelectAll();
+                txtPassword.Focus();
+                return;
+            }
+
+            _session.SignIn(result.Value);
             DialogResult = DialogResult.OK;
             Close();
         }

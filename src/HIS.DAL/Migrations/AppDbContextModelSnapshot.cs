@@ -17,21 +17,21 @@ namespace HIS.DAL.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.11")
+                .HasAnnotation("ProductVersion", "10.0.4")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
-            NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+            NpgsqlModelBuilderExtensions.UseIdentityAlwaysColumns(modelBuilder);
 
             modelBuilder.Entity("HIS.Domain.AccessLog", b =>
                 {
-                    b.Property<int>("Id")
+                    b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
+                        .HasColumnType("bigint")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
 
-                    b.Property<int>("AccountId")
+                    b.Property<int?>("AccountId")
                         .HasColumnType("integer")
                         .HasColumnName("account_id");
 
@@ -41,10 +41,29 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("character varying(50)")
                         .HasColumnName("action");
 
+                    b.Property<string>("Details")
+                        .HasColumnType("text")
+                        .HasColumnName("details");
+
+                    b.Property<int?>("EntityId")
+                        .HasColumnType("integer")
+                        .HasColumnName("entity_id");
+
+                    b.Property<string>("EntityName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("entity_name");
+
                     b.Property<string>("IpAddress")
                         .HasMaxLength(45)
                         .HasColumnType("character varying(45)")
                         .HasColumnName("ip_address");
+
+                    b.Property<bool>("IsSuccess")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_success");
 
                     b.Property<int?>("MedicalRecordId")
                         .HasColumnType("integer")
@@ -52,9 +71,26 @@ namespace HIS.DAL.Migrations
 
                     b.Property<DateTime>("OccurredAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("occurred_at")
                         .HasDefaultValueSql("now()");
+
+                    b.Property<int?>("PatientId")
+                        .HasColumnType("integer")
+                        .HasColumnName("patient_id");
+
+                    b.Property<string>("Severity")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("INFO")
+                        .HasColumnName("severity");
+
+                    b.Property<string>("UserAgent")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("user_agent");
 
                     b.HasKey("Id")
                         .HasName("pk_access_logs");
@@ -63,9 +99,26 @@ namespace HIS.DAL.Migrations
                         .HasDatabaseName("idx_access_logs_account");
 
                     b.HasIndex("MedicalRecordId")
-                        .HasDatabaseName("ix_access_logs_medical_record_id");
+                        .HasDatabaseName("idx_access_logs_record");
 
-                    b.ToTable("access_logs", (string)null);
+                    b.HasIndex("OccurredAt")
+                        .IsDescending()
+                        .HasDatabaseName("idx_access_logs_occurred_at");
+
+                    b.HasIndex("PatientId")
+                        .HasDatabaseName("idx_access_logs_patient");
+
+                    b.HasIndex("Action", "OccurredAt")
+                        .HasDatabaseName("idx_access_logs_action_time");
+
+                    b.HasIndex("EntityName", "EntityId")
+                        .HasDatabaseName("idx_access_logs_entity")
+                        .HasFilter("entity_name IS NOT NULL");
+
+                    b.ToTable("access_logs", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_access_logs_severity", "severity IN ('INFO', 'WARNING', 'SECURITY', 'CRITICAL')");
+                        });
                 });
 
             modelBuilder.Entity("HIS.Domain.Account", b =>
@@ -75,13 +128,18 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("email");
 
                     b.Property<int>("FailedLoginCount")
                         .ValueGeneratedOnAdd()
@@ -96,7 +154,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnName("is_active");
 
                     b.Property<DateTime?>("LockedUntil")
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("locked_until");
 
                     b.Property<string>("PasswordHash")
@@ -111,7 +169,7 @@ namespace HIS.DAL.Migrations
 
                     b.Property<DateTime>("UpdatedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("updated_at")
                         .HasDefaultValueSql("now()");
 
@@ -124,6 +182,10 @@ namespace HIS.DAL.Migrations
                     b.HasKey("Id")
                         .HasName("pk_accounts");
 
+                    b.HasIndex("Email")
+                        .IsUnique()
+                        .HasDatabaseName("ix_accounts_email");
+
                     b.HasIndex("RoleId")
                         .HasDatabaseName("ix_accounts_role_id");
 
@@ -131,7 +193,94 @@ namespace HIS.DAL.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_accounts_username");
 
-                    b.ToTable("accounts", (string)null);
+                    b.ToTable("accounts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_accounts_email_lower", "email IS NULL OR email = lower(email)");
+                        });
+                });
+
+            modelBuilder.Entity("HIS.Domain.AccountPatientProfile", b =>
+                {
+                    b.Property<int>("AccountId")
+                        .HasColumnType("integer")
+                        .HasColumnName("account_id");
+
+                    b.Property<int>("PatientId")
+                        .HasColumnType("integer")
+                        .HasColumnName("patient_id");
+
+                    b.Property<bool>("CanViewRecords")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("can_view_records");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int?>("CreatedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Relationship")
+                        .IsRequired()
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)")
+                        .HasColumnName("relationship");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("ACTIVE")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime?>("VerifiedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("verified_at");
+
+                    b.Property<int?>("VerifiedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("verified_by");
+
+                    b.HasKey("AccountId", "PatientId")
+                        .HasName("pk_account_patient_profiles");
+
+                    b.HasIndex("AccountId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_link_self_account")
+                        .HasFilter("relationship = 'SELF' AND status <> 'REVOKED'");
+
+                    b.HasIndex("CreatedBy")
+                        .HasDatabaseName("ix_account_patient_profiles_created_by");
+
+                    b.HasIndex("PatientId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_link_self_patient")
+                        .HasFilter("relationship = 'SELF' AND status = 'ACTIVE'");
+
+                    b.HasIndex("VerifiedBy")
+                        .HasDatabaseName("ix_account_patient_profiles_verified_by");
+
+                    b.HasIndex("PatientId", "Status")
+                        .HasDatabaseName("idx_link_patient");
+
+                    b.ToTable("account_patient_profiles", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_account_patient_profiles_relationship", "relationship IN ('SELF','SPOUSE','CHILD','PARENT','SIBLING','OTHER')");
+
+                            t.HasCheckConstraint("ck_account_patient_profiles_status", "status IN ('ACTIVE','PENDING','REVOKED')");
+
+                            t.HasCheckConstraint("ck_link_adult_records_consent", "can_view_records = FALSE OR relationship IN ('SELF','CHILD') OR verified_by IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_link_pending_no_records", "status = 'ACTIVE' OR can_view_records = FALSE");
+
+                            t.HasCheckConstraint("ck_link_self_not_pending", "NOT (relationship = 'SELF' AND status = 'PENDING')");
+                        });
                 });
 
             modelBuilder.Entity("HIS.Domain.Appointment", b =>
@@ -141,13 +290,17 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<string>("AppointmentCode")
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)")
                         .HasColumnName("appointment_code");
+
+                    b.Property<int?>("BookedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("booked_by");
 
                     b.Property<string>("BookingChannel")
                         .IsRequired()
@@ -157,14 +310,35 @@ namespace HIS.DAL.Migrations
                         .HasDefaultValue("WEB")
                         .HasColumnName("booking_channel");
 
+                    b.Property<DateTime?>("CalledAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("called_at");
+
+                    b.Property<DateTime?>("CheckedInAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("checked_in_at");
+
+                    b.Property<string>("ContactEmail")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("contact_email");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<int?>("DepartmentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("department_id");
+
+                    b.Property<int?>("DoctorId")
+                        .HasColumnType("integer")
+                        .HasColumnName("doctor_id");
+
                     b.Property<DateTime?>("HoldUntil")
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("hold_until");
 
                     b.Property<int?>("ParentAppointmentId")
@@ -205,7 +379,7 @@ namespace HIS.DAL.Migrations
 
                     b.Property<DateTime>("UpdatedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("updated_at")
                         .HasDefaultValueSql("now()");
 
@@ -224,6 +398,16 @@ namespace HIS.DAL.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_appointments_appointment_code");
 
+                    b.HasIndex("DepartmentId")
+                        .HasDatabaseName("ix_appointments_department_id");
+
+                    b.HasIndex("DoctorId")
+                        .HasDatabaseName("ix_appointments_doctor_id");
+
+                    b.HasIndex("HoldUntil")
+                        .HasDatabaseName("idx_appointments_hold")
+                        .HasFilter("status_id = 1");
+
                     b.HasIndex("ParentAppointmentId")
                         .HasDatabaseName("ix_appointments_parent_appointment_id");
 
@@ -234,10 +418,18 @@ namespace HIS.DAL.Migrations
                         .HasDatabaseName("ix_appointments_room_id");
 
                     b.HasIndex("SlotId")
-                        .HasDatabaseName("ix_appointments_slot_id");
+                        .HasDatabaseName("idx_appointments_slot");
 
                     b.HasIndex("StatusId")
                         .HasDatabaseName("idx_appointments_status_id");
+
+                    b.HasIndex("BookedBy", "StatusId")
+                        .HasDatabaseName("idx_appointments_booked_by");
+
+                    b.HasIndex("PatientId", "SlotId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_patient_slot_active")
+                        .HasFilter("slot_id IS NOT NULL AND status_id IN (1,2,3,4,5)");
 
                     b.ToTable("appointments", null, t =>
                         {
@@ -256,7 +448,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<int>("BookedCount")
                         .ValueGeneratedOnAdd()
@@ -275,15 +467,19 @@ namespace HIS.DAL.Migrations
                         .HasColumnName("doctor_id");
 
                     b.Property<DateTime>("EndTime")
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("end_time");
 
                     b.Property<int>("RoomId")
                         .HasColumnType("integer")
                         .HasColumnName("room_id");
 
+                    b.Property<int?>("ScheduleId")
+                        .HasColumnType("integer")
+                        .HasColumnName("schedule_id");
+
                     b.Property<DateTime>("StartTime")
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("start_time");
 
                     b.Property<string>("Status")
@@ -307,9 +503,12 @@ namespace HIS.DAL.Migrations
                     b.HasIndex("RoomId")
                         .HasDatabaseName("ix_appointment_slots_room_id");
 
+                    b.HasIndex("ScheduleId")
+                        .HasDatabaseName("idx_slots_schedule");
+
                     b.HasIndex("DoctorId", "StartTime")
                         .IsUnique()
-                        .HasDatabaseName("uq_slot");
+                        .HasDatabaseName("idx_slots_doctor_date");
 
                     b.ToTable("appointment_slots", null, t =>
                         {
@@ -355,6 +554,88 @@ namespace HIS.DAL.Migrations
                         .HasDatabaseName("ix_appointment_statuses_code");
 
                     b.ToTable("appointment_statuses", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Code = "PENDING",
+                            IsTerminal = false,
+                            Name = "Chờ xác nhận",
+                            SortOrder = 1
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Code = "CONFIRMED",
+                            IsTerminal = false,
+                            Name = "Đã xác nhận",
+                            SortOrder = 2
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Code = "CHECKED_IN",
+                            IsTerminal = false,
+                            Name = "Đã check-in",
+                            SortOrder = 3
+                        },
+                        new
+                        {
+                            Id = 4,
+                            Code = "READY_FOR_DOCTOR",
+                            IsTerminal = false,
+                            Name = "Chờ bác sĩ",
+                            SortOrder = 4
+                        },
+                        new
+                        {
+                            Id = 5,
+                            Code = "IN_PROGRESS",
+                            IsTerminal = false,
+                            Name = "Đang khám",
+                            SortOrder = 5
+                        },
+                        new
+                        {
+                            Id = 6,
+                            Code = "COMPLETED",
+                            IsTerminal = true,
+                            Name = "Hoàn thành",
+                            SortOrder = 6
+                        },
+                        new
+                        {
+                            Id = 7,
+                            Code = "CANCELLED",
+                            IsTerminal = true,
+                            Name = "Đã hủy",
+                            SortOrder = 7
+                        },
+                        new
+                        {
+                            Id = 8,
+                            Code = "NO_SHOW",
+                            IsTerminal = true,
+                            Name = "Không đến",
+                            SortOrder = 8
+                        },
+                        new
+                        {
+                            Id = 9,
+                            Code = "EXPIRED",
+                            IsTerminal = true,
+                            Name = "Hết hạn giữ chỗ",
+                            SortOrder = 9
+                        },
+                        new
+                        {
+                            Id = 10,
+                            Code = "RESCHEDULE_REQUIRED",
+                            IsTerminal = false,
+                            Name = "Cần đặt lại lịch",
+                            SortOrder = 10
+                        });
                 });
 
             modelBuilder.Entity("HIS.Domain.AppointmentStatusHistory", b =>
@@ -364,7 +645,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<int>("AppointmentId")
                         .HasColumnType("integer")
@@ -372,7 +653,7 @@ namespace HIS.DAL.Migrations
 
                     b.Property<DateTime>("ChangedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("changed_at")
                         .HasDefaultValueSql("now()");
 
@@ -413,11 +694,17 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<int>("DepartmentId")
                         .HasColumnType("integer")
                         .HasColumnName("department_id");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
 
                     b.Property<string>("RoomName")
                         .IsRequired()
@@ -434,8 +721,13 @@ namespace HIS.DAL.Migrations
                     b.HasKey("Id")
                         .HasName("pk_clinic_rooms");
 
-                    b.HasIndex("DepartmentId")
-                        .HasDatabaseName("ix_clinic_rooms_department_id");
+                    b.HasIndex("RoomNumber")
+                        .IsUnique()
+                        .HasDatabaseName("ix_clinic_rooms_room_number");
+
+                    b.HasIndex("DepartmentId", "RoomName")
+                        .IsUnique()
+                        .HasDatabaseName("ix_clinic_rooms_department_id_room_name");
 
                     b.ToTable("clinic_rooms", (string)null);
                 });
@@ -447,7 +739,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<string>("Description")
                         .HasMaxLength(255)
@@ -473,7 +765,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<int>("AccountId")
                         .HasColumnType("integer")
@@ -510,21 +802,49 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AcademicTitle")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("academic_title");
 
                     b.Property<int>("AccountId")
                         .HasColumnType("integer")
                         .HasColumnName("account_id");
 
+                    b.Property<string>("AvatarUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("avatar_url");
+
                     b.Property<int>("AvgConsultationMinutes")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasDefaultValue(15)
+                        .HasDefaultValue(30)
                         .HasColumnName("avg_consultation_minutes");
+
+                    b.Property<string>("Biography")
+                        .HasColumnType("text")
+                        .HasColumnName("biography");
 
                     b.Property<int>("DepartmentId")
                         .HasColumnType("integer")
                         .HasColumnName("department_id");
+
+                    b.Property<int>("DisplayOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(100)
+                        .HasColumnName("display_order");
+
+                    b.Property<string>("EmploymentType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("FULL_TIME")
+                        .HasColumnName("employment_type");
 
                     b.Property<string>("FullName")
                         .IsRequired()
@@ -532,15 +852,50 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("character varying(100)")
                         .HasColumnName("full_name");
 
+                    b.Property<bool>("IsFeatured")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_featured");
+
+                    b.Property<bool>("IsPublic")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_public");
+
                     b.Property<string>("LicenseNumber")
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)")
                         .HasColumnName("license_number");
 
+                    b.Property<short>("MaxShiftsPerWeek")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("smallint")
+                        .HasDefaultValue((short)10)
+                        .HasColumnName("max_shifts_per_week");
+
+                    b.Property<short>("MinShiftsPerWeek")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("smallint")
+                        .HasDefaultValue((short)2)
+                        .HasColumnName("min_shifts_per_week");
+
+                    b.Property<string>("ShortBio")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("short_bio");
+
                     b.Property<string>("Specialty")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
                         .HasColumnName("specialty");
+
+                    b.Property<short>("YearsOfExperience")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("smallint")
+                        .HasDefaultValue((short)0)
+                        .HasColumnName("years_of_experience");
 
                     b.HasKey("Id")
                         .HasName("pk_doctors");
@@ -552,7 +907,22 @@ namespace HIS.DAL.Migrations
                     b.HasIndex("DepartmentId")
                         .HasDatabaseName("ix_doctors_department_id");
 
-                    b.ToTable("doctors", (string)null);
+                    b.HasIndex("LicenseNumber")
+                        .IsUnique()
+                        .HasDatabaseName("ix_doctors_license_number");
+
+                    b.HasIndex("IsFeatured", "DisplayOrder")
+                        .HasDatabaseName("idx_doctors_homepage")
+                        .HasFilter("is_public = TRUE");
+
+                    b.ToTable("doctors", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_doctor_employment_type", "employment_type IN ('FULL_TIME', 'PART_TIME')");
+
+                            t.HasCheckConstraint("ck_doctor_experience", "years_of_experience >= 0");
+
+                            t.HasCheckConstraint("ck_doctor_quota", "max_shifts_per_week >= min_shifts_per_week");
+                        });
                 });
 
             modelBuilder.Entity("HIS.Domain.DoctorSchedule", b =>
@@ -562,35 +932,56 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
-                    b.Property<int?>("DayOfWeek")
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("DepartmentId")
                         .HasColumnType("integer")
-                        .HasColumnName("day_of_week");
+                        .HasColumnName("department_id");
 
                     b.Property<int>("DoctorId")
                         .HasColumnType("integer")
                         .HasColumnName("doctor_id");
 
-                    b.Property<DateOnly>("EffectiveFrom")
-                        .HasColumnType("date")
-                        .HasColumnName("effective_from");
-
-                    b.Property<DateOnly?>("EffectiveTo")
-                        .HasColumnType("date")
-                        .HasColumnName("effective_to");
+                    b.Property<string>("DoctorNote")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("doctor_note");
 
                     b.Property<TimeOnly>("EndTime")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("time without time zone")
+                        .HasDefaultValue(new TimeOnly(11, 30, 0))
                         .HasColumnName("end_time");
 
-                    b.Property<bool>("IsActive")
+                    b.Property<bool>("IsHotShift")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
-                        .HasDefaultValue(true)
-                        .HasColumnName("is_active");
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_hot_shift");
 
-                    b.Property<int>("RoomId")
+                    b.Property<int?>("PeriodId")
+                        .HasColumnType("integer")
+                        .HasColumnName("period_id");
+
+                    b.Property<int?>("ReallocatedFromId")
+                        .HasColumnType("integer")
+                        .HasColumnName("reallocated_from_id");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("reviewed_at");
+
+                    b.Property<int?>("ReviewedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("reviewed_by");
+
+                    b.Property<int?>("RoomId")
                         .HasColumnType("integer")
                         .HasColumnName("room_id");
 
@@ -603,27 +994,212 @@ namespace HIS.DAL.Migrations
                     b.Property<int>("SlotDurationMinutes")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasDefaultValue(15)
+                        .HasDefaultValue(30)
                         .HasColumnName("slot_duration_minutes");
 
                     b.Property<TimeOnly>("StartTime")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("time without time zone")
+                        .HasDefaultValue(new TimeOnly(7, 30, 0))
                         .HasColumnName("start_time");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("BIDDING")
+                        .HasColumnName("status");
+
+                    b.Property<DateOnly>("WorkDate")
+                        .HasColumnType("date")
+                        .HasColumnName("work_date");
 
                     b.HasKey("Id")
                         .HasName("pk_doctor_schedules");
 
-                    b.HasIndex("DoctorId")
-                        .HasDatabaseName("ix_doctor_schedules_doctor_id");
+                    b.HasIndex("PeriodId")
+                        .HasDatabaseName("ix_doctor_schedules_period_id");
 
-                    b.HasIndex("RoomId")
-                        .HasDatabaseName("ix_doctor_schedules_room_id");
+                    b.HasIndex("ReallocatedFromId")
+                        .HasDatabaseName("ix_doctor_schedules_reallocated_from_id");
+
+                    b.HasIndex("ReviewedBy")
+                        .HasDatabaseName("ix_doctor_schedules_reviewed_by");
+
+                    b.HasIndex("DoctorId", "WorkDate", "Shift")
+                        .IsUnique()
+                        .HasDatabaseName("uq_doctor_active_shift")
+                        .HasFilter("status IN ('BIDDING', 'APPROVED')");
+
+                    b.HasIndex("RoomId", "WorkDate", "Shift")
+                        .IsUnique()
+                        .HasDatabaseName("uq_room_collision_guard")
+                        .HasFilter("status = 'APPROVED'");
+
+                    b.HasIndex("DepartmentId", "WorkDate", "Shift", "Status")
+                        .HasDatabaseName("idx_schedules_demand_grid");
+
+                    b.HasIndex("DoctorId", "WorkDate", "IsHotShift", "Status")
+                        .HasDatabaseName("idx_schedules_doctor_rotation");
 
                     b.ToTable("doctor_schedules", null, t =>
                         {
-                            t.HasCheckConstraint("ck_doctor_schedules_day_of_week", "day_of_week IS NULL OR (day_of_week BETWEEN 1 AND 7)");
+                            t.HasCheckConstraint("ck_approved_requires_room", "status <> 'APPROVED' OR room_id IS NOT NULL");
 
                             t.HasCheckConstraint("ck_doctor_schedules_shift", "shift IN ('MORNING','AFTERNOON')");
+
+                            t.HasCheckConstraint("ck_doctor_schedules_status", "status IN ('BIDDING','APPROVED','REJECTED','REALLOCATED','CANCELLED')");
+
+                            t.HasCheckConstraint("ck_schedule_time", "end_time > start_time");
+                        });
+                });
+
+            modelBuilder.Entity("HIS.Domain.DutyShift", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("integer")
+                        .HasColumnName("account_id");
+
+                    b.Property<int?>("AssignedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("assigned_by");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("DepartmentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("department_id");
+
+                    b.Property<DateTime>("EndTime")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("end_time");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("note");
+
+                    b.Property<int?>("PeriodId")
+                        .HasColumnType("integer")
+                        .HasColumnName("period_id");
+
+                    b.Property<DateTime>("StartTime")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("start_time");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("APPROVED")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id")
+                        .HasName("pk_duty_shifts");
+
+                    b.HasIndex("AssignedBy")
+                        .HasDatabaseName("ix_duty_shifts_assigned_by");
+
+                    b.HasIndex("DepartmentId")
+                        .HasDatabaseName("ix_duty_shifts_department_id");
+
+                    b.HasIndex("PeriodId")
+                        .HasDatabaseName("ix_duty_shifts_period_id");
+
+                    b.HasIndex("AccountId", "StartTime")
+                        .HasDatabaseName("idx_duty_shifts_account");
+
+                    b.ToTable("duty_shifts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_duty_shifts_status", "status IN ('BIDDING', 'APPROVED', 'REJECTED', 'CANCELLED')");
+
+                            t.HasCheckConstraint("ck_duty_time", "end_time > start_time");
+                        });
+                });
+
+            modelBuilder.Entity("HIS.Domain.InsuranceCard", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("CardNumber")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("card_number");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("InsurancePlanId")
+                        .HasColumnType("integer")
+                        .HasColumnName("insurance_plan_id");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
+
+                    b.Property<bool>("IsRegisteredHere")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_registered_here");
+
+                    b.Property<int>("PatientId")
+                        .HasColumnType("integer")
+                        .HasColumnName("patient_id");
+
+                    b.Property<string>("RegisteredFacility")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("registered_facility");
+
+                    b.Property<DateOnly>("ValidFrom")
+                        .HasColumnType("date")
+                        .HasColumnName("valid_from");
+
+                    b.Property<DateOnly>("ValidTo")
+                        .HasColumnType("date")
+                        .HasColumnName("valid_to");
+
+                    b.HasKey("Id")
+                        .HasName("pk_insurance_cards");
+
+                    b.HasIndex("CardNumber")
+                        .IsUnique()
+                        .HasDatabaseName("ix_insurance_cards_card_number");
+
+                    b.HasIndex("InsurancePlanId")
+                        .HasDatabaseName("ix_insurance_cards_insurance_plan_id");
+
+                    b.HasIndex("PatientId", "ValidTo")
+                        .HasDatabaseName("idx_insurance_cards_patient");
+
+                    b.ToTable("insurance_cards", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_insurance_dates", "valid_to >= valid_from");
                         });
                 });
 
@@ -634,7 +1210,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<decimal>("CoveragePct")
                         .HasPrecision(5, 2)
@@ -657,7 +1233,7 @@ namespace HIS.DAL.Migrations
 
                     b.ToTable("insurance_plans", null, t =>
                         {
-                            t.HasCheckConstraint("ck_insurance_plans_referral_type", "referral_type IS NULL OR referral_type IN ('IN_NETWORK','OUT_OF_NETWORK')");
+                            t.HasCheckConstraint("ck_insurance_plans_referral_type", "referral_type IN ('IN_NETWORK','OUT_OF_NETWORK')");
                         });
                 });
 
@@ -668,21 +1244,26 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<int>("AppointmentId")
                         .HasColumnType("integer")
                         .HasColumnName("appointment_id");
 
-                    b.Property<int?>("CashierId")
-                        .HasColumnType("integer")
-                        .HasColumnName("cashier_id");
+                    b.Property<decimal?>("CoveragePctApplied")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("coverage_pct_applied");
 
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
+
+                    b.Property<int?>("InsuranceCardId")
+                        .HasColumnType("integer")
+                        .HasColumnName("insurance_card_id");
 
                     b.Property<decimal>("InsuranceCoveredAmount")
                         .ValueGeneratedOnAdd()
@@ -695,25 +1276,16 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("insurance_plan_id");
 
-                    b.Property<DateTime?>("PaidAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("paid_at");
-
-                    b.Property<int>("PatientId")
-                        .HasColumnType("integer")
-                        .HasColumnName("patient_id");
-
-                    b.Property<decimal>("PatientPaidAmount")
+                    b.Property<decimal>("PatientAmount")
                         .ValueGeneratedOnAdd()
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)")
                         .HasDefaultValue(0m)
-                        .HasColumnName("patient_paid_amount");
+                        .HasColumnName("patient_amount");
 
-                    b.Property<string>("PaymentMethod")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("payment_method");
+                    b.Property<int>("PatientId")
+                        .HasColumnType("integer")
+                        .HasColumnName("patient_id");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -737,8 +1309,8 @@ namespace HIS.DAL.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_invoices_appointment_id");
 
-                    b.HasIndex("CashierId")
-                        .HasDatabaseName("ix_invoices_cashier_id");
+                    b.HasIndex("InsuranceCardId")
+                        .HasDatabaseName("ix_invoices_insurance_card_id");
 
                     b.HasIndex("InsurancePlanId")
                         .HasDatabaseName("ix_invoices_insurance_plan_id");
@@ -748,9 +1320,9 @@ namespace HIS.DAL.Migrations
 
                     b.ToTable("invoices", null, t =>
                         {
-                            t.HasCheckConstraint("ck_invoices_payment_method", "payment_method IS NULL OR payment_method IN ('CASH','BANK_TRANSFER')");
+                            t.HasCheckConstraint("ck_invoices_coverage_pct_applied", "coverage_pct_applied BETWEEN 0 AND 100");
 
-                            t.HasCheckConstraint("ck_invoices_status", "status IN ('UNPAID','PAID')");
+                            t.HasCheckConstraint("ck_invoices_status", "status IN ('UNPAID','PARTIALLY_PAID','PAID')");
                         });
                 });
 
@@ -761,7 +1333,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<decimal>("Amount")
                         .HasPrecision(12, 2)
@@ -803,11 +1375,11 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
@@ -854,7 +1426,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<int>("OrderId")
                         .HasColumnType("integer")
@@ -866,13 +1438,18 @@ namespace HIS.DAL.Migrations
 
                     b.Property<DateTime>("RecordedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("recorded_at")
                         .HasDefaultValueSql("now()");
 
                     b.Property<string>("Result")
                         .HasColumnType("text")
                         .HasColumnName("result");
+
+                    b.Property<string>("ResultFilePath")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("result_file_path");
 
                     b.HasKey("Id")
                         .HasName("pk_lab_results");
@@ -887,6 +1464,113 @@ namespace HIS.DAL.Migrations
                     b.ToTable("lab_results", (string)null);
                 });
 
+            modelBuilder.Entity("HIS.Domain.LabResultItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("IsAbnormal")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_abnormal");
+
+                    b.Property<int>("LabResultId")
+                        .HasColumnType("integer")
+                        .HasColumnName("lab_result_id");
+
+                    b.Property<int?>("ParameterId")
+                        .HasColumnType("integer")
+                        .HasColumnName("parameter_id");
+
+                    b.Property<string>("ParameterName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("parameter_name");
+
+                    b.Property<string>("ReferenceRange")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("reference_range");
+
+                    b.Property<string>("Unit")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("unit");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("value");
+
+                    b.HasKey("Id")
+                        .HasName("pk_lab_result_items");
+
+                    b.HasIndex("LabResultId")
+                        .HasDatabaseName("ix_lab_result_items_lab_result_id");
+
+                    b.HasIndex("ParameterId")
+                        .HasDatabaseName("ix_lab_result_items_parameter_id");
+
+                    b.ToTable("lab_result_items", (string)null);
+                });
+
+            modelBuilder.Entity("HIS.Domain.LabTestParameter", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("DisplayOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("display_order");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("ReferenceRange")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("reference_range");
+
+                    b.Property<int>("ServiceId")
+                        .HasColumnType("integer")
+                        .HasColumnName("service_id");
+
+                    b.Property<string>("Unit")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("unit");
+
+                    b.HasKey("Id")
+                        .HasName("pk_lab_test_parameters");
+
+                    b.HasIndex("ServiceId")
+                        .HasDatabaseName("ix_lab_test_parameters_service_id");
+
+                    b.ToTable("lab_test_parameters", (string)null);
+                });
+
             modelBuilder.Entity("HIS.Domain.MedicalRecord", b =>
                 {
                     b.Property<int>("Id")
@@ -894,7 +1578,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<int>("AppointmentId")
                         .HasColumnType("integer")
@@ -910,13 +1594,17 @@ namespace HIS.DAL.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
                     b.Property<int>("DoctorId")
                         .HasColumnType("integer")
                         .HasColumnName("doctor_id");
+
+                    b.Property<DateOnly?>("FollowUpDate")
+                        .HasColumnType("date")
+                        .HasColumnName("follow_up_date");
 
                     b.Property<string>("PrimaryDiagnosisCode")
                         .HasMaxLength(20)
@@ -938,7 +1626,7 @@ namespace HIS.DAL.Migrations
 
                     b.Property<DateTime>("UpdatedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("updated_at")
                         .HasDefaultValueSql("now()");
 
@@ -949,8 +1637,9 @@ namespace HIS.DAL.Migrations
                         .IsUnique()
                         .HasDatabaseName("idx_records_appointment");
 
-                    b.HasIndex("DoctorId")
-                        .HasDatabaseName("ix_medical_records_doctor_id");
+                    b.HasIndex("DoctorId", "FollowUpDate")
+                        .HasDatabaseName("idx_medical_records_followup")
+                        .HasFilter("follow_up_date IS NOT NULL");
 
                     b.ToTable("medical_records", (string)null);
                 });
@@ -962,7 +1651,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<string>("ActiveIngredient")
                         .HasMaxLength(150)
@@ -1002,7 +1691,62 @@ namespace HIS.DAL.Migrations
                     b.HasKey("Id")
                         .HasName("pk_medications");
 
+                    b.HasIndex("Name", "Strength")
+                        .IsUnique()
+                        .HasDatabaseName("ix_medications_name_strength");
+
                     b.ToTable("medications", (string)null);
+                });
+
+            modelBuilder.Entity("HIS.Domain.Notification", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("integer")
+                        .HasColumnName("account_id");
+
+                    b.Property<int?>("AppointmentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("appointment_id");
+
+                    b.Property<string>("Content")
+                        .HasColumnType("text")
+                        .HasColumnName("content");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<bool>("IsRead")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_read");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("title");
+
+                    b.HasKey("Id")
+                        .HasName("pk_notifications");
+
+                    b.HasIndex("AppointmentId")
+                        .HasDatabaseName("ix_notifications_appointment_id");
+
+                    b.HasIndex("AccountId", "IsRead")
+                        .HasDatabaseName("idx_notifications_account");
+
+                    b.ToTable("notifications", (string)null);
                 });
 
             modelBuilder.Entity("HIS.Domain.Nurse", b =>
@@ -1012,7 +1756,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<int>("AccountId")
                         .HasColumnType("integer")
@@ -1048,20 +1792,21 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.Property<int>("AccountId")
-                        .HasColumnType("integer")
-                        .HasColumnName("account_id");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<string>("Address")
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)")
                         .HasColumnName("address");
 
+                    b.Property<string>("Allergies")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("allergies");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
@@ -1080,11 +1825,6 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("character varying(10)")
                         .HasColumnName("gender");
 
-                    b.Property<string>("InsuranceCardNumber")
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("insurance_card_number");
-
                     b.Property<string>("NationalId")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")
@@ -1099,17 +1839,84 @@ namespace HIS.DAL.Migrations
                     b.HasKey("Id")
                         .HasName("pk_patients");
 
-                    b.HasIndex("AccountId")
-                        .IsUnique()
-                        .HasDatabaseName("ix_patients_account_id");
-
                     b.HasIndex("NationalId")
                         .IsUnique()
                         .HasDatabaseName("ix_patients_national_id");
 
                     b.ToTable("patients", null, t =>
                         {
-                            t.HasCheckConstraint("ck_patients_gender", "gender IS NULL OR gender IN ('MALE','FEMALE','OTHER')");
+                            t.HasCheckConstraint("ck_patients_gender", "gender IN ('MALE','FEMALE','OTHER')");
+                        });
+                });
+
+            modelBuilder.Entity("HIS.Domain.Payment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<int?>("CashierId")
+                        .HasColumnType("integer")
+                        .HasColumnName("cashier_id");
+
+                    b.Property<int>("InvoiceId")
+                        .HasColumnType("integer")
+                        .HasColumnName("invoice_id");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("note");
+
+                    b.Property<DateTime>("PaidAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("paid_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("payment_method");
+
+                    b.Property<string>("PaymentType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)")
+                        .HasDefaultValue("PAYMENT")
+                        .HasColumnName("payment_type");
+
+                    b.Property<string>("ReceiptEmail")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("receipt_email");
+
+                    b.HasKey("Id")
+                        .HasName("pk_payments");
+
+                    b.HasIndex("CashierId")
+                        .HasDatabaseName("ix_payments_cashier_id");
+
+                    b.HasIndex("InvoiceId")
+                        .HasDatabaseName("idx_payments_invoice");
+
+                    b.ToTable("payments", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_payments_amount", "amount > 0");
+
+                            t.HasCheckConstraint("ck_payments_payment_method", "payment_method IN ('CASH','BANK_TRANSFER')");
+
+                            t.HasCheckConstraint("ck_payments_payment_type", "payment_type IN ('DEPOSIT','PAYMENT','REFUND')");
                         });
                 });
 
@@ -1120,7 +1927,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<int>("MedicalRecordId")
                         .HasColumnType("integer")
@@ -1153,7 +1960,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<string>("Dosage")
                         .HasMaxLength(100)
@@ -1193,6 +2000,48 @@ namespace HIS.DAL.Migrations
                     b.ToTable("prescription_items", (string)null);
                 });
 
+            modelBuilder.Entity("HIS.Domain.QueueCounter", b =>
+                {
+                    b.Property<DateOnly>("QueueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("queue_date");
+
+                    b.Property<int>("RoomId")
+                        .HasColumnType("integer")
+                        .HasColumnName("room_id");
+
+                    b.Property<string>("Shift")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("shift");
+
+                    b.Property<string>("Channel")
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)")
+                        .HasColumnName("channel");
+
+                    b.Property<int>("LastNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("last_number");
+
+                    b.HasKey("QueueDate", "RoomId", "Shift", "Channel")
+                        .HasName("pk_queue_counters");
+
+                    b.HasIndex("RoomId")
+                        .HasDatabaseName("ix_queue_counters_room_id");
+
+                    b.ToTable("queue_counters", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_queue_counters_channel", "channel IN ('WEB','ON_SITE')");
+
+                            t.HasCheckConstraint("ck_queue_counters_last_number", "last_number >= 0");
+
+                            t.HasCheckConstraint("ck_queue_counters_shift", "shift IN ('MORNING','AFTERNOON')");
+                        });
+                });
+
             modelBuilder.Entity("HIS.Domain.Role", b =>
                 {
                     b.Property<int>("Id")
@@ -1224,6 +2073,38 @@ namespace HIS.DAL.Migrations
                         .HasDatabaseName("ix_roles_code");
 
                     b.ToTable("roles", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Code = "ADMIN",
+                            Name = "Quản trị viên"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Code = "DEPARTMENT_HEAD",
+                            Name = "Trưởng khoa"
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Code = "DOCTOR",
+                            Name = "Bác sĩ"
+                        },
+                        new
+                        {
+                            Id = 4,
+                            Code = "NURSE",
+                            Name = "Y tá / Lễ tân"
+                        },
+                        new
+                        {
+                            Id = 5,
+                            Code = "PATIENT",
+                            Name = "Bệnh nhân"
+                        });
                 });
 
             modelBuilder.Entity("HIS.Domain.ScheduleException", b =>
@@ -1233,10 +2114,10 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<DateTime?>("ApprovedAt")
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("approved_at");
 
                     b.Property<int?>("ApprovedBy")
@@ -1245,7 +2126,7 @@ namespace HIS.DAL.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("created_at")
                         .HasDefaultValueSql("now()");
 
@@ -1266,10 +2147,22 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("replacement_doctor_id");
 
+                    b.Property<int?>("ScheduleId")
+                        .HasColumnType("integer")
+                        .HasColumnName("schedule_id");
+
                     b.Property<string>("Shift")
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)")
                         .HasColumnName("shift");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("PENDING")
+                        .HasColumnName("status");
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -1289,11 +2182,90 @@ namespace HIS.DAL.Migrations
                     b.HasIndex("ReplacementDoctorId")
                         .HasDatabaseName("ix_schedule_exceptions_replacement_doctor_id");
 
+                    b.HasIndex("ScheduleId")
+                        .HasDatabaseName("ix_schedule_exceptions_schedule_id");
+
                     b.ToTable("schedule_exceptions", null, t =>
                         {
-                            t.HasCheckConstraint("ck_schedule_exceptions_shift", "shift IS NULL OR shift IN ('MORNING','AFTERNOON')");
+                            t.HasCheckConstraint("ck_exception_approved", "status <> 'APPROVED' OR (approved_by IS NOT NULL AND approved_at IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_exception_replacement", "replacement_doctor_id IS NULL OR replacement_doctor_id <> doctor_id");
+
+                            t.HasCheckConstraint("ck_schedule_exceptions_shift", "shift IN ('MORNING','AFTERNOON')");
+
+                            t.HasCheckConstraint("ck_schedule_exceptions_status", "status IN ('PENDING','APPROVED','REJECTED')");
 
                             t.HasCheckConstraint("ck_schedule_exceptions_type", "type IN ('LEAVE','TRAINING','SURGERY','SHIFT_SWAP')");
+                        });
+                });
+
+            modelBuilder.Entity("HIS.Domain.SchedulingPeriod", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("BiddingClosesAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("bidding_closes_at");
+
+                    b.Property<DateTime>("BiddingOpensAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("bidding_opens_at");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int?>("CreatedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("created_by");
+
+                    b.Property<int?>("DepartmentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("department_id");
+
+                    b.Property<DateOnly>("EndDate")
+                        .HasColumnType("date")
+                        .HasColumnName("end_date");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("name");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date")
+                        .HasColumnName("start_date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("OPEN")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id")
+                        .HasName("pk_scheduling_periods");
+
+                    b.HasIndex("CreatedBy")
+                        .HasDatabaseName("ix_scheduling_periods_created_by");
+
+                    b.HasIndex("DepartmentId")
+                        .HasDatabaseName("ix_scheduling_periods_department_id");
+
+                    b.ToTable("scheduling_periods", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_period_dates", "end_date >= start_date AND bidding_closes_at > bidding_opens_at");
+
+                            t.HasCheckConstraint("ck_scheduling_periods_status", "status IN ('DRAFT','OPEN','REVIEWING','PUBLISHED','CLOSED')");
                         });
                 });
 
@@ -1304,7 +2276,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
@@ -1331,6 +2303,10 @@ namespace HIS.DAL.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_services");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("ix_services_name");
 
                     b.HasIndex("ServiceTypeId")
                         .HasDatabaseName("ix_services_service_type_id");
@@ -1364,6 +2340,26 @@ namespace HIS.DAL.Migrations
                         .HasDatabaseName("ix_service_types_code");
 
                     b.ToTable("service_types", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Code = "EXAMINATION",
+                            Name = "Khám bệnh"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Code = "LAB_TEST",
+                            Name = "Xét nghiệm"
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Code = "IMAGING",
+                            Name = "Chẩn đoán hình ảnh"
+                        });
                 });
 
             modelBuilder.Entity("HIS.Domain.VitalSigns", b =>
@@ -1373,7 +2369,7 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
                     b.Property<int>("AppointmentId")
                         .HasColumnType("integer")
@@ -1394,7 +2390,7 @@ namespace HIS.DAL.Migrations
 
                     b.Property<DateTime>("RecordedAt")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
+                        .HasColumnType("timestamp without time zone")
                         .HasColumnName("recorded_at")
                         .HasDefaultValueSql("now()");
 
@@ -1443,18 +2439,25 @@ namespace HIS.DAL.Migrations
                         .WithMany("AccessLogs")
                         .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
                         .HasConstraintName("fk_access_logs_accounts_account_id");
 
                     b.HasOne("HIS.Domain.MedicalRecord", "MedicalRecord")
                         .WithMany("AccessLogs")
                         .HasForeignKey("MedicalRecordId")
-                        .OnDelete(DeleteBehavior.SetNull)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_access_logs_medical_records_medical_record_id");
+
+                    b.HasOne("HIS.Domain.Patient", "Patient")
+                        .WithMany("AccessLogs")
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_access_logs_patients_patient_id");
 
                     b.Navigation("Account");
 
                     b.Navigation("MedicalRecord");
+
+                    b.Navigation("Patient");
                 });
 
             modelBuilder.Entity("HIS.Domain.Account", b =>
@@ -1469,8 +2472,63 @@ namespace HIS.DAL.Migrations
                     b.Navigation("Role");
                 });
 
+            modelBuilder.Entity("HIS.Domain.AccountPatientProfile", b =>
+                {
+                    b.HasOne("HIS.Domain.Account", "Account")
+                        .WithMany("PatientLinks")
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_account_patient_profiles_accounts_account_id");
+
+                    b.HasOne("HIS.Domain.Account", "CreatedByAccount")
+                        .WithMany("CreatedPatientLinks")
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_account_patient_profiles_accounts_created_by");
+
+                    b.HasOne("HIS.Domain.Patient", "Patient")
+                        .WithMany("AccountLinks")
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_account_patient_profiles_patients_patient_id");
+
+                    b.HasOne("HIS.Domain.Account", "VerifiedByAccount")
+                        .WithMany("VerifiedPatientLinks")
+                        .HasForeignKey("VerifiedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_account_patient_profiles_accounts_verified_by");
+
+                    b.Navigation("Account");
+
+                    b.Navigation("CreatedByAccount");
+
+                    b.Navigation("Patient");
+
+                    b.Navigation("VerifiedByAccount");
+                });
+
             modelBuilder.Entity("HIS.Domain.Appointment", b =>
                 {
+                    b.HasOne("HIS.Domain.Account", "BookedByAccount")
+                        .WithMany("BookedAppointments")
+                        .HasForeignKey("BookedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_appointments_accounts_booked_by");
+
+                    b.HasOne("HIS.Domain.Department", "Department")
+                        .WithMany("Appointments")
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_appointments_departments_department_id");
+
+                    b.HasOne("HIS.Domain.Doctor", "Doctor")
+                        .WithMany("Appointments")
+                        .HasForeignKey("DoctorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_appointments_doctors_doctor_id");
+
                     b.HasOne("HIS.Domain.Appointment", "ParentAppointment")
                         .WithMany("ChildAppointments")
                         .HasForeignKey("ParentAppointmentId")
@@ -1487,13 +2545,13 @@ namespace HIS.DAL.Migrations
                     b.HasOne("HIS.Domain.ClinicRoom", "Room")
                         .WithMany("Appointments")
                         .HasForeignKey("RoomId")
-                        .OnDelete(DeleteBehavior.SetNull)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_appointments_clinic_rooms_room_id");
 
                     b.HasOne("HIS.Domain.AppointmentSlot", "Slot")
                         .WithMany("Appointments")
                         .HasForeignKey("SlotId")
-                        .OnDelete(DeleteBehavior.SetNull)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_appointments_appointment_slots_slot_id");
 
                     b.HasOne("HIS.Domain.AppointmentStatus", "Status")
@@ -1502,6 +2560,12 @@ namespace HIS.DAL.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_appointments_appointment_statuses_status_id");
+
+                    b.Navigation("BookedByAccount");
+
+                    b.Navigation("Department");
+
+                    b.Navigation("Doctor");
 
                     b.Navigation("ParentAppointment");
 
@@ -1530,17 +2594,25 @@ namespace HIS.DAL.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_appointment_slots_clinic_rooms_room_id");
 
+                    b.HasOne("HIS.Domain.DoctorSchedule", "Schedule")
+                        .WithMany("AppointmentSlots")
+                        .HasForeignKey("ScheduleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_appointment_slots_doctor_schedules_schedule_id");
+
                     b.Navigation("Doctor");
 
                     b.Navigation("Room");
+
+                    b.Navigation("Schedule");
                 });
 
             modelBuilder.Entity("HIS.Domain.AppointmentStatusHistory", b =>
                 {
                     b.HasOne("HIS.Domain.Appointment", "Appointment")
-                        .WithMany("StatusHistories")
+                        .WithMany("StatusHistory")
                         .HasForeignKey("AppointmentId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_appointment_status_history_appointments_appointment_id");
 
@@ -1554,13 +2626,13 @@ namespace HIS.DAL.Migrations
                     b.HasOne("HIS.Domain.AppointmentStatus", "OldStatus")
                         .WithMany("OldStatusHistories")
                         .HasForeignKey("OldStatusId")
-                        .OnDelete(DeleteBehavior.SetNull)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_appointment_status_history_appointment_statuses_old_status_");
 
-                    b.HasOne("HIS.Domain.Account", "Performer")
-                        .WithMany("PerformedAppointmentHistories")
+                    b.HasOne("HIS.Domain.Account", "PerformedByAccount")
+                        .WithMany("PerformedStatusHistories")
                         .HasForeignKey("PerformedBy")
-                        .OnDelete(DeleteBehavior.SetNull)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_appointment_status_history_accounts_performed_by");
 
                     b.Navigation("Appointment");
@@ -1569,13 +2641,13 @@ namespace HIS.DAL.Migrations
 
                     b.Navigation("OldStatus");
 
-                    b.Navigation("Performer");
+                    b.Navigation("PerformedByAccount");
                 });
 
             modelBuilder.Entity("HIS.Domain.ClinicRoom", b =>
                 {
                     b.HasOne("HIS.Domain.Department", "Department")
-                        .WithMany("ClinicRooms")
+                        .WithMany("Rooms")
                         .HasForeignKey("DepartmentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
@@ -1628,23 +2700,113 @@ namespace HIS.DAL.Migrations
 
             modelBuilder.Entity("HIS.Domain.DoctorSchedule", b =>
                 {
+                    b.HasOne("HIS.Domain.Department", "Department")
+                        .WithMany("Schedules")
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_doctor_schedules_departments_department_id");
+
                     b.HasOne("HIS.Domain.Doctor", "Doctor")
-                        .WithMany("DoctorSchedules")
+                        .WithMany("Schedules")
                         .HasForeignKey("DoctorId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_doctor_schedules_doctors_doctor_id");
 
+                    b.HasOne("HIS.Domain.SchedulingPeriod", "Period")
+                        .WithMany("Schedules")
+                        .HasForeignKey("PeriodId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_doctor_schedules_scheduling_periods_period_id");
+
+                    b.HasOne("HIS.Domain.DoctorSchedule", "ReallocatedFrom")
+                        .WithMany("ReallocatedSchedules")
+                        .HasForeignKey("ReallocatedFromId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_doctor_schedules_doctor_schedules_reallocated_from_id");
+
+                    b.HasOne("HIS.Domain.Account", "ReviewedByAccount")
+                        .WithMany("ReviewedSchedules")
+                        .HasForeignKey("ReviewedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_doctor_schedules_accounts_reviewed_by");
+
                     b.HasOne("HIS.Domain.ClinicRoom", "Room")
-                        .WithMany("DoctorSchedules")
+                        .WithMany("Schedules")
                         .HasForeignKey("RoomId")
                         .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
                         .HasConstraintName("fk_doctor_schedules_clinic_rooms_room_id");
+
+                    b.Navigation("Department");
 
                     b.Navigation("Doctor");
 
+                    b.Navigation("Period");
+
+                    b.Navigation("ReallocatedFrom");
+
+                    b.Navigation("ReviewedByAccount");
+
                     b.Navigation("Room");
+                });
+
+            modelBuilder.Entity("HIS.Domain.DutyShift", b =>
+                {
+                    b.HasOne("HIS.Domain.Account", "Account")
+                        .WithMany("DutyShifts")
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_duty_shifts_accounts_account_id");
+
+                    b.HasOne("HIS.Domain.Account", "AssignedByAccount")
+                        .WithMany("AssignedDutyShifts")
+                        .HasForeignKey("AssignedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_duty_shifts_accounts_assigned_by");
+
+                    b.HasOne("HIS.Domain.Department", "Department")
+                        .WithMany("DutyShifts")
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_duty_shifts_departments_department_id");
+
+                    b.HasOne("HIS.Domain.SchedulingPeriod", "Period")
+                        .WithMany("DutyShifts")
+                        .HasForeignKey("PeriodId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_duty_shifts_scheduling_periods_period_id");
+
+                    b.Navigation("Account");
+
+                    b.Navigation("AssignedByAccount");
+
+                    b.Navigation("Department");
+
+                    b.Navigation("Period");
+                });
+
+            modelBuilder.Entity("HIS.Domain.InsuranceCard", b =>
+                {
+                    b.HasOne("HIS.Domain.InsurancePlan", "InsurancePlan")
+                        .WithMany("InsuranceCards")
+                        .HasForeignKey("InsurancePlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_insurance_cards_insurance_plans_insurance_plan_id");
+
+                    b.HasOne("HIS.Domain.Patient", "Patient")
+                        .WithMany("InsuranceCards")
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_insurance_cards_patients_patient_id");
+
+                    b.Navigation("InsurancePlan");
+
+                    b.Navigation("Patient");
                 });
 
             modelBuilder.Entity("HIS.Domain.Invoice", b =>
@@ -1652,20 +2814,20 @@ namespace HIS.DAL.Migrations
                     b.HasOne("HIS.Domain.Appointment", "Appointment")
                         .WithOne("Invoice")
                         .HasForeignKey("HIS.Domain.Invoice", "AppointmentId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_invoices_appointments_appointment_id");
 
-                    b.HasOne("HIS.Domain.Account", "Cashier")
-                        .WithMany("CashierInvoices")
-                        .HasForeignKey("CashierId")
-                        .OnDelete(DeleteBehavior.SetNull)
-                        .HasConstraintName("fk_invoices_accounts_cashier_id");
+                    b.HasOne("HIS.Domain.InsuranceCard", "InsuranceCard")
+                        .WithMany("Invoices")
+                        .HasForeignKey("InsuranceCardId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_invoices_insurance_cards_insurance_card_id");
 
                     b.HasOne("HIS.Domain.InsurancePlan", "InsurancePlan")
                         .WithMany("Invoices")
                         .HasForeignKey("InsurancePlanId")
-                        .OnDelete(DeleteBehavior.SetNull)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_invoices_insurance_plans_insurance_plan_id");
 
                     b.HasOne("HIS.Domain.Patient", "Patient")
@@ -1677,7 +2839,7 @@ namespace HIS.DAL.Migrations
 
                     b.Navigation("Appointment");
 
-                    b.Navigation("Cashier");
+                    b.Navigation("InsuranceCard");
 
                     b.Navigation("InsurancePlan");
 
@@ -1689,7 +2851,7 @@ namespace HIS.DAL.Migrations
                     b.HasOne("HIS.Domain.Invoice", "Invoice")
                         .WithMany("InvoiceItems")
                         .HasForeignKey("InvoiceId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_invoice_items_invoices_invoice_id");
 
@@ -1701,7 +2863,7 @@ namespace HIS.DAL.Migrations
                     b.HasOne("HIS.Domain.MedicalRecord", "MedicalRecord")
                         .WithMany("LabOrders")
                         .HasForeignKey("MedicalRecordId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_lab_orders_medical_records_medical_record_id");
 
@@ -1720,21 +2882,53 @@ namespace HIS.DAL.Migrations
             modelBuilder.Entity("HIS.Domain.LabResult", b =>
                 {
                     b.HasOne("HIS.Domain.LabOrder", "Order")
-                        .WithOne("Result")
+                        .WithOne("LabResult")
                         .HasForeignKey("HIS.Domain.LabResult", "OrderId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_lab_results_lab_orders_order_id");
 
-                    b.HasOne("HIS.Domain.Account", "Performer")
+                    b.HasOne("HIS.Domain.Account", "PerformedByAccount")
                         .WithMany("PerformedLabResults")
                         .HasForeignKey("PerformedBy")
-                        .OnDelete(DeleteBehavior.SetNull)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_lab_results_accounts_performed_by");
 
                     b.Navigation("Order");
 
-                    b.Navigation("Performer");
+                    b.Navigation("PerformedByAccount");
+                });
+
+            modelBuilder.Entity("HIS.Domain.LabResultItem", b =>
+                {
+                    b.HasOne("HIS.Domain.LabResult", "LabResult")
+                        .WithMany("Items")
+                        .HasForeignKey("LabResultId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_lab_result_items_lab_results_lab_result_id");
+
+                    b.HasOne("HIS.Domain.LabTestParameter", "Parameter")
+                        .WithMany()
+                        .HasForeignKey("ParameterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_lab_result_items_lab_test_parameters_parameter_id");
+
+                    b.Navigation("LabResult");
+
+                    b.Navigation("Parameter");
+                });
+
+            modelBuilder.Entity("HIS.Domain.LabTestParameter", b =>
+                {
+                    b.HasOne("HIS.Domain.Service", "Service")
+                        .WithMany("LabTestParameters")
+                        .HasForeignKey("ServiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_lab_test_parameters_services_service_id");
+
+                    b.Navigation("Service");
                 });
 
             modelBuilder.Entity("HIS.Domain.MedicalRecord", b =>
@@ -1742,7 +2936,7 @@ namespace HIS.DAL.Migrations
                     b.HasOne("HIS.Domain.Appointment", "Appointment")
                         .WithOne("MedicalRecord")
                         .HasForeignKey("HIS.Domain.MedicalRecord", "AppointmentId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_medical_records_appointments_appointment_id");
 
@@ -1758,6 +2952,26 @@ namespace HIS.DAL.Migrations
                     b.Navigation("Doctor");
                 });
 
+            modelBuilder.Entity("HIS.Domain.Notification", b =>
+                {
+                    b.HasOne("HIS.Domain.Account", "Account")
+                        .WithMany("Notifications")
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_notifications_accounts_account_id");
+
+                    b.HasOne("HIS.Domain.Appointment", "Appointment")
+                        .WithMany("Notifications")
+                        .HasForeignKey("AppointmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_notifications_appointments_appointment_id");
+
+                    b.Navigation("Account");
+
+                    b.Navigation("Appointment");
+                });
+
             modelBuilder.Entity("HIS.Domain.Nurse", b =>
                 {
                     b.HasOne("HIS.Domain.Account", "Account")
@@ -1770,7 +2984,7 @@ namespace HIS.DAL.Migrations
                     b.HasOne("HIS.Domain.Department", "Department")
                         .WithMany("Nurses")
                         .HasForeignKey("DepartmentId")
-                        .OnDelete(DeleteBehavior.SetNull)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_nurses_departments_department_id");
 
                     b.Navigation("Account");
@@ -1778,16 +2992,24 @@ namespace HIS.DAL.Migrations
                     b.Navigation("Department");
                 });
 
-            modelBuilder.Entity("HIS.Domain.Patient", b =>
+            modelBuilder.Entity("HIS.Domain.Payment", b =>
                 {
-                    b.HasOne("HIS.Domain.Account", "Account")
-                        .WithOne("Patient")
-                        .HasForeignKey("HIS.Domain.Patient", "AccountId")
+                    b.HasOne("HIS.Domain.Account", "Cashier")
+                        .WithMany("CashierPayments")
+                        .HasForeignKey("CashierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_payments_accounts_cashier_id");
+
+                    b.HasOne("HIS.Domain.Invoice", "Invoice")
+                        .WithMany("Payments")
+                        .HasForeignKey("InvoiceId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
-                        .HasConstraintName("fk_patients_accounts_account_id");
+                        .HasConstraintName("fk_payments_invoices_invoice_id");
 
-                    b.Navigation("Account");
+                    b.Navigation("Cashier");
+
+                    b.Navigation("Invoice");
                 });
 
             modelBuilder.Entity("HIS.Domain.Prescription", b =>
@@ -1795,7 +3017,7 @@ namespace HIS.DAL.Migrations
                     b.HasOne("HIS.Domain.MedicalRecord", "MedicalRecord")
                         .WithMany("Prescriptions")
                         .HasForeignKey("MedicalRecordId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_prescriptions_medical_records_medical_record_id");
 
@@ -1814,7 +3036,7 @@ namespace HIS.DAL.Migrations
                     b.HasOne("HIS.Domain.Prescription", "Prescription")
                         .WithMany("PrescriptionItems")
                         .HasForeignKey("PrescriptionId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_prescription_items_prescriptions_prescription_id");
 
@@ -1823,12 +3045,24 @@ namespace HIS.DAL.Migrations
                     b.Navigation("Prescription");
                 });
 
+            modelBuilder.Entity("HIS.Domain.QueueCounter", b =>
+                {
+                    b.HasOne("HIS.Domain.ClinicRoom", "Room")
+                        .WithMany("QueueCounters")
+                        .HasForeignKey("RoomId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_queue_counters_clinic_rooms_room_id");
+
+                    b.Navigation("Room");
+                });
+
             modelBuilder.Entity("HIS.Domain.ScheduleException", b =>
                 {
-                    b.HasOne("HIS.Domain.Account", "Approver")
+                    b.HasOne("HIS.Domain.Account", "ApprovedByAccount")
                         .WithMany("ApprovedScheduleExceptions")
                         .HasForeignKey("ApprovedBy")
-                        .OnDelete(DeleteBehavior.SetNull)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_schedule_exceptions_accounts_approved_by");
 
                     b.HasOne("HIS.Domain.Doctor", "Doctor")
@@ -1841,14 +3075,41 @@ namespace HIS.DAL.Migrations
                     b.HasOne("HIS.Domain.Doctor", "ReplacementDoctor")
                         .WithMany("ReplacementScheduleExceptions")
                         .HasForeignKey("ReplacementDoctorId")
-                        .OnDelete(DeleteBehavior.SetNull)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_schedule_exceptions_doctors_replacement_doctor_id");
 
-                    b.Navigation("Approver");
+                    b.HasOne("HIS.Domain.DoctorSchedule", "Schedule")
+                        .WithMany("ScheduleExceptions")
+                        .HasForeignKey("ScheduleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_schedule_exceptions_doctor_schedules_schedule_id");
+
+                    b.Navigation("ApprovedByAccount");
 
                     b.Navigation("Doctor");
 
                     b.Navigation("ReplacementDoctor");
+
+                    b.Navigation("Schedule");
+                });
+
+            modelBuilder.Entity("HIS.Domain.SchedulingPeriod", b =>
+                {
+                    b.HasOne("HIS.Domain.Account", "CreatedByAccount")
+                        .WithMany("CreatedSchedulingPeriods")
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_scheduling_periods_accounts_created_by");
+
+                    b.HasOne("HIS.Domain.Department", "Department")
+                        .WithMany("SchedulingPeriods")
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_scheduling_periods_departments_department_id");
+
+                    b.Navigation("CreatedByAccount");
+
+                    b.Navigation("Department");
                 });
 
             modelBuilder.Entity("HIS.Domain.Service", b =>
@@ -1868,11 +3129,11 @@ namespace HIS.DAL.Migrations
                     b.HasOne("HIS.Domain.Appointment", "Appointment")
                         .WithOne("VitalSigns")
                         .HasForeignKey("HIS.Domain.VitalSigns", "AppointmentId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_vital_signs_appointments_appointment_id");
 
-                    b.HasOne("HIS.Domain.Nurse", "Recorder")
+                    b.HasOne("HIS.Domain.Nurse", "RecordedByNurse")
                         .WithMany("RecordedVitalSigns")
                         .HasForeignKey("RecordedBy")
                         .OnDelete(DeleteBehavior.Restrict)
@@ -1881,7 +3142,7 @@ namespace HIS.DAL.Migrations
 
                     b.Navigation("Appointment");
 
-                    b.Navigation("Recorder");
+                    b.Navigation("RecordedByNurse");
                 });
 
             modelBuilder.Entity("HIS.Domain.Account", b =>
@@ -1890,19 +3151,35 @@ namespace HIS.DAL.Migrations
 
                     b.Navigation("ApprovedScheduleExceptions");
 
-                    b.Navigation("CashierInvoices");
+                    b.Navigation("AssignedDutyShifts");
+
+                    b.Navigation("BookedAppointments");
+
+                    b.Navigation("CashierPayments");
+
+                    b.Navigation("CreatedPatientLinks");
+
+                    b.Navigation("CreatedSchedulingPeriods");
 
                     b.Navigation("DepartmentHead");
 
                     b.Navigation("Doctor");
 
+                    b.Navigation("DutyShifts");
+
+                    b.Navigation("Notifications");
+
                     b.Navigation("Nurse");
 
-                    b.Navigation("Patient");
-
-                    b.Navigation("PerformedAppointmentHistories");
+                    b.Navigation("PatientLinks");
 
                     b.Navigation("PerformedLabResults");
+
+                    b.Navigation("PerformedStatusHistories");
+
+                    b.Navigation("ReviewedSchedules");
+
+                    b.Navigation("VerifiedPatientLinks");
                 });
 
             modelBuilder.Entity("HIS.Domain.Appointment", b =>
@@ -1913,7 +3190,9 @@ namespace HIS.DAL.Migrations
 
                     b.Navigation("MedicalRecord");
 
-                    b.Navigation("StatusHistories");
+                    b.Navigation("Notifications");
+
+                    b.Navigation("StatusHistory");
 
                     b.Navigation("VitalSigns");
                 });
@@ -1938,46 +3217,81 @@ namespace HIS.DAL.Migrations
 
                     b.Navigation("Appointments");
 
-                    b.Navigation("DoctorSchedules");
+                    b.Navigation("QueueCounters");
+
+                    b.Navigation("Schedules");
                 });
 
             modelBuilder.Entity("HIS.Domain.Department", b =>
                 {
-                    b.Navigation("ClinicRooms");
+                    b.Navigation("Appointments");
 
                     b.Navigation("DepartmentHead");
 
                     b.Navigation("Doctors");
 
+                    b.Navigation("DutyShifts");
+
                     b.Navigation("Nurses");
+
+                    b.Navigation("Rooms");
+
+                    b.Navigation("Schedules");
+
+                    b.Navigation("SchedulingPeriods");
                 });
 
             modelBuilder.Entity("HIS.Domain.Doctor", b =>
                 {
                     b.Navigation("AppointmentSlots");
 
-                    b.Navigation("DoctorSchedules");
+                    b.Navigation("Appointments");
 
                     b.Navigation("MedicalRecords");
 
                     b.Navigation("ReplacementScheduleExceptions");
 
                     b.Navigation("ScheduleExceptions");
+
+                    b.Navigation("Schedules");
+                });
+
+            modelBuilder.Entity("HIS.Domain.DoctorSchedule", b =>
+                {
+                    b.Navigation("AppointmentSlots");
+
+                    b.Navigation("ReallocatedSchedules");
+
+                    b.Navigation("ScheduleExceptions");
+                });
+
+            modelBuilder.Entity("HIS.Domain.InsuranceCard", b =>
+                {
+                    b.Navigation("Invoices");
                 });
 
             modelBuilder.Entity("HIS.Domain.InsurancePlan", b =>
                 {
+                    b.Navigation("InsuranceCards");
+
                     b.Navigation("Invoices");
                 });
 
             modelBuilder.Entity("HIS.Domain.Invoice", b =>
                 {
                     b.Navigation("InvoiceItems");
+
+                    b.Navigation("Payments");
                 });
 
             modelBuilder.Entity("HIS.Domain.LabOrder", b =>
                 {
-                    b.Navigation("Result");
+                    b.Navigation("LabResult");
+                });
+
+            modelBuilder.Entity("HIS.Domain.LabResult", b =>
+                {
+                    b.Navigation("Items");
                 });
 
             modelBuilder.Entity("HIS.Domain.MedicalRecord", b =>
@@ -2001,7 +3315,13 @@ namespace HIS.DAL.Migrations
 
             modelBuilder.Entity("HIS.Domain.Patient", b =>
                 {
+                    b.Navigation("AccessLogs");
+
+                    b.Navigation("AccountLinks");
+
                     b.Navigation("Appointments");
+
+                    b.Navigation("InsuranceCards");
 
                     b.Navigation("Invoices");
                 });
@@ -2016,9 +3336,18 @@ namespace HIS.DAL.Migrations
                     b.Navigation("Accounts");
                 });
 
+            modelBuilder.Entity("HIS.Domain.SchedulingPeriod", b =>
+                {
+                    b.Navigation("DutyShifts");
+
+                    b.Navigation("Schedules");
+                });
+
             modelBuilder.Entity("HIS.Domain.Service", b =>
                 {
                     b.Navigation("LabOrders");
+
+                    b.Navigation("LabTestParameters");
                 });
 
             modelBuilder.Entity("HIS.Domain.ServiceType", b =>
