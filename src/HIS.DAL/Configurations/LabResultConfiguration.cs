@@ -11,6 +11,7 @@ public class LabResultConfiguration : IEntityTypeConfiguration<LabResult>
         builder.ToTable("lab_results");
         builder.HasKey(e => e.Id);
 
+        builder.Property(e => e.ResultFilePath).HasMaxLength(500);
         builder.Property(e => e.RecordedAt).HasColumnType("timestamp without time zone").HasDefaultValueSql("now()");
 
         builder.HasOne(e => e.Order)

@@ -10,4 +10,5 @@ public class Service
 
     public ServiceType ServiceType { get; set; } = null!;
     public ICollection<LabOrder> LabOrders { get; set; } = [];
+    public ICollection<LabTestParameter> LabTestParameters { get; set; } = [];
 }

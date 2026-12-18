@@ -52,6 +52,7 @@ public static class AdminNavigation
             new("catalog", "Danh mục & Tài chính", new AdminNavItem[]
             {
                 new("services", "Danh mục Dịch vụ", sp => new ServiceCatalogPage(Svc<IHospitalCatalogService>(sp)), AppIcons.Side_Services),
+                new("lab-parameters", "Chỉ số Xét nghiệm CLS", sp => new LabParameterConfigPage(Svc<IDoctorService>(sp), Svc<IHospitalCatalogService>(sp), actorId), AppIcons.Side_Services),
                 new("medications", "Danh mục Thuốc", sp => new MedicationCatalogPage(Svc<IHospitalCatalogService>(sp)), AppIcons.Side_Medications),
                 new("billing", "Hóa đơn & Thu chi", sp => new BillingOverviewPage(Svc<IBillingService>(sp)), AppIcons.Side_Billing)
             }, AppIcons.Side_Billing),
