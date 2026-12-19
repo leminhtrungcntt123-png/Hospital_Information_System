@@ -2,7 +2,7 @@ namespace HIS.BLL.DTOs;
 
 public record DoctorListItemDto(int Id, string FullName, string Specialty, string DepartmentName, string LicenseNumber, int AccountId = 0);
 
-public record QueuePatientDto(int AppointmentId, string AppointmentCode, string PatientName, string? QueueNumber, int PriorityLevel, DateTime? CheckedInAt);
+public record QueuePatientDto(int AppointmentId, string AppointmentCode, string PatientName, string? QueueNumber, int PriorityLevel, DateTime? CheckedInAt, int StatusId = 0);
 
 public record CreateLabOrderItemDto
 {
@@ -79,3 +79,107 @@ public sealed class CompleteRecordAfterLabsRequest
     public bool ReplaceExistingPrescriptions { get; set; }
     public List<CreatePrescriptionItemDto> PrescriptionItems { get; set; } = [];
 }
+
+public record DoctorLabOrderDto(
+    int LabOrderId,
+    int MedicalRecordId,
+    int AppointmentId,
+    string AppointmentCode,
+    int PatientId,
+    string PatientName,
+    int ServiceId,
+    string ServiceName,
+    decimal ServicePrice,
+    string? Note,
+    HIS.Domain.LabOrderStatus Status,
+    string? ResultText,
+    string? ResultFilePath,
+    DateTime CreatedAt,
+    DateTime? RecordedAt,
+    string? PrimaryDiagnosisCode,
+    string? PrimaryDiagnosisDesc,
+    string? Conclusion);
+
+public record DoctorCompletedRecordDto(
+    int RecordId,
+    int AppointmentId,
+    string AppointmentCode,
+    string PatientName,
+    string? Symptoms,
+    string? ClinicalExamination,
+    string? PrimaryDiagnosisCode,
+    string? PrimaryDiagnosisDesc,
+    string? SecondaryDiagnosis,
+    string? Conclusion,
+    DateTime CreatedAt,
+    DateTime UpdatedAt);
+
+public record LabTestParameterDto(
+    int Id,
+    int ServiceId,
+    string ServiceName,
+    string Name,
+    string? Unit,
+    string? ReferenceRange,
+    int DisplayOrder,
+    bool IsActive);
+
+public record SaveLabTestParameterRequest(
+    int? Id,
+    int ServiceId,
+    string Name,
+    string? Unit,
+    string? ReferenceRange,
+    int DisplayOrder,
+    bool IsActive = true);
+
+public record LabResultItemInputDto(
+    int? ParameterId,
+    string ParameterName,
+    string? Unit,
+    string? ReferenceRange,
+    string Value,
+    bool IsAbnormal);
+
+public record LabResultItemDto(
+    int Id,
+    int? ParameterId,
+    string ParameterName,
+    string? Unit,
+    string? ReferenceRange,
+    string Value,
+    bool IsAbnormal);
+
+public record ParaclinicalOrderDto(
+    int LabOrderId,
+    int MedicalRecordId,
+    int AppointmentId,
+    string AppointmentCode,
+    int PatientId,
+    string PatientName,
+    DateOnly PatientDateOfBirth,
+    string? PatientGender,
+    string? OrderingDoctorName,
+    string? OrderingDepartmentName,
+    int ServiceId,
+    string ServiceName,
+    decimal ServicePrice,
+    string? OrderNote,
+    HIS.Domain.LabOrderStatus Status,
+    bool IsPaid,
+    string? Symptoms,
+    string? ClinicalExamination,
+    string? PreliminaryDiagnosis,
+    string? ResultText,
+    string? ResultFilePath,
+    string? PerformedByName,
+    DateTime CreatedAt,
+    DateTime? RecordedAt,
+    IReadOnlyList<LabResultItemDto> Items);
+
+public record SaveParaclinicalResultRequest(
+    int PerformerAccountId,
+    int LabOrderId,
+    string? ResultText,
+    string? ResultFilePath,
+    IReadOnlyList<LabResultItemInputDto> Items);

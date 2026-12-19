@@ -73,6 +73,8 @@ public class AppDbContext : DbContext
     public DbSet<MedicalRecord> MedicalRecords => Set<MedicalRecord>();
     public DbSet<LabOrder> LabOrders => Set<LabOrder>();
     public DbSet<LabResult> LabResults => Set<LabResult>();
+    public DbSet<LabTestParameter> LabTestParameters => Set<LabTestParameter>();
+    public DbSet<LabResultItem> LabResultItems => Set<LabResultItem>();
     public DbSet<Prescription> Prescriptions => Set<Prescription>();
     public DbSet<PrescriptionItem> PrescriptionItems => Set<PrescriptionItem>();
     public DbSet<Invoice> Invoices => Set<Invoice>();

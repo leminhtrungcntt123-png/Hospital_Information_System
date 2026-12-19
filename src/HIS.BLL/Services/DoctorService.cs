@@ -28,7 +28,8 @@ public class DoctorService : IDoctorService
                 d.FullName,
                 d.Specialty ?? "",
                 d.Department.Name,
-                d.LicenseNumber ?? ""))
+                d.LicenseNumber ?? "",
+                d.AccountId))
             .ToListAsync(cancellationToken);
     }
 
@@ -69,9 +70,12 @@ public class DoctorService : IDoctorService
         return await _context.Appointments
             .AsNoTracking()
             .Where(a => a.DoctorId == doctorId &&
-                        a.Slot != null &&
-                        a.Slot.StartTime >= startDateTime &&
-                        a.Slot.StartTime <= endDateTime &&
+                        ((a.Slot != null &&
+                          a.Slot.StartTime >= startDateTime &&
+                          a.Slot.StartTime <= endDateTime) ||
+                         (a.Slot == null &&
+                          a.CreatedAt >= startDateTime &&
+                          a.CreatedAt <= endDateTime)) &&
                         (a.StatusId == (int)AppointmentStatusId.CheckedIn ||
                          a.StatusId == (int)AppointmentStatusId.ReadyForDoctor ||
                          a.StatusId == (int)AppointmentStatusId.InProgress))
@@ -83,7 +87,8 @@ public class DoctorService : IDoctorService
                 a.Patient.FullName,
                 a.QueueNumber,
                 a.PriorityLevel,
-                a.CheckedInAt))
+                a.CheckedInAt,
+                a.StatusId))
             .ToListAsync(cancellationToken);
     }
 
@@ -295,60 +300,10 @@ public class DoctorService : IDoctorService
         return record.Id;
     }
 
-    public async Task<Result> SaveLabResultAsync(int doctorAccountId, int labOrderId, string resultText, CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(resultText))
-        {
-            return Result.Failure("Validation", "Vui lòng nhập nội dung kết quả cận lâm sàng.");
-        }
-
-        var doctor = await _context.Doctors.AsNoTracking().FirstOrDefaultAsync(d => d.AccountId == doctorAccountId, cancellationToken);
-        var deptHead = doctor == null
-            ? await _context.DepartmentHeads.AsNoTracking().FirstOrDefaultAsync(dh => dh.AccountId == doctorAccountId, cancellationToken)
-            : null;
-        if (doctor == null && deptHead == null)
-        {
-            return Result.Failure("Forbidden", "Tài khoản không có quyền cập nhật kết quả chỉ định.");
-        }
-
-        var departmentId = doctor?.DepartmentId ?? deptHead!.DepartmentId;
-        var labOrder = await _context.LabOrders
-            .Include(l => l.LabResult)
-            .Include(l => l.MedicalRecord).ThenInclude(r => r.Doctor)
-            .FirstOrDefaultAsync(l => l.Id == labOrderId, cancellationToken);
-
-        if (labOrder == null)
-        {
-            return Result.Failure("NotFound", "Không tìm thấy phiếu chỉ định cận lâm sàng.");
-        }
-
-        if (labOrder.MedicalRecord.Doctor.DepartmentId != departmentId)
-        {
-            return Result.Failure("Forbidden", "Chỉ định này thuộc khoa khác.");
-        }
-
-        var now = _timeProvider.GetLocalNow().DateTime;
-        if (labOrder.LabResult == null)
-        {
-            _context.LabResults.Add(new LabResult
-            {
-                OrderId = labOrder.Id,
-                Result = resultText.Trim(),
-                PerformedBy = doctorAccountId,
-                RecordedAt = now
-            });
-        }
-        else
-        {
-            labOrder.LabResult.Result = resultText.Trim();
-            labOrder.LabResult.PerformedBy = doctorAccountId;
-            labOrder.LabResult.RecordedAt = now;
-        }
-
-        labOrder.Status = LabOrderStatus.Completed;
-        await _context.SaveChangesAsync(cancellationToken);
-        return Result.Success();
-    }
+    public Task<Result> SaveLabResultAsync(int doctorAccountId, int labOrderId, string resultText, string? resultFilePath = null, CancellationToken cancellationToken = default)
+        => SaveParaclinicalResultAsync(
+            new SaveParaclinicalResultRequest(doctorAccountId, labOrderId, resultText, resultFilePath, []),
+            cancellationToken);
 
     public async Task<Result> CompleteRecordAfterLabsAsync(CompleteRecordAfterLabsRequest request, CancellationToken cancellationToken = default)
     {
@@ -694,5 +649,406 @@ public class DoctorService : IDoctorService
 
         var trimmed = value.Trim();
         return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
+    }
+
+    // Lấy danh sách chỉ định cận lâm sàng của bác sĩ
+    public async Task<IReadOnlyList<DoctorLabOrderDto>> GetLabOrdersAsync(
+        int doctorId,
+        LabOrderStatus? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.LabOrders
+            .AsNoTracking()
+            .Where(o => o.MedicalRecord.DoctorId == doctorId);
+
+        if (status.HasValue)
+        {
+            query = query.Where(o => o.Status == status.Value);
+        }
+
+        return await query
+            .OrderByDescending(o => o.CreatedAt)
+            .Select(o => new DoctorLabOrderDto(
+                o.Id,
+                o.MedicalRecordId,
+                o.MedicalRecord.AppointmentId,
+                o.MedicalRecord.Appointment.AppointmentCode,
+                o.MedicalRecord.Appointment.PatientId,
+                o.MedicalRecord.Appointment.Patient.FullName,
+                o.ServiceId,
+                o.Service.Name,
+                o.Service.Price,
+                o.Note,
+                o.Status,
+                o.LabResult != null ? o.LabResult.Result : null,
+                o.LabResult != null ? o.LabResult.ResultFilePath : null,
+                o.CreatedAt,
+                o.LabResult != null ? o.LabResult.RecordedAt : null,
+                o.MedicalRecord.PrimaryDiagnosisCode,
+                o.MedicalRecord.PrimaryDiagnosisDesc,
+                o.MedicalRecord.Conclusion))
+            .ToListAsync(cancellationToken);
+    }
+
+    // Lấy danh sách hồ sơ bệnh án đã hoàn tất của bác sĩ
+    public async Task<IReadOnlyList<DoctorCompletedRecordDto>> GetCompletedMedicalRecordsAsync(
+        int doctorId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.MedicalRecords
+            .AsNoTracking()
+            .Where(r => r.DoctorId == doctorId && r.Appointment.StatusId == (int)AppointmentStatusId.Completed)
+            .OrderByDescending(r => r.UpdatedAt)
+            .Select(r => new DoctorCompletedRecordDto(
+                r.Id,
+                r.AppointmentId,
+                r.Appointment.AppointmentCode,
+                r.Appointment.Patient.FullName,
+                r.Symptoms,
+                r.ClinicalExamination,
+                r.PrimaryDiagnosisCode,
+                r.PrimaryDiagnosisDesc,
+                r.SecondaryDiagnosis,
+                r.Conclusion,
+                r.CreatedAt,
+                r.UpdatedAt))
+            .ToListAsync(cancellationToken);
+    }
+
+    private static bool IsParaclinicalDepartmentName(string? name) =>
+        !string.IsNullOrWhiteSpace(name) &&
+        name.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<bool> CanManageLabParametersAsync(int actorAccountId, CancellationToken cancellationToken)
+    {
+        var account = await _context.Accounts
+            .AsNoTracking()
+            .Include(a => a.Role)
+            .FirstOrDefaultAsync(a => a.Id == actorAccountId && a.IsActive, cancellationToken);
+        if (account == null)
+        {
+            return false;
+        }
+
+        var roleCode = account.Role.Code.Trim().ToUpperInvariant();
+        if (roleCode == Security.RolePermissions.AdminRole)
+        {
+            return true;
+        }
+
+        if (roleCode == Security.RolePermissions.DepartmentHeadRole)
+        {
+            var headDeptName = await _context.DepartmentHeads
+                .AsNoTracking()
+                .Where(dh => dh.AccountId == actorAccountId)
+                .Select(dh => dh.Department.Name)
+                .FirstOrDefaultAsync(cancellationToken);
+            return IsParaclinicalDepartmentName(headDeptName);
+        }
+
+        return false;
+    }
+
+    public async Task<IReadOnlyList<ParaclinicalOrderDto>> GetParaclinicalOrdersAsync(
+        string? patientSearch = null,
+        LabOrderStatus? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.LabOrders
+            .AsNoTracking()
+            .AsQueryable();
+
+        if (status.HasValue)
+        {
+            query = query.Where(o => o.Status == status.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(patientSearch))
+        {
+            var term = patientSearch.Trim().ToLower();
+            query = query.Where(o =>
+                o.MedicalRecord.Appointment.Patient.FullName.ToLower().Contains(term) ||
+                o.MedicalRecord.Appointment.AppointmentCode.ToLower().Contains(term) ||
+                o.Service.Name.ToLower().Contains(term));
+        }
+
+        return await query
+            .OrderBy(o => o.Status)
+            .ThenByDescending(o => o.CreatedAt)
+            .Select(o => new ParaclinicalOrderDto(
+                o.Id,
+                o.MedicalRecordId,
+                o.MedicalRecord.AppointmentId,
+                o.MedicalRecord.Appointment.AppointmentCode,
+                o.MedicalRecord.Appointment.PatientId,
+                o.MedicalRecord.Appointment.Patient.FullName,
+                o.MedicalRecord.Appointment.Patient.DateOfBirth,
+                o.MedicalRecord.Appointment.Patient.Gender.HasValue
+                    ? o.MedicalRecord.Appointment.Patient.Gender.Value.ToString()
+                    : null,
+                o.MedicalRecord.Doctor.FullName,
+                o.MedicalRecord.Doctor.Department.Name,
+                o.ServiceId,
+                o.Service.Name,
+                o.Service.Price,
+                o.Note,
+                o.Status,
+                o.MedicalRecord.Appointment.Invoice != null &&
+                o.MedicalRecord.Appointment.Invoice.Status == InvoiceStatus.Paid,
+                o.MedicalRecord.Symptoms,
+                o.MedicalRecord.ClinicalExamination,
+                o.MedicalRecord.PrimaryDiagnosisDesc,
+                o.LabResult != null ? o.LabResult.Result : null,
+                o.LabResult != null ? o.LabResult.ResultFilePath : null,
+                o.LabResult != null && o.LabResult.PerformedByAccount != null
+                    ? o.LabResult.PerformedByAccount.Username
+                    : null,
+                o.CreatedAt,
+                o.LabResult != null ? o.LabResult.RecordedAt : null,
+                o.LabResult != null
+                    ? o.LabResult.Items
+                        .OrderBy(i => i.Id)
+                        .Select(i => new LabResultItemDto(
+                            i.Id,
+                            i.ParameterId,
+                            i.ParameterName,
+                            i.Unit,
+                            i.ReferenceRange,
+                            i.Value,
+                            i.IsAbnormal))
+                        .ToList()
+                    : new List<LabResultItemDto>()))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<LabResultItemDto>> GetLabResultItemsAsync(
+        int labOrderId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.LabResultItems
+            .AsNoTracking()
+            .Where(i => i.LabResult.OrderId == labOrderId)
+            .OrderBy(i => i.Id)
+            .Select(i => new LabResultItemDto(
+                i.Id,
+                i.ParameterId,
+                i.ParameterName,
+                i.Unit,
+                i.ReferenceRange,
+                i.Value,
+                i.IsAbnormal))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<Result> SaveParaclinicalResultAsync(
+        SaveParaclinicalResultRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var validItems = (request.Items ?? [])
+            .Where(i => !string.IsNullOrWhiteSpace(i.Value))
+            .ToList();
+
+        if (validItems.Count == 0 &&
+            string.IsNullOrWhiteSpace(request.ResultText) &&
+            string.IsNullOrWhiteSpace(request.ResultFilePath))
+        {
+            return Result.Failure("Validation", "Vui lòng nhập chỉ số xét nghiệm, nội dung kết quả hoặc đính kèm tệp/hình ảnh.");
+        }
+
+        var account = await _context.Accounts
+            .AsNoTracking()
+            .Include(a => a.Role)
+            .FirstOrDefaultAsync(a => a.Id == request.PerformerAccountId && a.IsActive, cancellationToken);
+        if (account == null)
+        {
+            return Result.Failure("Forbidden", "Tài khoản không hợp lệ hoặc đã bị khóa.");
+        }
+
+        var doctor = await _context.Doctors
+            .AsNoTracking()
+            .Include(d => d.Department)
+            .FirstOrDefaultAsync(d => d.AccountId == request.PerformerAccountId, cancellationToken);
+        var deptHead = doctor == null
+            ? await _context.DepartmentHeads
+                .AsNoTracking()
+                .Include(dh => dh.Department)
+                .FirstOrDefaultAsync(dh => dh.AccountId == request.PerformerAccountId, cancellationToken)
+            : null;
+
+        var roleCode = account.Role.Code.Trim().ToUpperInvariant();
+        var isAdmin = roleCode == Security.RolePermissions.AdminRole;
+        var performerDeptId = doctor?.DepartmentId ?? deptHead?.DepartmentId;
+        var performerDeptName = doctor?.Department?.Name ?? deptHead?.Department?.Name;
+        var isClsStaff = IsParaclinicalDepartmentName(performerDeptName);
+
+        if (!isAdmin && performerDeptId == null)
+        {
+            return Result.Failure("Forbidden", "Tài khoản không có quyền cập nhật kết quả chỉ định.");
+        }
+
+        var labOrder = await _context.LabOrders
+            .Include(l => l.LabResult)
+            .Include(l => l.MedicalRecord).ThenInclude(r => r.Doctor)
+            .Include(l => l.MedicalRecord).ThenInclude(r => r.Appointment).ThenInclude(a => a.Invoice)
+            .FirstOrDefaultAsync(l => l.Id == request.LabOrderId, cancellationToken);
+
+        if (labOrder == null)
+        {
+            return Result.Failure("NotFound", "Không tìm thấy phiếu chỉ định cận lâm sàng.");
+        }
+
+        if (!isAdmin && !isClsStaff && labOrder.MedicalRecord.Doctor.DepartmentId != performerDeptId)
+        {
+            return Result.Failure("Forbidden", "Chỉ định này thuộc khoa khác.");
+        }
+
+        if (labOrder.Status == LabOrderStatus.Completed || labOrder.LabResult != null)
+        {
+            return Result.Failure("Conflict", "Phiếu xét nghiệm đã có kết quả, không thể chỉnh sửa để đảm bảo tính pháp lý.");
+        }
+
+        var invoice = labOrder.MedicalRecord.Appointment.Invoice;
+        if (invoice == null || invoice.Status != InvoiceStatus.Paid)
+        {
+            return Result.Failure("PaymentRequired", "Bệnh nhân chưa thanh toán dịch vụ tại quầy Thu ngân nên chưa thể thực hiện xét nghiệm.");
+        }
+
+        var now = _timeProvider.GetLocalNow().DateTime;
+        var cleanResult = string.IsNullOrWhiteSpace(request.ResultText) ? string.Empty : request.ResultText.Trim();
+        var cleanFilePath = TruncateText(request.ResultFilePath, 500);
+
+        var labResult = new LabResult
+        {
+            OrderId = labOrder.Id,
+            Result = cleanResult,
+            ResultFilePath = cleanFilePath,
+            PerformedBy = request.PerformerAccountId,
+            RecordedAt = now
+        };
+
+        foreach (var item in validItems)
+        {
+            labResult.Items.Add(new LabResultItem
+            {
+                ParameterId = item.ParameterId,
+                ParameterName = item.ParameterName.Trim(),
+                Unit = string.IsNullOrWhiteSpace(item.Unit) ? null : item.Unit.Trim(),
+                ReferenceRange = string.IsNullOrWhiteSpace(item.ReferenceRange) ? null : item.ReferenceRange.Trim(),
+                Value = item.Value.Trim(),
+                IsAbnormal = item.IsAbnormal
+            });
+        }
+
+        _context.LabResults.Add(labResult);
+        labOrder.Status = LabOrderStatus.Completed;
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result.Success();
+    }
+
+    public async Task<IReadOnlyList<LabTestParameterDto>> GetLabTestParametersAsync(
+        int? serviceId = null,
+        bool activeOnly = false,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.LabTestParameters
+            .AsNoTracking()
+            .AsQueryable();
+
+        if (serviceId.HasValue)
+        {
+            query = query.Where(p => p.ServiceId == serviceId.Value);
+        }
+
+        if (activeOnly)
+        {
+            query = query.Where(p => p.IsActive);
+        }
+
+        return await query
+            .OrderBy(p => p.Service.Name)
+            .ThenBy(p => p.DisplayOrder)
+            .ThenBy(p => p.Id)
+            .Select(p => new LabTestParameterDto(
+                p.Id,
+                p.ServiceId,
+                p.Service.Name,
+                p.Name,
+                p.Unit,
+                p.ReferenceRange,
+                p.DisplayOrder,
+                p.IsActive))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<Result<int>> SaveLabTestParameterAsync(
+        int actorAccountId,
+        SaveLabTestParameterRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await CanManageLabParametersAsync(actorAccountId, cancellationToken))
+        {
+            return Result.Failure<int>("Forbidden", "Chỉ Admin hoặc Trưởng khoa Cận lâm sàng mới được thêm/sửa chỉ số xét nghiệm.");
+        }
+
+        if (request.ServiceId <= 0 || string.IsNullOrWhiteSpace(request.Name))
+        {
+            return Result.Failure<int>("Validation", "Vui lòng chọn dịch vụ và nhập tên chỉ số.");
+        }
+
+        var serviceExists = await _context.Services.AsNoTracking().AnyAsync(s => s.Id == request.ServiceId, cancellationToken);
+        if (!serviceExists)
+        {
+            return Result.Failure<int>("NotFound", "Không tìm thấy dịch vụ cận lâm sàng.");
+        }
+
+        LabTestParameter entity;
+        if (request.Id.HasValue && request.Id.Value > 0)
+        {
+            entity = await _context.LabTestParameters.FirstOrDefaultAsync(p => p.Id == request.Id.Value, cancellationToken)
+                ?? throw new InvalidOperationException("Không tìm thấy chỉ số cần cập nhật.");
+            entity.ServiceId = request.ServiceId;
+            entity.Name = request.Name.Trim();
+            entity.Unit = string.IsNullOrWhiteSpace(request.Unit) ? null : request.Unit.Trim();
+            entity.ReferenceRange = string.IsNullOrWhiteSpace(request.ReferenceRange) ? null : request.ReferenceRange.Trim();
+            entity.DisplayOrder = request.DisplayOrder;
+            entity.IsActive = request.IsActive;
+        }
+        else
+        {
+            entity = new LabTestParameter
+            {
+                ServiceId = request.ServiceId,
+                Name = request.Name.Trim(),
+                Unit = string.IsNullOrWhiteSpace(request.Unit) ? null : request.Unit.Trim(),
+                ReferenceRange = string.IsNullOrWhiteSpace(request.ReferenceRange) ? null : request.ReferenceRange.Trim(),
+                DisplayOrder = request.DisplayOrder,
+                IsActive = request.IsActive
+            };
+            _context.LabTestParameters.Add(entity);
+        }
+
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result.Success(entity.Id);
+    }
+
+    public async Task<Result> DeleteLabTestParameterAsync(
+        int actorAccountId,
+        int parameterId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await CanManageLabParametersAsync(actorAccountId, cancellationToken))
+        {
+            return Result.Failure("Forbidden", "Chỉ Admin hoặc Trưởng khoa Cận lâm sàng mới được xóa chỉ số xét nghiệm.");
+        }
+
+        var entity = await _context.LabTestParameters.FirstOrDefaultAsync(p => p.Id == parameterId, cancellationToken);
+        if (entity == null)
+        {
+            return Result.Failure("NotFound", "Không tìm thấy chỉ số xét nghiệm.");
+        }
+
+        _context.LabTestParameters.Remove(entity);
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result.Success();
     }
 }

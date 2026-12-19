@@ -1744,6 +1744,11 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("text")
                         .HasColumnName("result");
 
+                    b.Property<string>("ResultFilePath")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("result_file_path");
+
                     b.HasKey("Id")
                         .HasName("pk_lab_results");
 
@@ -1755,6 +1760,113 @@ namespace HIS.DAL.Migrations
                         .HasDatabaseName("ix_lab_results_performed_by");
 
                     b.ToTable("lab_results", (string)null);
+                });
+
+            modelBuilder.Entity("HIS.Domain.LabResultItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("IsAbnormal")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_abnormal");
+
+                    b.Property<int>("LabResultId")
+                        .HasColumnType("integer")
+                        .HasColumnName("lab_result_id");
+
+                    b.Property<int?>("ParameterId")
+                        .HasColumnType("integer")
+                        .HasColumnName("parameter_id");
+
+                    b.Property<string>("ParameterName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("parameter_name");
+
+                    b.Property<string>("ReferenceRange")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("reference_range");
+
+                    b.Property<string>("Unit")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("unit");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("value");
+
+                    b.HasKey("Id")
+                        .HasName("pk_lab_result_items");
+
+                    b.HasIndex("LabResultId")
+                        .HasDatabaseName("ix_lab_result_items_lab_result_id");
+
+                    b.HasIndex("ParameterId")
+                        .HasDatabaseName("ix_lab_result_items_parameter_id");
+
+                    b.ToTable("lab_result_items", (string)null);
+                });
+
+            modelBuilder.Entity("HIS.Domain.LabTestParameter", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("DisplayOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("display_order");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("ReferenceRange")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("reference_range");
+
+                    b.Property<int>("ServiceId")
+                        .HasColumnType("integer")
+                        .HasColumnName("service_id");
+
+                    b.Property<string>("Unit")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("unit");
+
+                    b.HasKey("Id")
+                        .HasName("pk_lab_test_parameters");
+
+                    b.HasIndex("ServiceId")
+                        .HasDatabaseName("ix_lab_test_parameters_service_id");
+
+                    b.ToTable("lab_test_parameters", (string)null);
                 });
 
             modelBuilder.Entity("HIS.Domain.MedicalRecord", b =>
@@ -3186,6 +3298,38 @@ namespace HIS.DAL.Migrations
                     b.Navigation("PerformedByAccount");
                 });
 
+            modelBuilder.Entity("HIS.Domain.LabResultItem", b =>
+                {
+                    b.HasOne("HIS.Domain.LabResult", "LabResult")
+                        .WithMany("Items")
+                        .HasForeignKey("LabResultId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_lab_result_items_lab_results_lab_result_id");
+
+                    b.HasOne("HIS.Domain.LabTestParameter", "Parameter")
+                        .WithMany()
+                        .HasForeignKey("ParameterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_lab_result_items_lab_test_parameters_parameter_id");
+
+                    b.Navigation("LabResult");
+
+                    b.Navigation("Parameter");
+                });
+
+            modelBuilder.Entity("HIS.Domain.LabTestParameter", b =>
+                {
+                    b.HasOne("HIS.Domain.Service", "Service")
+                        .WithMany("LabTestParameters")
+                        .HasForeignKey("ServiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_lab_test_parameters_services_service_id");
+
+                    b.Navigation("Service");
+                });
+
             modelBuilder.Entity("HIS.Domain.MedicalRecord", b =>
                 {
                     b.HasOne("HIS.Domain.Appointment", "Appointment")
@@ -3564,6 +3708,11 @@ namespace HIS.DAL.Migrations
                     b.Navigation("LabResult");
                 });
 
+            modelBuilder.Entity("HIS.Domain.LabResult", b =>
+                {
+                    b.Navigation("Items");
+                });
+
             modelBuilder.Entity("HIS.Domain.MedicalRecord", b =>
                 {
                     b.Navigation("AccessLogs");
@@ -3620,6 +3769,8 @@ namespace HIS.DAL.Migrations
             modelBuilder.Entity("HIS.Domain.Service", b =>
                 {
                     b.Navigation("LabOrders");
+
+                    b.Navigation("LabTestParameters");
                 });
 
             modelBuilder.Entity("HIS.Domain.ServiceType", b =>

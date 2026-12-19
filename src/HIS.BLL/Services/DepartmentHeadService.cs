@@ -452,8 +452,7 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 s.DoctorNote,
                 s.ReallocatedFromId,
                 s.ReviewedByAccount != null ? s.ReviewedByAccount.Username : null,
-                s.ReviewedAt,
-                s.AppointmentSlots.SelectMany(sl => sl.Appointments).Count(a => a.StatusId == 1 || a.StatusId == 2)
+                s.ReviewedAt
             ))
             .ToListAsync(ct);
     }
@@ -915,12 +914,21 @@ public partial class DepartmentHeadService : IDepartmentHeadService
     // 4. Giám sát bệnh án trong khoa
     public async Task<IReadOnlyList<DepartmentMedicalRecordDto>> GetMedicalRecordsAsync(int departmentId, int viewerAccountId, string? ipAddress = null, CancellationToken ct = default)
     {
+        var deptName = await _context.Departments
+            .AsNoTracking()
+            .Where(d => d.Id == departmentId)
+            .Select(d => d.Name)
+            .FirstOrDefaultAsync(ct);
+        bool isParaclinical = !string.IsNullOrWhiteSpace(deptName) &&
+            deptName.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
+
         var outpatientRecords = await _context.MedicalRecords
             .AsNoTracking()
             .Include(r => r.Doctor)
             .Include(r => r.Appointment)
                 .ThenInclude(a => a.Patient)
-            .Where(r => r.Doctor.DepartmentId == departmentId)
+            .Where(r => r.Doctor.DepartmentId == departmentId || (isParaclinical && r.LabOrders.Any()))
+            .OrderByDescending(r => r.CreatedAt)
             .Select(r => new DepartmentMedicalRecordDto(
                 r.Id,
                 r.AppointmentId,
@@ -932,7 +940,7 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 r.CreatedAt,
                 r.PrimaryDiagnosisCode ?? "—",
                 r.PrimaryDiagnosisDesc ?? "—",
-                r.Conclusion ?? "Đã hoàn thành",
+                r.Conclusion ?? (isParaclinical ? "Có chỉ định CLS (" + r.LabOrders.Count() + " phiếu)" : "Đã hoàn thành"),
                 r.ClinicalExamination,
                 r.Symptoms,
                 "Ngoại trú"
@@ -1137,19 +1145,18 @@ public partial class DepartmentHeadService : IDepartmentHeadService
         var query = _context.Patients.AsNoTracking();
         if (departmentId.HasValue && departmentId.Value > 0)
         {
-            var deptPatientIds = await _context.Appointments
-                .Where(a => a.DepartmentId == departmentId.Value
-                    || (a.DepartmentId == null && a.Doctor != null && a.Doctor.DepartmentId == departmentId.Value))
-                .Select(a => a.PatientId)
-                .Distinct()
-                .ToListAsync(ct);
+            var deptName = await _context.Departments
+                .AsNoTracking()
+                .Where(d => d.Id == departmentId.Value)
+                .Select(d => d.Name)
+                .FirstOrDefaultAsync(ct);
+            bool isParaclinical = !string.IsNullOrWhiteSpace(deptName) &&
+                deptName.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
 
-            if (deptPatientIds.Count == 0)
-            {
-                return [];
-            }
-
-            query = query.Where(p => deptPatientIds.Contains(p.Id));
+            query = query.Where(p => p.Appointments.Any(a =>
+                a.DepartmentId == departmentId.Value
+                || (a.DepartmentId == null && a.Doctor != null && a.Doctor.DepartmentId == departmentId.Value)
+                || (isParaclinical && a.MedicalRecord != null && a.MedicalRecord.LabOrders.Any())));
         }
 
         var today = DateOnly.FromDateTime(LocalNow);

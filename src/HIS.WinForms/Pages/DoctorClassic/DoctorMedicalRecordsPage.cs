@@ -176,16 +176,29 @@ public sealed class DoctorMedicalRecordsPage : UserControl
             return;
         }
 
-        string msg =
-            $"Mã bệnh án: #{rec.RecordId} | Mã hẹn: {rec.AppointmentCode}\n" +
-            $"Bệnh nhân: {rec.PatientName} ({rec.Age} tuổi, {rec.Gender})\n" +
-            $"Bác sĩ: {rec.DoctorName} | Ngày lập: {rec.CreatedAt:dd/MM/yyyy HH:mm}\n\n" +
-            $"Triệu chứng: {rec.Symptoms ?? "-"}\n" +
-            $"Khám lâm sàng: {rec.ClinicalExamination ?? "-"}\n" +
-            $"Chẩn đoán: [{rec.DiagnosisCode}] {rec.DiagnosisDesc}\n" +
-            $"Kết luận: {rec.Conclusion}";
-
-        MessageBox.Show(this, msg, $"Chi tiết bệnh án #{rec.RecordId}", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        DoctorPageHelper.ShowDetailDialog(
+            this,
+            $"Chi tiết bệnh án #{rec.RecordId} — {rec.PatientName}",
+            $"Mã bệnh án: #{rec.RecordId}   •   Mã hẹn: {rec.AppointmentCode}   •   Ngày lập: {rec.CreatedAt:dd/MM/yyyy HH:mm}",
+            AppIcons.Side_Appointments,
+            new DoctorPageHelper.DetailSectionSpec(
+                "Thông tin hành chính",
+                AppIcons.Kpi_Patients,
+                new DoctorPageHelper.DetailFieldSpec("Mã bệnh án:", $"#{rec.RecordId}"),
+                new DoctorPageHelper.DetailFieldSpec("Mã lịch hẹn:", rec.AppointmentCode),
+                new DoctorPageHelper.DetailFieldSpec("Bệnh nhân:", rec.PatientName),
+                new DoctorPageHelper.DetailFieldSpec("Tuổi:", $"{rec.Age} tuổi"),
+                new DoctorPageHelper.DetailFieldSpec("Giới tính:", rec.Gender),
+                new DoctorPageHelper.DetailFieldSpec("Bác sĩ khám:", rec.DoctorName),
+                new DoctorPageHelper.DetailFieldSpec("Ngày lập:", $"{rec.CreatedAt:dd/MM/yyyy HH:mm}")),
+            new DoctorPageHelper.DetailSectionSpec(
+                "Thông tin khám lâm sàng & Chẩn đoán",
+                AppIcons.Act_Edit,
+                new DoctorPageHelper.DetailFieldSpec("Triệu chứng:", rec.Symptoms, true, 76),
+                new DoctorPageHelper.DetailFieldSpec("Khám lâm sàng:", rec.ClinicalExamination, true, 76),
+                new DoctorPageHelper.DetailFieldSpec("Mã ICD chính:", rec.DiagnosisCode),
+                new DoctorPageHelper.DetailFieldSpec("Chẩn đoán chính:", rec.DiagnosisDesc, true, 64),
+                new DoctorPageHelper.DetailFieldSpec("Kết luận / Xử trí:", rec.Conclusion, true, 84)));
     }
 
     private async Task OpenCompleteAfterLabsDialogAsync()
@@ -207,52 +220,250 @@ public sealed class DoctorMedicalRecordsPage : UserControl
             }, _lblStatus);
         }
 
+        var wa = Screen.FromControl(this).WorkingArea;
         using var dlg = new Form
         {
             Text = $"Hoàn tất bệnh án #{rec.RecordId} — {rec.PatientName}",
-            Size = new Size(700, 520),
+            Size = new Size(Math.Min(1320, Math.Max(1120, wa.Width - 60)), Math.Min(780, Math.Max(660, wa.Height - 60))),
+            MinimumSize = new Size(1060, 620),
             StartPosition = FormStartPosition.CenterParent,
-            FormBorderStyle = FormBorderStyle.FixedDialog,
-            MaximizeBox = false,
+            FormBorderStyle = FormBorderStyle.Sizable,
+            MaximizeBox = true,
             MinimizeBox = false,
             BackColor = ThemeColors.ContentBackground,
-            Font = ClassicThemeHelper.BodyFont
+            Font = new Font("Segoe UI", 10.5F, FontStyle.Regular)
+        };
+        UiHelper.ApplyDarkBlueTitleBar(dlg);
+
+        var topAccent = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 5,
+            BackColor = ThemeColors.TopNavBackground
         };
 
-        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(14), AutoScroll = true };
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 155));
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-
-        TextBox AddField(string label, int row, string initial = "", bool multiline = false, int height = 28)
+        var summaryHost = new Panel
         {
-            panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            panel.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(0, 6, 8, 4), Font = ClassicThemeHelper.BodyBoldFont }, 0, row);
-            var tb = new TextBox { Dock = DockStyle.Fill, Text = initial, Multiline = multiline, Height = height, Margin = new Padding(0, 2, 0, 6) };
-            panel.Controls.Add(tb, 1, row);
+            Dock = DockStyle.Top,
+            Height = 62,
+            Padding = new Padding(20, 12, 20, 4),
+            BackColor = ThemeColors.ContentBackground
+        };
+        var summaryBar = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(14, 4, 14, 4),
+            BackColor = ThemeColors.GridHeaderBackground
+        };
+        UiHelper.AttachGradientBackground(summaryBar, ThemeColors.GridHeaderGradientTop, ThemeColors.GridHeaderGradientBottom);
+        ClassicThemeHelper.AttachPanelBorder(summaryBar, ThemeColors.PrimaryBlue, 2);
+        var summaryLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.Transparent
+        };
+        summaryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30F));
+        summaryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        summaryLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        summaryLayout.Controls.Add(new PictureBox
+        {
+            Image = UiHelper.ResizeIcon(AppIcons.Side_Appointments, 20),
+            SizeMode = PictureBoxSizeMode.CenterImage,
+            Dock = DockStyle.Fill,
+            BackColor = Color.Transparent
+        }, 0, 0);
+        summaryLayout.Controls.Add(new Label
+        {
+            Text = $"Bệnh nhân: {rec.PatientName} ({rec.Age} tuổi, {rec.Gender})   •   Mã bệnh án: #{rec.RecordId}   •   Mã hẹn: {rec.AppointmentCode}   •   Bác sĩ: {rec.DoctorName}",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
+            ForeColor = ThemeColors.DarkBlue,
+            BackColor = Color.Transparent,
+            UseMnemonic = false
+        }, 1, 0);
+        summaryBar.Controls.Add(summaryLayout);
+        summaryHost.Controls.Add(summaryBar);
+
+        static Panel CreateCard(string title, Image? icon, out Panel bodyHost, Control[]? headerActions = null)
+        {
+            var card = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(2),
+                Margin = new Padding(8),
+                BackColor = ThemeColors.PanelBackground
+            };
+            ClassicThemeHelper.AttachPanelBorder(card, ThemeColors.PrimaryBlue, 2);
+
+            var hdr = new Panel { Dock = DockStyle.Top, Height = 44, Padding = new Padding(12, 0, 10, 0), BackColor = ThemeColors.GridHeaderBackground };
+            UiHelper.AttachGradientBackground(hdr, ThemeColors.GridHeaderGradientTop, ThemeColors.GridHeaderGradientBottom, ThemeColors.PrimaryBlue);
+
+            var titleWrap = new TableLayoutPanel
+            {
+                Dock = DockStyle.Left,
+                AutoSize = true,
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = Color.Transparent,
+                Padding = new Padding(0),
+                Margin = new Padding(0)
+            };
+            titleWrap.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28F));
+            titleWrap.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            titleWrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            titleWrap.Controls.Add(new PictureBox
+            {
+                Image = icon != null ? UiHelper.ResizeIcon(icon, 20) : null,
+                SizeMode = PictureBoxSizeMode.CenterImage,
+                Dock = DockStyle.Fill,
+                BackColor = Color.Transparent
+            }, 0, 0);
+            titleWrap.Controls.Add(new Label
+            {
+                Text = title,
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                Font = new Font("Segoe UI", 11F, FontStyle.Bold),
+                ForeColor = ThemeColors.DarkBlue,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(0, 10, 0, 0),
+                UseMnemonic = false
+            }, 1, 0);
+            hdr.Controls.Add(titleWrap);
+
+            if (headerActions != null && headerActions.Length > 0)
+            {
+                var actions = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Right,
+                    AutoSize = true,
+                    WrapContents = false,
+                    FlowDirection = FlowDirection.LeftToRight,
+                    BackColor = Color.Transparent,
+                    Margin = new Padding(0),
+                    Padding = new Padding(0)
+                };
+                actions.Controls.AddRange(headerActions);
+                hdr.Controls.Add(actions);
+            }
+
+            bodyHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 16, 20, 16), BackColor = ThemeColors.PanelBackground };
+            card.Controls.Add(bodyHost);
+            card.Controls.Add(hdr);
+            bodyHost.BringToFront();
+            return card;
+        }
+
+        static Button CreateHeaderAction(string text, Image? icon, Color foreColor, Color borderColor)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                Image = icon != null ? UiHelper.ResizeIcon(icon, 15) : null,
+                ImageAlign = ContentAlignment.MiddleLeft,
+                TextImageRelation = TextImageRelation.ImageBeforeText,
+                TextAlign = ContentAlignment.MiddleCenter,
+                AutoSize = true,
+                Height = 28,
+                Padding = new Padding(8, 0, 8, 0),
+                Margin = new Padding(6, 7, 0, 7),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.White,
+                ForeColor = foreColor,
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                UseMnemonic = false
+            };
+            btn.FlatAppearance.BorderSize = 1;
+            btn.FlatAppearance.BorderColor = borderColor;
+            btn.FlatAppearance.MouseOverBackColor = ThemeColors.SoftBlueSurface;
+            return btn;
+        }
+
+        var mainSplit = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            Padding = new Padding(12, 8, 12, 12),
+            BackColor = ThemeColors.ContentBackground
+        };
+        mainSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+        mainSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+        mainSplit.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+        // Left Card: Chẩn đoán & Kết luận sau CLS
+        var leftCard = CreateCard("Chẩn đoán & Kết luận sau CLS", AppIcons.Act_Edit, out var leftBody);
+        var leftPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 6,
+            AutoScroll = true
+        };
+        leftPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 225F));
+        leftPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+
+        TextBox AddField(string label, int row, string initial = "", bool multiline = false, int height = 32)
+        {
+            leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            leftPanel.Controls.Add(new Label
+            {
+                Text = label,
+                AutoSize = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left,
+                Margin = new Padding(0, 10, 14, 8),
+                Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
+                ForeColor = ThemeColors.DarkBlue,
+                UseMnemonic = false
+            }, 0, row);
+            var tb = new TextBox { Text = initial, Multiline = multiline, Height = height };
+            if (multiline) tb.ScrollBars = ScrollBars.Vertical;
+            UiHelper.StyleInputControl(tb);
+            tb.Dock = DockStyle.Fill;
+            tb.Font = new Font("Segoe UI", 10.5F);
+            tb.Margin = new Padding(4, 7, 4, 14);
+            leftPanel.Controls.Add(tb, 1, row);
             return tb;
         }
 
         int r = 0;
         var txtIcd = AddField("Mã ICD chính:", r++, rec.DiagnosisCode);
-        var txtDiag = AddField("Chẩn đoán chính:", r++, rec.DiagnosisDesc);
+        var txtDiag = AddField("Chẩn đoán chính:", r++, rec.DiagnosisDesc, true, 64);
         var txtSec = AddField("Chẩn đoán phụ:", r++);
-        var txtConclusion = AddField("Kết luận:", r++, rec.Conclusion, true, 54);
+        var txtConclusion = AddField("Kết luận / Xử trí:", r++, rec.Conclusion, true, 84);
         var txtRxNote = AddField("Lời dặn đơn thuốc:", r++);
+        leftPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        UiHelper.AttachInputBorders(leftPanel);
+        leftBody.Controls.Add(leftPanel);
 
-        var chkReplace = new CheckBox { Text = "Thay thế đơn thuốc cũ (nếu có)", AutoSize = true, Checked = false };
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.Controls.Add(new Label { Text = "", AutoSize = true }, 0, r);
-        panel.Controls.Add(chkReplace, 1, r++);
-
+        // Right Card: Kê đơn thuốc bổ sung
         var rxItems = new List<CreatePrescriptionItemDto>();
-        var lstRx = new ListBox { Dock = DockStyle.Fill, Height = 76 };
-        var cboMeds = new ComboBox { Width = 210, DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = "Name", ValueMember = "Id" };
+        var lstRx = new ListBox { Font = new Font("Segoe UI", 10.5F), BorderStyle = BorderStyle.None, Dock = DockStyle.Fill };
+        var cboMeds = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = "Name", ValueMember = "Id" };
         cboMeds.DataSource = medications.ToList();
-        var numQty = new NumericUpDown { Width = 58, Minimum = 1, Maximum = 500, Value = 10 };
-        var txtDosage = new TextBox { Width = 110, PlaceholderText = "Liều dùng" };
-        var numDays = new NumericUpDown { Width = 54, Minimum = 1, Maximum = 90, Value = 5 };
-        var btnAddRx = ClassicPageShell.CreateClassicButton("+ Thuốc", 80, ClassicButtonVariant.Primary);
-        var btnDelRx = ClassicPageShell.CreateClassicButton("Xóa", 56, ClassicButtonVariant.Default);
+        UiHelper.StyleInputControl(cboMeds);
+        cboMeds.Dock = DockStyle.Fill;
+        cboMeds.Font = new Font("Segoe UI", 10.5F);
+        cboMeds.Margin = new Padding(4, 5, 10, 10);
+
+        var numQty = new NumericUpDown { Width = 72, Minimum = 1, Maximum = 500, Value = 10, Font = new Font("Segoe UI", 10.5F), Margin = new Padding(4, 6, 10, 10) };
+        var txtDosage = new TextBox { PlaceholderText = "Liều dùng & cách dùng (vd: Sáng 1v, Chiều 1v sau ăn)" };
+        UiHelper.StyleInputControl(txtDosage);
+        txtDosage.Dock = DockStyle.Fill;
+        txtDosage.Font = new Font("Segoe UI", 10.5F);
+        txtDosage.Margin = new Padding(4, 5, 4, 12);
+
+        var numDays = new NumericUpDown { Width = 68, Minimum = 1, Maximum = 90, Value = 5, Font = new Font("Segoe UI", 10.5F), Margin = new Padding(4, 6, 4, 10) };
+        var btnAddRx = CreateHeaderAction("Thêm thuốc", AppIcons.Act_Add, ThemeColors.DarkBlue, ThemeColors.PrimaryBlue);
+        var btnDelRx = CreateHeaderAction("Xóa", AppIcons.Act_Delete, ThemeColors.Danger, ThemeColors.Danger);
+        btnAddRx.Enabled = medications.Count > 0;
+        btnDelRx.Enabled = false;
+        lstRx.SelectedIndexChanged += (_, _) => btnDelRx.Enabled = lstRx.SelectedIndex >= 0;
         btnAddRx.Click += (_, _) =>
         {
             if (cboMeds.SelectedItem is AdminMedicationRow med)
@@ -265,38 +476,105 @@ public sealed class DoctorMedicalRecordsPage : UserControl
                     DurationDays = (int)numDays.Value,
                     UsageInstructions = txtDosage.Text.Trim()
                 });
-                lstRx.Items.Add($"{med.Name} x{(int)numQty.Value} {med.Unit} ({(int)numDays.Value} ngày)");
+                lstRx.Items.Add($"{med.Name}  •  SL: {(int)numQty.Value} {med.Unit}  •  {(int)numDays.Value} ngày  •  {txtDosage.Text.Trim()}");
                 txtDosage.Clear();
+                btnDelRx.Enabled = lstRx.SelectedIndex >= 0;
             }
         };
         btnDelRx.Click += (_, _) =>
         {
             int idx = lstRx.SelectedIndex;
             if (idx >= 0) { rxItems.RemoveAt(idx); lstRx.Items.RemoveAt(idx); }
+            btnDelRx.Enabled = lstRx.SelectedIndex >= 0;
         };
 
-        var rxFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 4) };
-        rxFlow.Controls.AddRange(new Control[] { cboMeds, numQty, txtDosage, numDays, btnAddRx, btnDelRx });
-        var rxWrap = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 2, 0, 6) };
-        rxWrap.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        rxWrap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rxWrap.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
-        rxWrap.Controls.Add(rxFlow, 0, 0);
-        rxWrap.Controls.Add(lstRx, 0, 1);
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        panel.Controls.Add(new Label { Text = "Kê đơn bổ sung:", AutoSize = true, Margin = new Padding(0, 6, 8, 4), Font = ClassicThemeHelper.BodyBoldFont }, 0, r);
-        panel.Controls.Add(rxWrap, 1, r++);
+        var rightCard = CreateCard("Kê đơn thuốc bổ sung", AppIcons.Side_Services, out var rightBody, new Control[] { btnAddRx, btnDelRx });
+        var rxLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+        rxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        rxLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rxLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rxLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rxLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-        var btnBar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(12, 8, 12, 8) };
-        var btnCancel = ClassicPageShell.CreateClassicButton("Đóng", 90, ClassicButtonVariant.Default, AppIcons.Act_Close);
-        var btnSave = ClassicPageShell.CreateClassicButton("Hoàn tất", 120, ClassicButtonVariant.Success, AppIcons.Act_Save);
+        var chkReplace = new CheckBox
+        {
+            Text = "Thay thế đơn thuốc cũ (nếu có)",
+            AutoSize = true,
+            Checked = false,
+            Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
+            ForeColor = ThemeColors.DarkBlue,
+            Margin = new Padding(4, 2, 4, 10),
+            UseMnemonic = false
+        };
+
+        var rxRow1 = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 5, RowCount = 1, Padding = new Padding(0), Margin = new Padding(0) };
+        rxRow1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        rxRow1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        rxRow1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        rxRow1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        rxRow1.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        rxRow1.Controls.Add(cboMeds, 0, 0);
+        rxRow1.Controls.Add(new Label { Text = "SL:", AutoSize = true, Anchor = AnchorStyles.Left, Font = new Font("Segoe UI", 10F, FontStyle.Bold), Margin = new Padding(4, 9, 4, 0), UseMnemonic = false }, 1, 0);
+        rxRow1.Controls.Add(numQty, 2, 0);
+        rxRow1.Controls.Add(new Label { Text = "Ngày:", AutoSize = true, Anchor = AnchorStyles.Left, Font = new Font("Segoe UI", 10F, FontStyle.Bold), Margin = new Padding(4, 9, 4, 0), UseMnemonic = false }, 3, 0);
+        rxRow1.Controls.Add(numDays, 4, 0);
+        UiHelper.AttachInputBorders(rxRow1);
+
+        var lstRxWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(2), Margin = new Padding(4, 6, 4, 2), BackColor = Color.White };
+        ClassicThemeHelper.AttachPanelBorder(lstRxWrap, ThemeColors.PrimaryBlue, 1);
+        lstRxWrap.Controls.Add(lstRx);
+
+        rxLayout.Controls.Add(chkReplace, 0, 0);
+        rxLayout.Controls.Add(rxRow1, 0, 1);
+        rxLayout.Controls.Add(txtDosage, 0, 2);
+        rxLayout.Controls.Add(lstRxWrap, 0, 3);
+        UiHelper.AttachInputBorders(rxLayout);
+        rightBody.Controls.Add(rxLayout);
+
+        mainSplit.Controls.Add(leftCard, 0, 0);
+        mainSplit.Controls.Add(rightCard, 1, 0);
+
+        var btnBar = new TableLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 60,
+            ColumnCount = 2,
+            RowCount = 1,
+            Padding = new Padding(20, 11, 20, 11),
+            BackColor = ThemeColors.PanelBackground
+        };
+        btnBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        btnBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        btnBar.Paint += (_, e) =>
+        {
+            using var pen = new Pen(ThemeColors.Border, 1);
+            e.Graphics.DrawLine(pen, 0, 0, btnBar.Width, 0);
+        };
+        btnBar.Controls.Add(new Label
+        {
+            Text = "Lưu ý: Có thể cập nhật chẩn đoán, kết luận và kê thêm đơn thuốc sau khi có kết quả CLS.",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Font = new Font("Segoe UI", 9.5F, FontStyle.Italic),
+            ForeColor = ThemeColors.DarkBlue,
+            UseMnemonic = false
+        }, 0, 0);
+        var btnFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0) };
+        var btnCancel = ClassicPageShell.CreateClassicButton("Đóng", 110, ClassicButtonVariant.Default, AppIcons.Act_Close);
+        var btnSave = ClassicPageShell.CreateClassicButton("Hoàn tất", 145, ClassicButtonVariant.Success, AppIcons.Act_Save);
+        btnCancel.Margin = new Padding(8, 0, 0, 0);
+        btnSave.Margin = new Padding(0);
         btnCancel.Click += (_, _) => dlg.DialogResult = DialogResult.Cancel;
         btnSave.Click += (_, _) => dlg.DialogResult = DialogResult.OK;
-        btnBar.Controls.Add(btnCancel);
-        btnBar.Controls.Add(btnSave);
+        btnFlow.Controls.Add(btnCancel);
+        btnFlow.Controls.Add(btnSave);
+        btnBar.Controls.Add(btnFlow, 1, 0);
 
-        dlg.Controls.Add(panel);
+        dlg.Controls.Add(mainSplit);
+        dlg.Controls.Add(summaryHost);
+        dlg.Controls.Add(topAccent);
         dlg.Controls.Add(btnBar);
+        mainSplit.BringToFront();
 
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 

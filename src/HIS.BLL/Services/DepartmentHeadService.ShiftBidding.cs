@@ -258,6 +258,15 @@ public partial class DepartmentHeadService
         if (period.Status != SchedulingPeriodStatus.Open || now < period.BiddingOpensAt || now > period.BiddingClosesAt)
             return Result.Failure<int>("PERIOD_CLOSED", "Cổng đăng ký ca khám của kỳ này hiện đang đóng.");
 
+        if (request.WorkDate < period.StartDate || request.WorkDate > period.EndDate)
+            return Result.Failure<int>("INVALID_DATE", $"Ngày đăng ký phải nằm trong phạm vi kỳ lập lịch ({period.StartDate:dd/MM/yyyy} - {period.EndDate:dd/MM/yyyy}).");
+
+        var today = DateOnly.FromDateTime(now);
+        var daysSinceMonday = ((int)today.DayOfWeek + 6) % 7;
+        var nextMonday = today.AddDays(-daysSinceMonday + 7);
+        if (request.WorkDate < nextMonday)
+            return Result.Failure<int>("INVALID_DATE", $"Chỉ được đăng ký ca cho tuần tới trở đi (từ Thứ Hai ngày {nextMonday:dd/MM/yyyy}).");
+
         var doctor = await _context.Doctors.FirstOrDefaultAsync(d => d.Id == request.DoctorId, ct);
         if (doctor == null)
             return Result.Failure<int>("NOT_FOUND", "Không tìm thấy thông tin bác sĩ.");
