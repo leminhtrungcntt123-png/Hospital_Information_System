@@ -18,6 +18,31 @@ public sealed record GridColumnSpec(
 /// </summary>
 public static class DataGridViewHelper
 {
+    public static void ApplyFixedColumns(
+        DataGridView grid,
+        params (string Name, string Header, int Width, DataGridViewContentAlignment Alignment)[] columns)
+    {
+        grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
+        grid.ScrollBars = ScrollBars.Both;
+
+        foreach (var (name, header, width, alignment) in columns)
+        {
+            var col = grid.Columns[name];
+            if (col is null) continue;
+            if (width <= 0)
+            {
+                col.Visible = false;
+                continue;
+            }
+
+            col.Visible = true;
+            col.HeaderText = header;
+            col.Width = width;
+            col.MinimumWidth = Math.Min(width, 60);
+            col.DefaultCellStyle.Alignment = alignment;
+        }
+    }
+
     private sealed class GridHoverState
     {
         public int HoveredRowIndex = -1;

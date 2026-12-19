@@ -173,3 +173,17 @@ public enum AppointmentStatusId
     RescheduleRequired = 10
 }
 
+public enum InpatientAdmissionStatus
+{
+    Admitted,
+    Discharged,
+    Transferred
+}
+
+public enum BedStatus
+{
+    Available,
+    Occupied,
+    Maintenance
+}
+

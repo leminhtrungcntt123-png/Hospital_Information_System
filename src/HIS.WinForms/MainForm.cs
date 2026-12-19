@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Security;
 using HIS.BLL.Services;
 using HIS.WinForms.Controls;
@@ -139,7 +140,7 @@ public partial class MainForm : Form
 
     private void ConfigureNavLabels()
     {
-        btnNavInpatient.Text = "Điều dưỡng & Sinh hiệu";
+        btnNavInpatient.Text = "Nội trú & Sinh hiệu";
         btnNavPharmacy.Text = "Thu ngân & VietQR";
         lblNavGroupParaclinical.Text = "TÀI CHÍNH & BÁO CÁO";
     }
@@ -205,7 +206,7 @@ public partial class MainForm : Form
             "Khám ngoại trú",
             "Gọi bệnh nhân theo ca, lập bệnh án, chỉ định cận lâm sàng và kê đơn thuốc (Phase 2).");
 
-        btnNavInpatient.Click += (_, _) => ShowVitalSignsPage();
+        btnNavInpatient.Click += (_, _) => ShowInpatientManagement();
 
         _btnNavScheduling.Text = "Lịch trực & Slot";
         _btnNavScheduling.UseMnemonic = false;
@@ -332,7 +333,8 @@ public partial class MainForm : Form
             return;
         }
 
-        var page = new DashboardPage();
+        var inpatientService = _serviceProvider?.GetService<IInpatientService>();
+        var page = new DashboardPage(inpatientService);
         page.NavigateRequested += OpenView;
 
         SetActiveNav(btnNavDashboard);
@@ -391,6 +393,27 @@ public partial class MainForm : Form
 
         SetActiveNav(btnNavReports);
         ShowPage(new ReportsPage(service, _session.AccountId));
+    }
+
+    private void ShowInpatientManagement()
+    {
+        if (!CanAccess(RolePermissions.Inpatient) && !CanAccess(RolePermissions.Nurse))
+        {
+            MessageBox.Show(
+                this,
+                "Tài khoản hiện tại không có quyền truy cập phân hệ Nội trú.",
+                "Không đủ quyền",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+
+        var inpatientService = _serviceProvider?.GetService<IInpatientService>();
+        var departmentService = _serviceProvider?.GetService<IDepartmentService>();
+        int actorId = _session?.AccountId ?? 0;
+
+        SetActiveNav(btnNavInpatient);
+        ShowPage(new InpatientTreatmentPage(inpatientService, departmentService, actorId));
     }
 
     private void ShowPlaceholder(string key, string title, string subtitle)
@@ -517,7 +540,7 @@ public partial class MainForm : Form
         bool canReception = CanAccess(RolePermissions.Reception);
         bool canPatients = CanAccess(RolePermissions.Patients);
         bool canExamination = CanAccess(RolePermissions.Examination);
-        bool canNurse = CanAccess(RolePermissions.Nurse);
+        bool canNurse = CanAccess(RolePermissions.Nurse) || CanAccess(RolePermissions.Inpatient);
         bool canScheduling = CanAccess(RolePermissions.Scheduling);
         bool canCashier = CanAccess(RolePermissions.Cashier);
         bool canReports = CanAccess(RolePermissions.Reports);

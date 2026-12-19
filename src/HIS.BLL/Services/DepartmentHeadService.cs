@@ -915,13 +915,12 @@ public partial class DepartmentHeadService : IDepartmentHeadService
     // 4. Giám sát bệnh án trong khoa
     public async Task<IReadOnlyList<DepartmentMedicalRecordDto>> GetMedicalRecordsAsync(int departmentId, int viewerAccountId, string? ipAddress = null, CancellationToken ct = default)
     {
-        var records = await _context.MedicalRecords
+        var outpatientRecords = await _context.MedicalRecords
             .AsNoTracking()
             .Include(r => r.Doctor)
             .Include(r => r.Appointment)
                 .ThenInclude(a => a.Patient)
             .Where(r => r.Doctor.DepartmentId == departmentId)
-            .OrderByDescending(r => r.CreatedAt)
             .Select(r => new DepartmentMedicalRecordDto(
                 r.Id,
                 r.AppointmentId,
@@ -935,9 +934,39 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 r.PrimaryDiagnosisDesc ?? "—",
                 r.Conclusion ?? "Đã hoàn thành",
                 r.ClinicalExamination,
-                r.Symptoms
+                r.Symptoms,
+                "Ngoại trú"
             ))
             .ToListAsync(ct);
+
+        var inpatientRecords = await _context.InpatientRecords
+            .AsNoTracking()
+            .Include(r => r.Doctor)
+            .Include(r => r.Admission)
+                .ThenInclude(a => a.Patient)
+            .Where(r => r.Admission.DepartmentId == departmentId)
+            .Select(r => new DepartmentMedicalRecordDto(
+                r.Id,
+                r.AdmissionId,
+                r.Admission.AdmissionCode,
+                r.Admission.Patient.FullName,
+                DateTime.Today.Year - r.Admission.Patient.DateOfBirth.Year,
+                r.Admission.Patient.Gender == Gender.Male ? "Nam" : "Nữ",
+                r.Doctor.FullName,
+                r.RecordedAt,
+                r.PrimaryDiagnosisCode ?? "—",
+                r.PrimaryDiagnosisDesc ?? r.Admission.InitialDiagnosis,
+                r.TreatmentPlan ?? (r.Admission.Status == InpatientAdmissionStatus.Discharged ? "Đã xuất viện" : "Đang điều trị nội trú"),
+                r.ClinicalExamination,
+                r.Symptoms,
+                "Nội trú"
+            ))
+            .ToListAsync(ct);
+
+        var records = outpatientRecords
+            .Concat(inpatientRecords)
+            .OrderByDescending(r => r.CreatedAt)
+            .ToList();
 
         // Ghi AccessLog cho hành vi Trưởng khoa xem bệnh án khoa
         _context.AccessLogs.Add(new AccessLog

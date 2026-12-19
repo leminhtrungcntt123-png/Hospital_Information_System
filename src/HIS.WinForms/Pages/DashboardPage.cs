@@ -1,17 +1,44 @@
 using System.Globalization;
+using HIS.BLL.Interfaces;
 
 namespace HIS.WinForms.Pages;
 
 public partial class DashboardPage : UserControl
 {
+    private readonly IInpatientService? _inpatientService;
     public event Action<string>? NavigateRequested;
 
-    public DashboardPage()
+    public DashboardPage() : this(null)
     {
+    }
+
+    public DashboardPage(IInpatientService? inpatientService)
+    {
+        _inpatientService = inpatientService;
         InitializeComponent();
         WireActions();
         FillSampleRows();
-        Load += (_, _) => ApplyDateTime();
+        Load += async (_, _) =>
+        {
+            ApplyDateTime();
+            await LoadInpatientMetricsAsync();
+        };
+    }
+
+    private async Task LoadInpatientMetricsAsync()
+    {
+        if (_inpatientService is null) return;
+        try
+        {
+            var summary = await _inpatientService.GetBedOccupancySummaryAsync();
+            if (IsDisposed || Disposing) return;
+            lblInpatientValue.Text = summary.ActiveInpatientsCount.ToString();
+            lblInpatientMeta.Text = $"Công suất giường {summary.OccupancyRatePercent:0.#}% ({summary.OccupiedBeds}/{summary.TotalActiveBeds})";
+        }
+        catch
+        {
+            // Giữ nguyên giá trị mặc định nếu chưa kết nối DB
+        }
     }
 
     private void WireActions()
