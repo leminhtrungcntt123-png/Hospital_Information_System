@@ -315,7 +315,7 @@ public sealed class InpatientTreatmentPage : UserControl
             BackColor = ThemeColors.ContentBackground
         };
         rightRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
-        rightRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        rightRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         rightRoot.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         // 1. Fixed Patient Context Banner
@@ -376,6 +376,7 @@ public sealed class InpatientTreatmentPage : UserControl
                 Dock = DockStyle.Fill,
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                UseMnemonic = false,
                 Cursor = Cursors.Hand,
                 Margin = new Padding(i == 0 ? 0 : 4, 0, 0, 0)
             };
