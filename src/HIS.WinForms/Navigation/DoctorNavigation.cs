@@ -23,7 +23,7 @@ public static class DoctorNavigation
         {
             new("doc-clinical", "Khám bệnh & Hàng đợi", new AdminNavItem[]
             {
-                new("doc-queue", "Hàng đợi & Khám bệnh", sp => new DoctorConsultationPage(Svc<IDoctorService>(sp), Svc<IDepartmentHeadService>(sp), Svc<IHospitalCatalogService>(sp), actorId, Svc<IDepartmentService>(sp)), AppIcons.Side_Dashboard),
+                new("doc-queue", "Hàng đợi & Khám bệnh", sp => new DoctorConsultationPage(Svc<IDoctorService>(sp), Svc<IDepartmentHeadService>(sp), Svc<IHospitalCatalogService>(sp), actorId, Svc<IDepartmentService>(sp), Svc<IQueueService>(sp)), AppIcons.Side_Dashboard),
                 new("doc-records", "Bệnh án & Cận lâm sàng", sp => new DoctorMedicalRecordsPage(Svc<IDoctorService>(sp), Svc<IDepartmentHeadService>(sp), Svc<IHospitalCatalogService>(sp), actorId, Svc<IDepartmentService>(sp)), AppIcons.Side_AuditLog)
             }, AppIcons.Nav_Overview),
             new("doc-patients", "Bệnh nhân", new AdminNavItem[]

@@ -28,7 +28,8 @@ public class DoctorService : IDoctorService
                 d.FullName,
                 d.Specialty ?? "",
                 d.Department.Name,
-                d.LicenseNumber ?? ""))
+                d.LicenseNumber ?? "",
+                d.AccountId))
             .ToListAsync(cancellationToken);
     }
 
@@ -69,9 +70,12 @@ public class DoctorService : IDoctorService
         return await _context.Appointments
             .AsNoTracking()
             .Where(a => a.DoctorId == doctorId &&
-                        a.Slot != null &&
-                        a.Slot.StartTime >= startDateTime &&
-                        a.Slot.StartTime <= endDateTime &&
+                        ((a.Slot != null &&
+                          a.Slot.StartTime >= startDateTime &&
+                          a.Slot.StartTime <= endDateTime) ||
+                         (a.Slot == null &&
+                          a.CreatedAt >= startDateTime &&
+                          a.CreatedAt <= endDateTime)) &&
                         (a.StatusId == (int)AppointmentStatusId.CheckedIn ||
                          a.StatusId == (int)AppointmentStatusId.ReadyForDoctor ||
                          a.StatusId == (int)AppointmentStatusId.InProgress))
@@ -83,7 +87,8 @@ public class DoctorService : IDoctorService
                 a.Patient.FullName,
                 a.QueueNumber,
                 a.PriorityLevel,
-                a.CheckedInAt))
+                a.CheckedInAt,
+                a.StatusId))
             .ToListAsync(cancellationToken);
     }
 
