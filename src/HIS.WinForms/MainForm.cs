@@ -570,7 +570,9 @@ public partial class MainForm : Form
     {
         bool isAdmin = _session?.IsAdmin ?? false;
         bool isNurse = _session?.IsNurse ?? false;
-        if (isAdmin || isNurse)
+        bool isDoctor = _session?.IsDoctor ?? false;
+        bool isDepartmentHead = _session?.IsDepartmentHead ?? false;
+        if (isAdmin || isNurse || isDoctor || isDepartmentHead)
         {
             EnsureAdminClassicShell();
             return;
@@ -617,7 +619,10 @@ public partial class MainForm : Form
 
     private void NavigateDefaultLandingPage()
     {
-        if (_session?.IsAdmin == true || _session?.IsNurse == true)
+        if (_session?.IsAdmin == true
+            || _session?.IsNurse == true
+            || _session?.IsDoctor == true
+            || _session?.IsDepartmentHead == true)
         {
             NavigateAdminDefault();
             return;

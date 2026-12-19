@@ -138,7 +138,9 @@ public sealed class AdminInpatientBedPage : UserControl
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
 
         var filterBar = new FlowLayoutPanel { Dock = DockStyle.Fill };
-        _cboFilterDept = new ComboBox { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboFilterDept = new ComboBox { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboFilterDept.Items.Add(new DeptItem(null, "-- Tất cả khoa --"));
+        _cboFilterDept.SelectedIndex = 0;
         _cboFilterDept.SelectedIndexChanged += async (_, _) =>
         {
             if (!_suppressReload) await LoadBedsAsync();
@@ -184,7 +186,7 @@ public sealed class AdminInpatientBedPage : UserControl
         _btnCreateBed = CreateClassicButton("+ Thêm giường mới", true, 168, 32);
         _btnCreateBed.Click += async (_, _) => await CreateBedAsync();
 
-        _btnUpdateBed = CreateClassicButton("Lưu sửa giường đang chọn", false, 205, 32);
+        _btnUpdateBed = CreateClassicButton("Lưu sửa giường đang chọn", false, 230, 32);
         _btnUpdateBed.Enabled = false;
         _btnUpdateBed.Click += async (_, _) => await UpdateSelectedBedAsync();
 
@@ -265,27 +267,34 @@ public sealed class AdminInpatientBedPage : UserControl
     private async Task InitializeAsync()
     {
         if (_inpatientService is null) return;
+        await LoadDepartmentsDropdownAsync();
+        await LoadBedsAsync();
+        await LoadQuotasAsync();
+    }
+
+    private async Task LoadDepartmentsDropdownAsync()
+    {
+        if (_inpatientService is null) return;
         await _dbGate.WaitAsync();
         try
         {
             _suppressReload = true;
-            var filterItems = new List<DepartmentListItemDto> { new(0, "-- Tất cả khoa --", "") };
-            var editItems = new List<DepartmentListItemDto>();
+            var depts = _departmentService != null
+                ? (await _departmentService.GetDepartmentsAsync()).ToList()
+                : new List<DepartmentListItemDto>();
 
-            if (_departmentService != null)
+            _cboFilterDept.Items.Clear();
+            _cboFilterDept.Items.Add(new DeptItem(null, "-- Tất cả khoa --"));
+            _cboNewDept.Items.Clear();
+
+            foreach (var d in depts)
             {
-                var depts = await _departmentService.GetDepartmentsAsync();
-                filterItems.AddRange(depts);
-                editItems.AddRange(depts);
+                _cboFilterDept.Items.Add(new DeptItem(d.Id, d.Name));
+                _cboNewDept.Items.Add(new DeptItem(d.Id, d.Name));
             }
 
-            _cboFilterDept.DisplayMember = nameof(DepartmentListItemDto.Name);
-            _cboFilterDept.ValueMember = nameof(DepartmentListItemDto.Id);
-            _cboFilterDept.DataSource = filterItems;
-
-            _cboNewDept.DisplayMember = nameof(DepartmentListItemDto.Name);
-            _cboNewDept.ValueMember = nameof(DepartmentListItemDto.Id);
-            _cboNewDept.DataSource = editItems;
+            if (_cboFilterDept.Items.Count > 0) _cboFilterDept.SelectedIndex = 0;
+            if (_cboNewDept.Items.Count > 0) _cboNewDept.SelectedIndex = 0;
         }
         catch (Exception ex)
         {
@@ -296,9 +305,6 @@ public sealed class AdminInpatientBedPage : UserControl
             _suppressReload = false;
             _dbGate.Release();
         }
-
-        await LoadBedsAsync();
-        await LoadQuotasAsync();
     }
 
     private async Task LoadBedsAsync()
@@ -307,7 +313,7 @@ public sealed class AdminInpatientBedPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            int? deptId = _cboFilterDept.SelectedValue is int selectedId && selectedId > 0 ? selectedId : null;
+            int? deptId = (_cboFilterDept.SelectedItem as DeptItem)?.Id;
             _beds = (await _inpatientService.GetBedsAsync(deptId)).ToList();
             _gridBeds.DataSource = _beds.Select(b => new
             {
@@ -347,9 +353,13 @@ public sealed class AdminInpatientBedPage : UserControl
         if (bed is null) return;
 
         _selectedBedId = bed.Id;
-        if (_cboNewDept.DataSource != null)
+        for (int i = 0; i < _cboNewDept.Items.Count; i++)
         {
-            _cboNewDept.SelectedValue = bed.DepartmentId;
+            if (_cboNewDept.Items[i] is DeptItem item && item.Id == bed.DepartmentId)
+            {
+                _cboNewDept.SelectedIndex = i;
+                break;
+            }
         }
         _txtRoom.Text = bed.RoomNumber;
         _txtBedCode.Text = bed.BedCode;
@@ -361,7 +371,7 @@ public sealed class AdminInpatientBedPage : UserControl
     private async Task CreateBedAsync()
     {
         if (_inpatientService is null) return;
-        var deptId = _cboNewDept.SelectedValue is int id ? id : 0;
+        var deptId = (_cboNewDept.SelectedItem as DeptItem)?.Id ?? 0;
 
         await _dbGate.WaitAsync();
         try
@@ -432,15 +442,22 @@ public sealed class AdminInpatientBedPage : UserControl
 
     private void PopulateQuotaEditor()
     {
-        if (_gridQuotas.CurrentRow?.Cells["DepartmentId"]?.Value is not int deptId)
+        DepartmentDepositQuotaDto? q = null;
+        if (_gridQuotas.CurrentRow?.Cells["DepartmentId"]?.Value is int deptId)
+        {
+            q = _quotas.FirstOrDefault(x => x.DepartmentId == deptId);
+        }
+        else if (_quotas.Count > 0)
+        {
+            q = _quotas[0];
+        }
+
+        if (q is null)
         {
             _selectedQuotaDeptId = null;
             _btnSaveQuota.Enabled = false;
             return;
         }
-
-        var q = _quotas.FirstOrDefault(x => x.DepartmentId == deptId);
-        if (q is null) return;
 
         _selectedQuotaDeptId = q.DepartmentId;
         _lblQuotaDept.Text = q.DepartmentName;
@@ -481,6 +498,15 @@ public sealed class AdminInpatientBedPage : UserControl
             _tabButtons[i].BackColor = active ? ThemeColors.PrimaryBlue : Color.White;
             _tabButtons[i].ForeColor = active ? Color.White : ThemeColors.DarkBlue;
             _tabButtons[i].FlatAppearance.BorderColor = active ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;
+        }
+
+        if (idx == 1)
+        {
+            if (_gridQuotas.Rows.Count > 0 && _gridQuotas.CurrentRow is null)
+            {
+                _gridQuotas.Rows[0].Selected = true;
+            }
+            PopulateQuotaEditor();
         }
     }
 
