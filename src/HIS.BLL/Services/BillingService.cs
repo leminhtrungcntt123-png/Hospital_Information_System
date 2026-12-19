@@ -1422,6 +1422,15 @@ public class BillingService : IBillingService
                 BuildInvoiceLineItems(latestApp, examService, hasInsurance, baseCoveragePct, useMedicationStrength: true);
         }
 
+        var activeAdmission = await _context.InpatientAdmissions
+            .AsNoTracking()
+            .Include(a => a.Department)
+            .Include(a => a.AttendingDoctor)
+            .Where(a => a.PatientId == patient.Id)
+            .OrderByDescending(a => a.Status == InpatientAdmissionStatus.Admitted)
+            .ThenByDescending(a => a.AdmissionDate)
+            .FirstOrDefaultAsync(ct);
+
         return Result.Success(new QuickPatientDepositLookupDto(
             patient.Id,
             patient.Id.ToString("D8"),
@@ -1438,10 +1447,10 @@ public class BillingService : IBillingService
             activeSlips,
             insuranceCardNum,
             baseCoveragePct,
-            latestApp?.AppointmentCode,
-            latestApp?.Department?.Name,
-            latestApp?.Doctor?.FullName,
-            latestApp?.CreatedAt,
+            activeAdmission?.AdmissionCode ?? latestApp?.AppointmentCode,
+            activeAdmission?.Department?.Name ?? latestApp?.Department?.Name,
+            activeAdmission?.AttendingDoctor?.FullName ?? latestApp?.Doctor?.FullName,
+            activeAdmission?.AdmissionDate ?? latestApp?.CreatedAt,
             totalInvoiceAmount,
             totalInsurancePaid,
             totalPatientPayable,

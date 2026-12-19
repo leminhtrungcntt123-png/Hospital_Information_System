@@ -14,4 +14,6 @@ public class Department
     public ICollection<Appointment> Appointments { get; set; } = [];
     public ICollection<DoctorSchedule> Schedules { get; set; } = [];
     public ICollection<SchedulingPeriod> SchedulingPeriods { get; set; } = [];
+    public ICollection<InpatientBed> InpatientBeds { get; set; } = [];
+    public ICollection<InpatientAdmission> InpatientAdmissions { get; set; } = [];
 }

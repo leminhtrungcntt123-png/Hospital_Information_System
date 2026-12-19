@@ -1,5 +1,6 @@
 using FluentValidation;
 using HIS.BLL.Common;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.BLL.Services;
 using Microsoft.Extensions.Configuration;
@@ -52,6 +53,7 @@ public static class BusinessServiceCollectionExtensions
         services.AddScoped<IVitalSignsService, VitalSignsService>();
         services.AddScoped<INurseDashboardService, NurseDashboardService>();
         services.AddScoped<IHospitalCatalogService, HospitalCatalogService>();
+        services.AddScoped<IInpatientService, InpatientService>();
 
         return services;
     }

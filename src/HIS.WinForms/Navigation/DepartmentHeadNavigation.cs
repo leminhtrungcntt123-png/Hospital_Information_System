@@ -1,4 +1,6 @@
+using HIS.BLL.Interfaces;
 using HIS.BLL.Services;
+using HIS.WinForms.Pages;
 using HIS.WinForms.Pages.DepartmentHeadClassic;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -35,6 +37,8 @@ public static class DepartmentHeadNavigation
             new("dept-supervision", "Giám sát & Nhân sự", new AdminNavItem[]
             {
                 new("dept-medical-records", "Giám sát bệnh án khoa", sp => new DepartmentMedicalRecordsPage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_AuditLog),
+                new("dept-inpatient-treatment", "Hồ sơ điều trị nội trú", sp => new InpatientTreatmentPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp), actorId), AppIcons.Side_AuditLog),
+                new("dept-bed-map", "Sơ đồ giường bệnh", sp => new InpatientBedMapPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp)), AppIcons.Side_Rooms),
                 new("dept-resources", "Nhân sự, Phòng & Bệnh nhân", sp => new DepartmentResourcesPage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_Staff)
             }, AppIcons.Nav_OrgStaff)
         };

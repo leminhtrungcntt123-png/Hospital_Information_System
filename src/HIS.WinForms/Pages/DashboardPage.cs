@@ -1,5 +1,6 @@
 using System.Globalization;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Services;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -31,10 +32,31 @@ public partial class DashboardPage : UserControl
         }
         else
         {
-            Load += async (_, _) => await RefreshAsync();
+            Load += async (_, _) =>
+            {
+                await RefreshAsync();
+                await LoadInpatientMetricsAsync();
+            };
         }
 
         Load += (_, _) => ApplyDateTime();
+    }
+
+    private async Task LoadInpatientMetricsAsync()
+    {
+        var inpatientService = _serviceProvider?.GetService<IInpatientService>();
+        if (inpatientService is null) return;
+        try
+        {
+            var summary = await inpatientService.GetBedOccupancySummaryAsync();
+            if (IsDisposed || Disposing) return;
+            lblInpatientValue.Text = summary.ActiveInpatientsCount.ToString();
+            lblInpatientMeta.Text = $"Công suất giường {summary.OccupancyRatePercent:0.#}% ({summary.OccupiedBeds}/{summary.TotalActiveBeds})";
+        }
+        catch
+        {
+            // Giữ nguyên giá trị mặc định nếu chưa kết nối DB
+        }
     }
 
     private void WireActions()

@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Services;
 using HIS.Domain;
 using HIS.WinForms.Pages.AdminClassic;
@@ -17,6 +18,7 @@ public sealed class DoctorConsultationPage : UserControl
     private readonly IHospitalCatalogService? _catalogService;
     private readonly IDepartmentService? _departmentCatalog;
     private readonly IQueueService? _queueService;
+    private readonly IInpatientService? _inpatientService;
     private readonly int _actorId;
     private readonly SemaphoreSlim _dbGate = new(1, 1);
 
@@ -45,7 +47,8 @@ public sealed class DoctorConsultationPage : UserControl
         IHospitalCatalogService? catalogService,
         int actorId,
         IDepartmentService? departmentCatalog = null,
-        IQueueService? queueService = null)
+        IQueueService? queueService = null,
+        IInpatientService? inpatientService = null)
     {
         _doctorService = doctorService;
         _deptService = deptService;
@@ -53,6 +56,7 @@ public sealed class DoctorConsultationPage : UserControl
         _actorId = actorId;
         _departmentCatalog = departmentCatalog;
         _queueService = queueService;
+        _inpatientService = inpatientService;
         BuildLayout();
         Load += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
     }
@@ -114,6 +118,9 @@ public sealed class DoctorConsultationPage : UserControl
         _btnRecord = ClassicPageShell.CreateClassicButton("Lập bệnh án & Kê đơn", 185, ClassicButtonVariant.Primary, AppIcons.Act_Add);
         _btnRecord.Click += async (_, _) => await OpenCreateRecordDialogAsync();
 
+        var btnAdmitOrder = ClassicPageShell.CreateClassicButton("Chỉ định nhập viện →", 175, ClassicButtonVariant.Warning, AppIcons.Act_Approve);
+        btnAdmitOrder.Click += async (_, _) => await OpenAdmissionOrderDialogAsync();
+
         _lblDoctorHeader = new Label
         {
             Dock = DockStyle.Fill,
@@ -128,6 +135,7 @@ public sealed class DoctorConsultationPage : UserControl
         toolbar.Controls.Add(_btnCallNext);
         toolbar.Controls.Add(_btnStart);
         toolbar.Controls.Add(_btnRecord);
+        toolbar.Controls.Add(btnAdmitOrder);
 
         var toolbarSection = new Panel
         {
@@ -1144,5 +1152,143 @@ public sealed class DoctorConsultationPage : UserControl
             _lblStatus.Text = $"Đã lập bệnh án #{recordId} cho {selected.PatientName}.";
             await LoadQueueOnlyAsync();
         }, _lblStatus);
+    }
+
+    private async Task OpenAdmissionOrderDialogAsync()
+    {
+        if (_inpatientService is null || _departmentCatalog is null)
+        {
+            MessageBox.Show("Chưa cấu hình dịch vụ nội trú để tạo chỉ định nhập viện.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var selected = GetSelectedQueuePatient();
+        if (selected is null)
+        {
+            MessageBox.Show("Vui lòng chọn một bệnh nhân trong hàng đợi để chỉ định nhập viện.", "Chưa chọn bệnh nhân", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        IReadOnlyList<DepartmentListItemDto> departments = Array.Empty<DepartmentListItemDto>();
+        await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
+        {
+            departments = await _departmentCatalog.GetDepartmentsAsync();
+        }, _lblStatus);
+
+        if (departments.Count == 0)
+        {
+            MessageBox.Show("Không tải được danh sách khoa nội trú.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        using var dlg = new Form
+        {
+            Text = $"Chỉ định nhập viện — {selected.PatientName} ({selected.AppointmentCode})",
+            Width = 520,
+            Height = 360,
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            BackColor = Color.White,
+            Font = ClassicThemeHelper.BodyFont
+        };
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 5,
+            Padding = new Padding(14)
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        var lblPatient = new Label
+        {
+            Text = $"Bệnh nhân: {selected.PatientName}  |  Lượt khám: {selected.AppointmentCode}",
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            ForeColor = ThemeColors.DarkBlue,
+            Dock = DockStyle.Fill,
+            AutoSize = true
+        };
+        layout.Controls.Add(lblPatient, 0, 0);
+        layout.SetColumnSpan(lblPatient, 2);
+
+        var cboTargetDept = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+        foreach (var d in departments)
+        {
+            cboTargetDept.Items.Add(new DeptOption(d.Id, d.Name));
+        }
+        if (cboTargetDept.Items.Count > 0) cboTargetDept.SelectedIndex = 0;
+
+        var txtDiagnosis = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Nhập chẩn đoán sơ bộ bắt buộc..." };
+        var txtNote = new TextBox
+        {
+            Dock = DockStyle.Fill,
+            Multiline = true,
+            Height = 84,
+            ScrollBars = ScrollBars.Vertical,
+            PlaceholderText = "Ghi chú bàn giao cho Điều dưỡng khoa nội trú (VD: Cần theo dõi SpO2, ưu tiên giường tầng 2)..."
+        };
+
+        layout.Controls.Add(new Label { Text = "Khoa nội trú nhận:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = ClassicThemeHelper.BodyBoldFont }, 0, 1);
+        layout.Controls.Add(cboTargetDept, 1, 1);
+        layout.Controls.Add(new Label { Text = "Chẩn đoán sơ bộ:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = ClassicThemeHelper.BodyBoldFont }, 0, 2);
+        layout.Controls.Add(txtDiagnosis, 1, 2);
+        layout.Controls.Add(new Label { Text = "Lời dặn / Ghi chú:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft, Font = ClassicThemeHelper.BodyBoldFont, Padding = new Padding(0, 6, 0, 0) }, 0, 3);
+        layout.Controls.Add(txtNote, 1, 3);
+
+        var btnBar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(12, 8, 12, 8) };
+        var btnCancel = ClassicPageShell.CreateClassicButton("Hủy", 85, ClassicButtonVariant.Default, AppIcons.Act_Close);
+        var btnConfirm = ClassicPageShell.CreateClassicButton("Xác nhận chỉ định nhập viện", 215, ClassicButtonVariant.Warning, AppIcons.Act_Approve);
+        btnCancel.Click += (_, _) => dlg.DialogResult = DialogResult.Cancel;
+        btnConfirm.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(txtDiagnosis.Text))
+            {
+                MessageBox.Show("Vui lòng nhập chẩn đoán sơ bộ trước khi chỉ định nhập viện.", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            dlg.DialogResult = DialogResult.OK;
+        };
+        btnBar.Controls.Add(btnCancel);
+        btnBar.Controls.Add(btnConfirm);
+
+        dlg.Controls.Add(layout);
+        dlg.Controls.Add(btnBar);
+
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+        var chosenDept = cboTargetDept.SelectedItem as DeptOption;
+        if (chosenDept is null) return;
+
+        var orderReq = new CreateOutpatientAdmissionOrderRequest(
+            selected.AppointmentId,
+            chosenDept.Id,
+            txtDiagnosis.Text.Trim(),
+            txtNote.Text.Trim());
+
+        await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
+        {
+            var res = await _inpatientService.CreateOutpatientAdmissionOrderAsync(_actorId, orderReq);
+            if (!res.IsSuccess)
+            {
+                MessageBox.Show(res.Error.Message ?? "Không thể tạo chỉ định nhập viện.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            _lblStatus.Text = $"Đã gửi chỉ định nhập viện vào {chosenDept.Name} cho {selected.PatientName}.";
+            MessageBox.Show(
+                $"Đã lập chỉ định nhập viện vào khoa {chosenDept.Name} cho bệnh nhân {selected.PatientName}.\n\nBệnh nhân đã xuất hiện trong danh sách 'Chờ chuyển từ Ngoại trú' của Điều dưỡng.",
+                "Chỉ định nhập viện thành công",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }, _lblStatus);
+    }
+
+    private sealed record DeptOption(int Id, string Name)
+    {
+        public override string ToString() => Name;
     }
 }

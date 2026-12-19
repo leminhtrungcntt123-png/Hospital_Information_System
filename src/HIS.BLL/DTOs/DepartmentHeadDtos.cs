@@ -147,7 +147,8 @@ public record DepartmentMedicalRecordDto(
     string DiagnosisDesc,
     string Conclusion,
     string? ClinicalExamination = null,
-    string? Symptoms = null
+    string? Symptoms = null,
+    string RecordType = "Ngoại trú"
 );
 
 public record DepartmentPatientListItemDto(

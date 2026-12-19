@@ -26,24 +26,24 @@ public static class RolePermissions
 
     private static readonly string[] AdminModules =
     [
-        Dashboard, Reception, Patients, Examination, Nurse, Cashier, Scheduling,
+        Dashboard, Reception, Patients, Examination, Nurse, Inpatient, Cashier, Scheduling,
         Reports, Admin, Staff, Department, Catalog
     ];
 
     private static readonly string[] DepartmentHeadModules =
     [
-        Dashboard, Patients, Examination, Scheduling
+        Dashboard, Patients, Examination, Inpatient, Scheduling
     ];
 
     private static readonly string[] DoctorModules =
     [
-        Patients, Examination, Scheduling
+        Patients, Examination, Inpatient, Scheduling
     ];
 
-    // Theo DB/Web: NURSE kiêm Lễ tân + Điều dưỡng + được vào Thu ngân (CashierAccess).
+    // Theo DB/Web: NURSE kiêm Lễ tân + Điều dưỡng + Nội trú + được vào Thu ngân (CashierAccess).
     private static readonly string[] NurseModules =
     [
-        Reception, Nurse, Cashier, Patients
+        Reception, Nurse, Inpatient, Cashier, Patients
     ];
 
     // Tài khoản "ketoan" (role DB là NURSE) chuyên Thu ngân / Kế toán giống logic Web.

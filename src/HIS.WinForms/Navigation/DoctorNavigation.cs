@@ -1,4 +1,6 @@
+using HIS.BLL.Interfaces;
 using HIS.BLL.Services;
+using HIS.WinForms.Pages;
 using HIS.WinForms.Pages.DoctorClassic;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -23,8 +25,10 @@ public static class DoctorNavigation
         {
             new("doc-clinical", "Khám bệnh & Hàng đợi", new AdminNavItem[]
             {
-                new("doc-queue", "Hàng đợi & Khám bệnh", sp => new DoctorConsultationPage(Svc<IDoctorService>(sp), Svc<IDepartmentHeadService>(sp), Svc<IHospitalCatalogService>(sp), actorId, Svc<IDepartmentService>(sp), Svc<IQueueService>(sp)), AppIcons.Side_Dashboard),
-                new("doc-records", "Bệnh án & Cận lâm sàng", sp => new DoctorMedicalRecordsPage(Svc<IDoctorService>(sp), Svc<IDepartmentHeadService>(sp), Svc<IHospitalCatalogService>(sp), actorId, Svc<IDepartmentService>(sp)), AppIcons.Side_AuditLog)
+                new("doc-queue", "Hàng đợi & Khám bệnh", sp => new DoctorConsultationPage(Svc<IDoctorService>(sp), Svc<IDepartmentHeadService>(sp), Svc<IHospitalCatalogService>(sp), actorId, Svc<IDepartmentService>(sp), Svc<IQueueService>(sp), Svc<IInpatientService>(sp)), AppIcons.Side_Dashboard),
+                new("doc-records", "Bệnh án & Cận lâm sàng", sp => new DoctorMedicalRecordsPage(Svc<IDoctorService>(sp), Svc<IDepartmentHeadService>(sp), Svc<IHospitalCatalogService>(sp), actorId, Svc<IDepartmentService>(sp)), AppIcons.Side_AuditLog),
+                new("doc-inpatient", "Hồ sơ điều trị nội trú", sp => new InpatientTreatmentPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp), actorId), AppIcons.Side_AuditLog),
+                new("doc-bed-map", "Sơ đồ giường bệnh", sp => new InpatientBedMapPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp)), AppIcons.Side_Rooms)
             }, AppIcons.Nav_Overview),
             new("doc-patients", "Bệnh nhân", new AdminNavItem[]
             {
