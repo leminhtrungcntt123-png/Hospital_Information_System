@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
+using HIS.WinForms.Dialogs;
 using HIS.WinForms.Pages.AdminClassic;
 
 namespace HIS.WinForms.Pages.DoctorClassic;
@@ -54,6 +55,9 @@ public sealed class DoctorMedicalRecordsPage : UserControl
         var btnComplete = ClassicPageShell.CreateClassicButton("Hoàn tất sau CLS", 155, ClassicButtonVariant.Success, AppIcons.Act_Approve);
         btnComplete.Click += async (_, _) => await OpenCompleteAfterLabsDialogAsync();
 
+        var btnSurgery = ClassicPageShell.CreateClassicButton("Phẫu thuật & Hồi phục", 175, ClassicButtonVariant.Primary, AppIcons.Act_Edit);
+        btnSurgery.Click += async (_, _) => await OpenSurgeryRecoveryDialogAsync();
+
         _chkMineOnly = new CheckBox
         {
             Text = "Chỉ bệnh án của tôi",
@@ -71,7 +75,7 @@ public sealed class DoctorMedicalRecordsPage : UserControl
         var shell = DoctorPageHelper.BuildListShell(
             "Bệnh án & Cận lâm sàng",
             "Danh sách hồ sơ bệnh án trong khoa, xem chi tiết và hoàn tất chẩn đoán/kê đơn sau kết quả CLS",
-            new Control[] { btnRefresh, btnView, btnComplete },
+            new Control[] { btnRefresh, btnView, btnComplete, btnSurgery },
             new Control[] { _chkMineOnly, ClassicPageShell.CreateFilterLabel("Tìm kiếm:"), _txtSearch },
             out _dgv,
             out _lblCount,
@@ -133,6 +137,13 @@ public sealed class DoctorMedicalRecordsPage : UserControl
 
         foreach (var r in rows)
         {
+            string typeTag = (r.IsEmergency, r.SurgeryCount > 0) switch
+            {
+                (true, true) => $"Cấp cứu • {r.SurgeryCount} PT",
+                (true, false) => "Cấp cứu",
+                (false, true) => $"Phẫu thuật ({r.SurgeryCount})",
+                _ => "Thường"
+            };
             _dgv.Rows.Add(
                 r.RecordId,
                 r.AppointmentCode,
@@ -140,6 +151,7 @@ public sealed class DoctorMedicalRecordsPage : UserControl
                 $"{r.Age} / {r.Gender}",
                 r.DoctorName,
                 r.CreatedAt.ToString("dd/MM/yyyy HH:mm"),
+                typeTag,
                 r.DiagnosisCode,
                 r.DiagnosisDesc);
         }
@@ -156,6 +168,7 @@ public sealed class DoctorMedicalRecordsPage : UserControl
         _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "AgeGender", HeaderText = "Tuổi / Giới", Width = 110 });
         _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "DoctorName", HeaderText = "Bác sĩ", Width = 155 });
         _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "CreatedAt", HeaderText = "Ngày lập", Width = 135 });
+        _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "RecordType", HeaderText = "Phân loại", Width = 120 });
         _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "DiagnosisCode", HeaderText = "ICD", Width = 75 });
         _dgv.Columns.Add(new DataGridViewTextBoxColumn { Name = "DiagnosisDesc", HeaderText = "Chẩn đoán", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, MinimumWidth = 140 });
     }
@@ -198,7 +211,32 @@ public sealed class DoctorMedicalRecordsPage : UserControl
                 new DoctorPageHelper.DetailFieldSpec("Khám lâm sàng:", rec.ClinicalExamination, true, 76),
                 new DoctorPageHelper.DetailFieldSpec("Mã ICD chính:", rec.DiagnosisCode),
                 new DoctorPageHelper.DetailFieldSpec("Chẩn đoán chính:", rec.DiagnosisDesc, true, 64),
-                new DoctorPageHelper.DetailFieldSpec("Kết luận / Xử trí:", rec.Conclusion, true, 84)));
+                new DoctorPageHelper.DetailFieldSpec("Kết luận / Xử trí:", rec.Conclusion, true, 84)),
+            new DoctorPageHelper.DetailSectionSpec(
+                "Thông tin Cấp cứu & Phẫu thuật",
+                AppIcons.Side_Appointments,
+                new DoctorPageHelper.DetailFieldSpec("Hồ sơ Cấp cứu:", rec.IsEmergency ? $"Có ({rec.EmergencyTriageLevel ?? "Chưa phân loại"})" : "Không"),
+                new DoctorPageHelper.DetailFieldSpec("Xử trí cấp cứu:", rec.EmergencyIntervention ?? "—", true, 56),
+                new DoctorPageHelper.DetailFieldSpec("Hướng xử trí CC:", rec.EmergencyOutcome ?? "—"),
+                new DoctorPageHelper.DetailFieldSpec("Số ca phẫu thuật:", rec.SurgeryCount > 0 ? $"{rec.SurgeryCount} ca" : "Chưa có")));
+    }
+
+    private async Task OpenSurgeryRecoveryDialogAsync()
+    {
+        if (_doctorService == null || _ctx == null) return;
+        var rec = GetSelectedRecord();
+        if (rec == null)
+        {
+            _lblStatus.Text = "Vui lòng chọn một hồ sơ bệnh án để quản lý phẫu thuật & hồi phục.";
+            return;
+        }
+
+        using var dlg = new SurgeryRecoveryDialog(_doctorService, _actorId, _ctx.DoctorId, rec);
+        dlg.ShowDialog(this);
+        if (dlg.HasChanges)
+        {
+            await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
+        }
     }
 
     private async Task OpenCompleteAfterLabsDialogAsync()

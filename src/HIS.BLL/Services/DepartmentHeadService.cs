@@ -943,7 +943,12 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 r.Conclusion ?? (isParaclinical ? "Có chỉ định CLS (" + r.LabOrders.Count() + " phiếu)" : "Đã hoàn thành"),
                 r.ClinicalExamination,
                 r.Symptoms,
-                "Ngoại trú"
+                "Ngoại trú",
+                r.IsEmergency,
+                r.EmergencyTriageLevel,
+                r.EmergencyIntervention,
+                r.EmergencyOutcome,
+                r.SurgeryRecords.Count()
             ))
             .ToListAsync(ct);
 
