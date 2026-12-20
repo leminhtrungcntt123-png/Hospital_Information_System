@@ -4,6 +4,7 @@ using HIS.BLL.DTOs;
 using HIS.BLL.Interfaces;
 using HIS.BLL.Services;
 using HIS.Domain;
+using HIS.WinForms.Dialogs;
 using HIS.WinForms.Pages.AdminClassic;
 
 namespace HIS.WinForms.Pages.DoctorClassic;
@@ -29,6 +30,7 @@ public sealed class DoctorConsultationPage : UserControl
     private Button _btnCallNext = null!;
     private Button _btnStart = null!;
     private Button _btnRecord = null!;
+    private Button _btnEmergencyAdmit = null!;
     private DateTimePicker _dtpDate = null!;
     private ComboBox _cboShift = null!;
     private TextBox _txtSearch = null!;
@@ -121,6 +123,9 @@ public sealed class DoctorConsultationPage : UserControl
         var btnAdmitOrder = ClassicPageShell.CreateClassicButton("Chỉ định nhập viện →", 175, ClassicButtonVariant.Warning, AppIcons.Act_Approve);
         btnAdmitOrder.Click += async (_, _) => await OpenAdmissionOrderDialogAsync();
 
+        _btnEmergencyAdmit = ClassicPageShell.CreateClassicButton("Tiếp nhận Cấp cứu", 165, ClassicButtonVariant.Danger, AppIcons.Act_Approve);
+        _btnEmergencyAdmit.Click += async (_, _) => await OpenEmergencyAdmitDialogAsync();
+
         _lblDoctorHeader = new Label
         {
             Dock = DockStyle.Fill,
@@ -136,6 +141,7 @@ public sealed class DoctorConsultationPage : UserControl
         toolbar.Controls.Add(_btnStart);
         toolbar.Controls.Add(_btnRecord);
         toolbar.Controls.Add(btnAdmitOrder);
+        toolbar.Controls.Add(_btnEmergencyAdmit);
 
         var toolbarSection = new Panel
         {
@@ -485,13 +491,15 @@ public sealed class DoctorConsultationPage : UserControl
                 item.AppointmentCode,
                 item.PatientName,
                 FormatStatus(item.StatusId),
-                item.PriorityLevel > 0 ? $"Ưu tiên ({item.PriorityLevel})" : "Thường",
+                item.PriorityLevel >= 3 ? "CẤP CỨU (3)" : item.PriorityLevel > 0 ? $"Ưu tiên ({item.PriorityLevel})" : "Thường",
                 item.CheckedInAt?.ToString("HH:mm dd/MM/yyyy") ?? "-");
 
             var row = _dgvQueue.Rows[idx];
-            row.DefaultCellStyle.BackColor = idx % 2 == 0
-                ? ThemeColors.GridRowBackground
-                : ThemeColors.GridAlternatingRow;
+            row.DefaultCellStyle.BackColor = item.PriorityLevel >= 3
+                ? Color.FromArgb(254, 242, 242)
+                : idx % 2 == 0
+                    ? ThemeColors.GridRowBackground
+                    : ThemeColors.GridAlternatingRow;
 
             var statusCell = row.Cells["Status"];
             var priorityCell = row.Cells["Priority"];
@@ -502,9 +510,14 @@ public sealed class DoctorConsultationPage : UserControl
             else if (item.StatusId == (int)AppointmentStatusId.ReadyForDoctor)
                 statusCell.Style.ForeColor = ThemeColors.PrimaryBlue;
             else
-                statusCell.Style.ForeColor = ThemeColors.MutedText;
+                statusCell.Style.ForeColor = item.PriorityLevel >= 3 ? ThemeColors.Danger : ThemeColors.MutedText;
 
-            if (item.PriorityLevel > 0)
+            if (item.PriorityLevel >= 3)
+            {
+                priorityCell.Style.ForeColor = ThemeColors.Danger;
+                priorityCell.Style.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
+            }
+            else if (item.PriorityLevel > 0)
             {
                 priorityCell.Style.ForeColor = ThemeColors.Warning;
                 priorityCell.Style.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
@@ -519,12 +532,15 @@ public sealed class DoctorConsultationPage : UserControl
     {
         var selected = GetSelectedQueuePatient();
         bool hasDoctor = _doctorService != null && _ctx != null;
-        bool hasReady = _queue.Any(q => q.StatusId == (int)AppointmentStatusId.ReadyForDoctor);
+        bool hasReady = _queue.Any(q => q.StatusId == (int)AppointmentStatusId.ReadyForDoctor
+            || (q.StatusId == (int)AppointmentStatusId.CheckedIn && q.PriorityLevel >= 3));
 
         _btnRefresh.Enabled = _doctorService != null;
         _btnCallNext.Enabled = _queueService != null && hasDoctor && hasReady;
-        _btnStart.Enabled = hasDoctor && selected != null && selected.StatusId == (int)AppointmentStatusId.ReadyForDoctor;
+        _btnStart.Enabled = hasDoctor && selected != null && (selected.StatusId == (int)AppointmentStatusId.ReadyForDoctor
+            || (selected.StatusId == (int)AppointmentStatusId.CheckedIn && selected.PriorityLevel >= 3));
         _btnRecord.Enabled = hasDoctor && selected != null && selected.StatusId == (int)AppointmentStatusId.InProgress;
+        _btnEmergencyAdmit.Enabled = hasDoctor;
     }
 
     private static string FormatStatus(int statusId) => statusId switch
@@ -645,8 +661,8 @@ public sealed class DoctorConsultationPage : UserControl
         using var dlg = new Form
         {
             Text = $"Lập bệnh án — {selected.PatientName} ({selected.AppointmentCode})",
-            Size = new Size(Math.Min(1380, Math.Max(1180, wa.Width - 40)), Math.Min(880, Math.Max(760, wa.Height - 40))),
-            MinimumSize = new Size(1160, 740),
+            Size = new Size(Math.Min(1560, Math.Max(1280, wa.Width - 24)), Math.Min(940, Math.Max(800, wa.Height - 24))),
+            MinimumSize = new Size(1200, 740),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.Sizable,
             MaximizeBox = true,
@@ -869,35 +885,39 @@ public sealed class DoctorConsultationPage : UserControl
             RowCount = 1,
             Padding = new Padding(10)
         };
-        mainSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
-        mainSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+        mainSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54F));
+        mainSplit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46F));
         mainSplit.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
         // Left Card: Thông tin khám lâm sàng & Chẩn đoán
         var leftCard = CreateSectionCard("Thông tin khám lâm sàng & Chẩn đoán", AppIcons.Act_Edit, out var leftBody);
+        leftBody.AutoScroll = true;
         var leftPanel = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 2,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            ColumnCount = 4,
             RowCount = 9,
-            AutoScroll = true
+            Padding = new Padding(2, 2, 4, 4)
         };
-        leftPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 235F));
-        leftPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        leftPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165F));
+        leftPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+        leftPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165F));
+        leftPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
 
-        TextBox AddField(string label, int row, bool multiline = false, int height = 32)
+        Label MakeFieldLabel(string text, bool isRightCol = false) => new()
         {
-            leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            leftPanel.Controls.Add(new Label
-            {
-                Text = label,
-                AutoSize = true,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left,
-                Margin = new Padding(0, 10, 12, 6),
-                Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
-                ForeColor = ThemeColors.DarkBlue,
-                UseMnemonic = false
-            }, 0, row);
+            Text = text,
+            AutoSize = true,
+            Anchor = AnchorStyles.Top | AnchorStyles.Left,
+            Margin = new Padding(isRightCol ? 12 : 0, 10, 10, 6),
+            Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
+            ForeColor = ThemeColors.DarkBlue,
+            UseMnemonic = false
+        };
+
+        TextBox CreateStyledTextBox(bool multiline = false, int height = 32)
+        {
             var tb = new TextBox
             {
                 Multiline = multiline,
@@ -905,24 +925,91 @@ public sealed class DoctorConsultationPage : UserControl
             };
             if (multiline) tb.ScrollBars = ScrollBars.Vertical;
             UiHelper.StyleInputControl(tb);
-            // StyleInputControl đặt Anchor = Left; cần đặt lại Dock = Fill và Margin sau khi style
             tb.Dock = DockStyle.Fill;
             tb.Font = new Font("Segoe UI", 10.5F);
             tb.Margin = new Padding(4, 5, 4, 10);
-            leftPanel.Controls.Add(tb, 1, row);
             return tb;
         }
 
+        TextBox AddFullField(string label, int row, bool multiline = false, int height = 32)
+        {
+            leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            leftPanel.Controls.Add(MakeFieldLabel(label), 0, row);
+            var tb = CreateStyledTextBox(multiline, height);
+            leftPanel.Controls.Add(tb, 1, row);
+            leftPanel.SetColumnSpan(tb, 3);
+            return tb;
+        }
+
+        (TextBox Left, TextBox Right) AddPairTextFields(string label1, string label2, int row)
+        {
+            leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            leftPanel.Controls.Add(MakeFieldLabel(label1), 0, row);
+            var tb1 = CreateStyledTextBox();
+            leftPanel.Controls.Add(tb1, 1, row);
+            leftPanel.Controls.Add(MakeFieldLabel(label2, true), 2, row);
+            var tb2 = CreateStyledTextBox();
+            leftPanel.Controls.Add(tb2, 3, row);
+            return (tb1, tb2);
+        }
+
         int r = 0;
-        var txtSymptoms = AddField("Triệu chứng:", r++, true, 58);
-        var txtClinical = AddField("Khám lâm sàng:", r++, true, 58);
-        var txtIcd = AddField("Mã ICD chính:", r++);
-        var txtDiagDesc = AddField("Chẩn đoán chính *:", r++);
-        var txtSecondary = AddField("Chẩn đoán phụ:", r++);
-        var txtConclusion = AddField("Kết luận / Xử trí:", r++, true, 58);
-        var txtAllergies = AddField("Tiền sử dị ứng:", r++);
-        var txtRxNote = AddField("Lời dặn đơn thuốc:", r++);
-        leftPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        var txtSymptoms = AddFullField("Triệu chứng:", r++, true, 54);
+        var txtClinical = AddFullField("Khám lâm sàng:", r++, true, 54);
+        var (txtIcd, txtSecondary) = AddPairTextFields("Mã ICD chính:", "Chẩn đoán phụ:", r++);
+        var txtDiagDesc = AddFullField("Chẩn đoán chính *:", r++);
+        var txtConclusion = AddFullField("Kết luận / Xử trí:", r++, true, 54);
+        var (txtAllergies, txtRxNote) = AddPairTextFields("Tiền sử dị ứng:", "Lời dặn đơn thuốc:", r++);
+
+        var chkEmergency = new CheckBox
+        {
+            Text = "Hồ sơ Cấp cứu",
+            Checked = selected.PriorityLevel >= 3,
+            AutoSize = true,
+            Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
+            ForeColor = ThemeColors.Danger,
+            Margin = new Padding(4, 8, 4, 6)
+        };
+        leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        leftPanel.Controls.Add(chkEmergency, 1, r);
+        leftPanel.SetColumnSpan(chkEmergency, 3);
+        r++;
+
+        var cboTriage = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        cboTriage.Items.AddRange(["Đỏ - Nguy kịch", "Cam - Rất khẩn", "Vàng - Khẩn", "Xanh - Ít khẩn"]);
+        cboTriage.SelectedIndex = 0;
+        UiHelper.StyleInputControl(cboTriage);
+        cboTriage.Dock = DockStyle.Fill;
+        cboTriage.Font = new Font("Segoe UI", 10.5F);
+        cboTriage.Margin = new Padding(4, 5, 4, 10);
+
+        var cboEmergencyOutcome = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        cboEmergencyOutcome.Items.AddRange(["Ổn định / Xuất viện", "Nhập viện theo dõi", "Chuyển phòng mổ", "Chuyển tuyến"]);
+        cboEmergencyOutcome.SelectedIndex = 0;
+        UiHelper.StyleInputControl(cboEmergencyOutcome);
+        cboEmergencyOutcome.Dock = DockStyle.Fill;
+        cboEmergencyOutcome.Font = new Font("Segoe UI", 10.5F);
+        cboEmergencyOutcome.Margin = new Padding(4, 5, 4, 10);
+
+        leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        leftPanel.Controls.Add(MakeFieldLabel("Phân loại cấp cứu:"), 0, r);
+        leftPanel.Controls.Add(cboTriage, 1, r);
+        leftPanel.Controls.Add(MakeFieldLabel("Hướng xử trí CC:", true), 2, r);
+        leftPanel.Controls.Add(cboEmergencyOutcome, 3, r);
+        r++;
+
+        var txtEmergencyIntervention = AddFullField("Xử trí cấp cứu:", r++, true, 52);
+
+        void SyncEmergencyFields()
+        {
+            bool on = chkEmergency.Checked;
+            cboTriage.Enabled = on;
+            txtEmergencyIntervention.Enabled = on;
+            cboEmergencyOutcome.Enabled = on;
+        }
+        chkEmergency.CheckedChanged += (_, _) => SyncEmergencyFields();
+        SyncEmergencyFields();
+
         UiHelper.AttachInputBorders(leftPanel);
         leftBody.Controls.Add(leftPanel);
 
@@ -1094,7 +1181,7 @@ public sealed class DoctorConsultationPage : UserControl
         btnBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         btnBar.Controls.Add(new Label
         {
-            Text = "Lưu ý: Bắt buộc nhập Chẩn đoán chính trước khi lưu bệnh án.",
+            Text = "",
             AutoSize = true,
             Anchor = AnchorStyles.Left,
             Font = new Font("Segoe UI", 10F, FontStyle.Italic),
@@ -1142,6 +1229,10 @@ public sealed class DoctorConsultationPage : UserControl
             Conclusion = txtConclusion.Text.Trim(),
             Allergies = txtAllergies.Text.Trim(),
             PrescriptionNote = txtRxNote.Text.Trim(),
+            IsEmergency = chkEmergency.Checked,
+            EmergencyTriageLevel = chkEmergency.Checked ? cboTriage.SelectedItem?.ToString() : null,
+            EmergencyIntervention = chkEmergency.Checked ? txtEmergencyIntervention.Text.Trim() : null,
+            EmergencyOutcome = chkEmergency.Checked ? cboEmergencyOutcome.SelectedItem?.ToString() : null,
             LabOrders = labOrders,
             PrescriptionItems = rxItems
         };
@@ -1290,5 +1381,25 @@ public sealed class DoctorConsultationPage : UserControl
     private sealed record DeptOption(int Id, string Name)
     {
         public override string ToString() => Name;
+    }
+
+    private async Task OpenEmergencyAdmitDialogAsync()
+    {
+        if (_doctorService == null || _ctx == null) return;
+        using var dlg = new EmergencyAdmitDialog();
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.ResultRequest == null) return;
+
+        await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
+        {
+            var res = await _doctorService.AdmitEmergencyPatientAsync(_actorId, dlg.ResultRequest);
+            if (!res.IsSuccess)
+            {
+                MessageBox.Show(this, res.Error.Message, "Không thể tiếp nhận", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            _lblStatus.Text = "Đã tiếp nhận bệnh nhân cấp cứu vào phòng khám.";
+            await LoadQueueOnlyAsync();
+            SelectAppointmentRow(res.Value);
+        }, _lblStatus);
     }
 }

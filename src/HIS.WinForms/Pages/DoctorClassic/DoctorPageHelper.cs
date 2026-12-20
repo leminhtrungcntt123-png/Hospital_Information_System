@@ -99,8 +99,8 @@ internal static class DoctorPageHelper
         using var dlg = new Form
         {
             Text = title,
-            Size = new Size(Math.Min(1320, Math.Max(1100, wa.Width - 60)), Math.Min(760, Math.Max(620, wa.Height - 80))),
-            MinimumSize = new Size(1040, 580),
+            Size = new Size(Math.Min(1540, Math.Max(1240, wa.Width - 30)), Math.Min(920, Math.Max(780, wa.Height - 30))),
+            MinimumSize = new Size(1160, 700),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.Sizable,
             MaximizeBox = true,

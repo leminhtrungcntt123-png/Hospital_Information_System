@@ -71,6 +71,7 @@ public class AppDbContext : DbContext
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<VitalSigns> VitalSigns => Set<VitalSigns>();
     public DbSet<MedicalRecord> MedicalRecords => Set<MedicalRecord>();
+    public DbSet<SurgeryRecord> SurgeryRecords => Set<SurgeryRecord>();
     public DbSet<LabOrder> LabOrders => Set<LabOrder>();
     public DbSet<LabResult> LabResults => Set<LabResult>();
     public DbSet<LabTestParameter> LabTestParameters => Set<LabTestParameter>();

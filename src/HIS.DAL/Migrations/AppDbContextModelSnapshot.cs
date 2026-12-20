@@ -1900,9 +1900,29 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("doctor_id");
 
+                    b.Property<string>("EmergencyIntervention")
+                        .HasColumnType("text")
+                        .HasColumnName("emergency_intervention");
+
+                    b.Property<string>("EmergencyOutcome")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("emergency_outcome");
+
+                    b.Property<string>("EmergencyTriageLevel")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("emergency_triage_level");
+
                     b.Property<DateOnly?>("FollowUpDate")
                         .HasColumnType("date")
                         .HasColumnName("follow_up_date");
+
+                    b.Property<bool>("IsEmergency")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_emergency");
 
                     b.Property<string>("PrimaryDiagnosisCode")
                         .HasMaxLength(20)
@@ -2658,6 +2678,96 @@ namespace HIS.DAL.Migrations
                             Code = "IMAGING",
                             Name = "Chẩn đoán hình ảnh"
                         });
+                });
+
+            modelBuilder.Entity("HIS.Domain.SurgeryRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AnesthesiaMethod")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("anesthesia_method");
+
+                    b.Property<string>("Complications")
+                        .HasColumnType("text")
+                        .HasColumnName("complications");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("MedicalRecordId")
+                        .HasColumnType("integer")
+                        .HasColumnName("medical_record_id");
+
+                    b.Property<string>("OperativeFindings")
+                        .HasColumnType("text")
+                        .HasColumnName("operative_findings");
+
+                    b.Property<string>("ProcedureName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("procedure_name");
+
+                    b.Property<string>("RecoveryNotes")
+                        .HasColumnType("text")
+                        .HasColumnName("recovery_notes");
+
+                    b.Property<string>("RecoveryRoom")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("recovery_room");
+
+                    b.Property<string>("RecoveryStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasDefaultValue("Đang hồi tỉnh")
+                        .HasColumnName("recovery_status");
+
+                    b.Property<int>("SurgeonId")
+                        .HasColumnType("integer")
+                        .HasColumnName("surgeon_id");
+
+                    b.Property<DateTime?>("SurgeryEndTime")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("surgery_end_time");
+
+                    b.Property<DateTime>("SurgeryStartTime")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("surgery_start_time");
+
+                    b.Property<string>("SurgeryType")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("surgery_type");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("Id")
+                        .HasName("pk_surgery_records");
+
+                    b.HasIndex("MedicalRecordId")
+                        .HasDatabaseName("idx_surgery_records_medical_record");
+
+                    b.HasIndex("SurgeonId")
+                        .HasDatabaseName("ix_surgery_records_surgeon_id");
+
+                    b.ToTable("surgery_records", (string)null);
                 });
 
             modelBuilder.Entity("HIS.Domain.VitalSigns", b =>
@@ -3523,6 +3633,27 @@ namespace HIS.DAL.Migrations
                     b.Navigation("ServiceType");
                 });
 
+            modelBuilder.Entity("HIS.Domain.SurgeryRecord", b =>
+                {
+                    b.HasOne("HIS.Domain.MedicalRecord", "MedicalRecord")
+                        .WithMany("SurgeryRecords")
+                        .HasForeignKey("MedicalRecordId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_surgery_records_medical_records_medical_record_id");
+
+                    b.HasOne("HIS.Domain.Doctor", "Surgeon")
+                        .WithMany()
+                        .HasForeignKey("SurgeonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_surgery_records_doctors_surgeon_id");
+
+                    b.Navigation("MedicalRecord");
+
+                    b.Navigation("Surgeon");
+                });
+
             modelBuilder.Entity("HIS.Domain.VitalSigns", b =>
                 {
                     b.HasOne("HIS.Domain.Appointment", "Appointment")
@@ -3720,6 +3851,8 @@ namespace HIS.DAL.Migrations
                     b.Navigation("LabOrders");
 
                     b.Navigation("Prescriptions");
+
+                    b.Navigation("SurgeryRecords");
                 });
 
             modelBuilder.Entity("HIS.Domain.Medication", b =>
