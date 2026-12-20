@@ -88,7 +88,7 @@ public sealed class InpatientAdmissionPage : UserControl
             BackColor = ThemeColors.ContentBackground
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         // 1. Header
@@ -148,6 +148,7 @@ public sealed class InpatientAdmissionPage : UserControl
                 Dock = DockStyle.Fill,
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                UseMnemonic = false,
                 Cursor = Cursors.Hand,
                 Margin = new Padding(i == 0 ? 0 : 6, 0, 0, 0)
             };

@@ -257,6 +257,20 @@ public partial class MainForm
         }
     }
 
+    public void OpenInpatientTreatmentForAdmission(int admissionId)
+    {
+        if (admissionId <= 0) return;
+
+        bool navigated = SelectNavByKey("doc-inpatient")
+            || SelectNavByKey("nurse-inpatient-treatment")
+            || SelectNavByKey("dept-inpatient-treatment");
+
+        if (navigated && _currentPage is InpatientTreatmentPage treatmentPage)
+        {
+            _ = treatmentPage.SelectAdmissionAsync(admissionId);
+        }
+    }
+
     private bool SelectNavByKey(string key)
     {
         EnsureAdminClassicShell();
@@ -429,14 +443,18 @@ public partial class MainForm
         _currentPageScope = nextScope;
         if (prevScope != null)
         {
-            try
+            _ = Task.Run(async () =>
             {
-                prevScope.Dispose();
-            }
-            catch
-            {
-                // Ignore if an in-flight async EF/Npgsql read on the previous page has not drained yet.
-            }
+                try
+                {
+                    await Task.Delay(3000);
+                    prevScope.Dispose();
+                }
+                catch
+                {
+                    // Ignore if already disposed or an in-flight read finished late.
+                }
+            });
         }
     }
 

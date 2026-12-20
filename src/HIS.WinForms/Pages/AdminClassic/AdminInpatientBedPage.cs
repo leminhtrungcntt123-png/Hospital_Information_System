@@ -71,7 +71,7 @@ public sealed class AdminInpatientBedPage : UserControl
             BackColor = ThemeColors.ContentBackground
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var header = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(12, 8, 12, 8) };
@@ -82,13 +82,15 @@ public sealed class AdminInpatientBedPage : UserControl
             Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
             ForeColor = ThemeColors.DarkBlue,
             AutoSize = true,
-            Location = new Point(12, 10)
+            UseMnemonic = false,
+            Location = new Point(12, 11)
         });
         root.Controls.Add(header, 0, 0);
 
-        var tabBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 6, 0, 4) };
+        var tabBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 6, 0, 4), Margin = new Padding(0) };
         tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        tabBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         string[] titles = ["1. Danh mục & Đơn giá Giường bệnh", "2. Định mức Tạm ứng theo Khoa"];
         for (int i = 0; i < 2; i++)
@@ -100,6 +102,7 @@ public sealed class AdminInpatientBedPage : UserControl
                 Dock = DockStyle.Fill,
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                UseMnemonic = false,
                 Cursor = Cursors.Hand,
                 Margin = new Padding(i == 0 ? 0 : 6, 0, 0, 0)
             };
@@ -130,12 +133,14 @@ public sealed class AdminInpatientBedPage : UserControl
         panel.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, panel.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 148));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
 
         var filterBar = new FlowLayoutPanel { Dock = DockStyle.Fill };
-        _cboFilterDept = new ComboBox { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboFilterDept = new ComboBox { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboFilterDept.Items.Add(new DeptItem(null, "-- Tất cả khoa --"));
+        _cboFilterDept.SelectedIndex = 0;
         _cboFilterDept.SelectedIndexChanged += async (_, _) =>
         {
             if (!_suppressReload) await LoadBedsAsync();
@@ -166,6 +171,9 @@ public sealed class AdminInpatientBedPage : UserControl
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 105));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
         _cboNewDept = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         _txtRoom = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "VD: P201" };
@@ -175,10 +183,10 @@ public sealed class AdminInpatientBedPage : UserControl
         _cboBedStatus.Items.AddRange(["Trống (Available)", "Đang bảo trì (Maintenance)"]);
         _cboBedStatus.SelectedIndex = 0;
 
-        _btnCreateBed = CreateClassicButton("+ Thêm giường mới", true, 155, 30);
+        _btnCreateBed = CreateClassicButton("+ Thêm giường mới", true, 168, 32);
         _btnCreateBed.Click += async (_, _) => await CreateBedAsync();
 
-        _btnUpdateBed = CreateClassicButton("Lưu sửa giường đang chọn", false, 185, 30);
+        _btnUpdateBed = CreateClassicButton("Lưu sửa giường đang chọn", false, 230, 32);
         _btnUpdateBed.Enabled = false;
         _btnUpdateBed.Click += async (_, _) => await UpdateSelectedBedAsync();
 
@@ -194,7 +202,7 @@ public sealed class AdminInpatientBedPage : UserControl
         form.Controls.Add(new Label { Text = "Trạng thái:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 2, 1);
         form.Controls.Add(_cboBedStatus, 3, 1);
 
-        var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill };
+        var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0, 4, 0, 0) };
         btnBar.Controls.AddRange([_btnCreateBed, _btnUpdateBed]);
         form.Controls.Add(btnBar, 1, 2);
         form.SetColumnSpan(btnBar, 5);
@@ -259,34 +267,44 @@ public sealed class AdminInpatientBedPage : UserControl
     private async Task InitializeAsync()
     {
         if (_inpatientService is null) return;
+        await LoadDepartmentsDropdownAsync();
+        await LoadBedsAsync();
+        await LoadQuotasAsync();
+    }
+
+    private async Task LoadDepartmentsDropdownAsync()
+    {
+        if (_inpatientService is null) return;
         await _dbGate.WaitAsync();
         try
         {
             _suppressReload = true;
+            var depts = _departmentService != null
+                ? (await _departmentService.GetDepartmentsAsync()).ToList()
+                : new List<DepartmentListItemDto>();
+
             _cboFilterDept.Items.Clear();
-            _cboFilterDept.Items.Add(new DeptItem(null, "Tất cả khoa"));
+            _cboFilterDept.Items.Add(new DeptItem(null, "-- Tất cả khoa --"));
             _cboNewDept.Items.Clear();
 
-            if (_departmentService != null)
+            foreach (var d in depts)
             {
-                var depts = await _departmentService.GetDepartmentsAsync();
-                foreach (var d in depts)
-                {
-                    _cboFilterDept.Items.Add(new DeptItem(d.Id, d.Name));
-                    _cboNewDept.Items.Add(new DeptItem(d.Id, d.Name));
-                }
+                _cboFilterDept.Items.Add(new DeptItem(d.Id, d.Name));
+                _cboNewDept.Items.Add(new DeptItem(d.Id, d.Name));
             }
-            _cboFilterDept.SelectedIndex = 0;
+
+            if (_cboFilterDept.Items.Count > 0) _cboFilterDept.SelectedIndex = 0;
             if (_cboNewDept.Items.Count > 0) _cboNewDept.SelectedIndex = 0;
-            _suppressReload = false;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Không thể tải danh sách khoa: {ex.Message}", "Lỗi dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
+            _suppressReload = false;
             _dbGate.Release();
         }
-
-        await LoadBedsAsync();
-        await LoadQuotasAsync();
     }
 
     private async Task LoadBedsAsync()
@@ -295,7 +313,7 @@ public sealed class AdminInpatientBedPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            var deptId = (_cboFilterDept.SelectedItem as DeptItem)?.Id;
+            int? deptId = (_cboFilterDept.SelectedItem as DeptItem)?.Id;
             _beds = (await _inpatientService.GetBedsAsync(deptId)).ToList();
             _gridBeds.DataSource = _beds.Select(b => new
             {
@@ -335,6 +353,14 @@ public sealed class AdminInpatientBedPage : UserControl
         if (bed is null) return;
 
         _selectedBedId = bed.Id;
+        for (int i = 0; i < _cboNewDept.Items.Count; i++)
+        {
+            if (_cboNewDept.Items[i] is DeptItem item && item.Id == bed.DepartmentId)
+            {
+                _cboNewDept.SelectedIndex = i;
+                break;
+            }
+        }
         _txtRoom.Text = bed.RoomNumber;
         _txtBedCode.Text = bed.BedCode;
         _numDailyRate.Value = Math.Clamp(bed.DailyRate, _numDailyRate.Minimum, _numDailyRate.Maximum);
@@ -416,15 +442,22 @@ public sealed class AdminInpatientBedPage : UserControl
 
     private void PopulateQuotaEditor()
     {
-        if (_gridQuotas.CurrentRow?.Cells["DepartmentId"]?.Value is not int deptId)
+        DepartmentDepositQuotaDto? q = null;
+        if (_gridQuotas.CurrentRow?.Cells["DepartmentId"]?.Value is int deptId)
+        {
+            q = _quotas.FirstOrDefault(x => x.DepartmentId == deptId);
+        }
+        else if (_quotas.Count > 0)
+        {
+            q = _quotas[0];
+        }
+
+        if (q is null)
         {
             _selectedQuotaDeptId = null;
             _btnSaveQuota.Enabled = false;
             return;
         }
-
-        var q = _quotas.FirstOrDefault(x => x.DepartmentId == deptId);
-        if (q is null) return;
 
         _selectedQuotaDeptId = q.DepartmentId;
         _lblQuotaDept.Text = q.DepartmentName;
@@ -466,6 +499,15 @@ public sealed class AdminInpatientBedPage : UserControl
             _tabButtons[i].ForeColor = active ? Color.White : ThemeColors.DarkBlue;
             _tabButtons[i].FlatAppearance.BorderColor = active ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;
         }
+
+        if (idx == 1)
+        {
+            if (_gridQuotas.Rows.Count > 0 && _gridQuotas.CurrentRow is null)
+            {
+                _gridQuotas.Rows[0].Selected = true;
+            }
+            PopulateQuotaEditor();
+        }
     }
 
     private static Button CreateClassicButton(string text, bool primary, int width, int height)
@@ -479,6 +521,7 @@ public sealed class AdminInpatientBedPage : UserControl
             BackColor = primary ? ThemeColors.PrimaryBlue : Color.White,
             ForeColor = primary ? Color.White : ThemeColors.DarkBlue,
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            UseMnemonic = false,
             Cursor = Cursors.Hand
         };
         btn.FlatAppearance.BorderColor = primary ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;

@@ -60,7 +60,7 @@ public sealed class InpatientBedMapPage : UserControl
             BackColor = ThemeColors.ContentBackground
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 98));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -82,6 +82,7 @@ public sealed class InpatientBedMapPage : UserControl
             Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
             ForeColor = ThemeColors.MutedText,
             AutoSize = true,
+            UseMnemonic = false,
             Anchor = AnchorStyles.Top | AnchorStyles.Right
         };
         header.Resize += (_, _) => _lblStatus.Location = new Point(header.ClientSize.Width - _lblStatus.Width - 14, 15);
@@ -273,14 +274,23 @@ public sealed class InpatientBedMapPage : UserControl
     private void UpdateOpenButtonState()
     {
         var admId = _gridBeds.CurrentRow?.Cells["CurrentAdmissionId"]?.Value as int?;
-        _btnOpenRecord.Enabled = admId.HasValue && admId.Value > 0 && _onOpenAdmission != null;
+        _btnOpenRecord.Enabled = admId.HasValue && admId.Value > 0;
     }
 
     private void OpenSelectedBedAdmission()
     {
         if (_gridBeds.CurrentRow?.Cells["CurrentAdmissionId"]?.Value is int admId && admId > 0)
         {
-            _onOpenAdmission?.Invoke(admId);
+            if (_onOpenAdmission != null)
+            {
+                _onOpenAdmission.Invoke(admId);
+                return;
+            }
+
+            if (FindForm() is MainForm mainForm)
+            {
+                mainForm.OpenInpatientTreatmentForAdmission(admId);
+            }
         }
     }
 
@@ -311,7 +321,7 @@ public sealed class InpatientBedMapPage : UserControl
         valueLabel = new Label
         {
             Text = "0",
-            Font = new Font("Segoe UI", 18f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 16f, FontStyle.Bold),
             ForeColor = accent,
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft

@@ -245,7 +245,7 @@ public sealed class InpatientTreatmentPage : UserControl
             RowCount = 3,
             Padding = new Padding(0, 2, 0, 4)
         };
-        filterTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
+        filterTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88));
         filterTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         filterTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
         filterTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
@@ -314,8 +314,8 @@ public sealed class InpatientTreatmentPage : UserControl
             RowCount = 3,
             BackColor = ThemeColors.ContentBackground
         };
-        rightRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
-        rightRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        rightRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+        rightRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         rightRoot.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         // 1. Fixed Patient Context Banner
@@ -376,6 +376,7 @@ public sealed class InpatientTreatmentPage : UserControl
                 Dock = DockStyle.Fill,
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                UseMnemonic = false,
                 Cursor = Cursors.Hand,
                 Margin = new Padding(i == 0 ? 0 : 4, 0, 0, 0)
             };
@@ -424,9 +425,9 @@ public sealed class InpatientTreatmentPage : UserControl
             RowCount = 9,
             Padding = new Padding(2)
         };
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 125));
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
         // Row 0: Locked Doctor + ExamDateTime (dd/MM/yyyy HH:mm)
@@ -498,14 +499,14 @@ public sealed class InpatientTreatmentPage : UserControl
         form.SetColumnSpan(_txtProgressNotes, 3);
 
         // Row 5: Medication Quick Picker
-        var medPicker = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Height = 30, Margin = new Padding(0, 4, 0, 2) };
-        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
+        var medPicker = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Height = 32, Margin = new Padding(0, 4, 0, 2) };
+        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
+        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
+        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 152));
 
         _cboMedication = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         _txtMedDosage = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Liều dùng (VD: 1v x 2/ngày)" };
-        var btnAddMed = CreateClassicButton("+ Thêm vào Y lệnh", false, 114, 26);
+        var btnAddMed = CreateClassicButton("+ Thêm vào Y lệnh", false, 148, 28);
         btnAddMed.Dock = DockStyle.Fill;
         btnAddMed.Click += (_, _) => AppendSelectedMedication();
 
