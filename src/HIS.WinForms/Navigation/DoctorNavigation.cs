@@ -1,5 +1,6 @@
 using HIS.BLL.Interfaces;
 using HIS.BLL.Services;
+using HIS.Domain;
 using HIS.WinForms.Pages;
 using HIS.WinForms.Pages.DoctorClassic;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,14 +15,16 @@ public static class DoctorNavigation
 {
     public static IReadOnlyList<AdminNavGroup> BuildGroups(
         UserSession? session,
-        IServiceProvider? serviceProvider)
+        IServiceProvider? serviceProvider,
+        DepartmentType? departmentType = null)
     {
         int actorId = session?.User?.AccountId ?? 0;
+        var effectiveDeptType = departmentType ?? session?.DepartmentType ?? DepartmentType.Clinical;
 
         T? Svc<T>(IServiceProvider? sp) where T : class
             => sp?.GetService<T>() ?? serviceProvider?.GetService<T>();
 
-        if (session?.IsParaclinicalDepartment == true)
+        if (effectiveDeptType == DepartmentType.Paraclinical)
         {
             return new AdminNavGroup[]
             {

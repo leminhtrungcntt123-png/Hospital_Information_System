@@ -1,5 +1,6 @@
 using HIS.BLL.DTOs;
 using HIS.BLL.Security;
+using HIS.Domain;
 
 namespace HIS.WinForms;
 
@@ -25,11 +26,13 @@ public sealed class UserSession
 
     public string RoleName => RolePermissions.GetRoleDisplayName(RoleCode, Username);
 
+    public int? DepartmentId => User?.DepartmentId;
+
     public string? DepartmentName => User?.DepartmentName;
 
-    public bool IsParaclinicalDepartment =>
-        !string.IsNullOrWhiteSpace(DepartmentName) &&
-        DepartmentName.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
+    public DepartmentType? DepartmentType => User?.DepartmentType;
+
+    public bool IsParaclinicalDepartment => DepartmentType == HIS.Domain.DepartmentType.Paraclinical;
 
     public bool IsAdmin => string.Equals(RoleCode, RolePermissions.AdminRole, StringComparison.OrdinalIgnoreCase);
 

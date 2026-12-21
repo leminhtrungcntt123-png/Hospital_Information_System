@@ -732,10 +732,6 @@ public class DoctorService : IDoctorService
             .ToListAsync(cancellationToken);
     }
 
-    private static bool IsParaclinicalDepartmentName(string? name) =>
-        !string.IsNullOrWhiteSpace(name) &&
-        name.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
-
     private async Task<bool> CanManageLabParametersAsync(int actorAccountId, CancellationToken cancellationToken)
     {
         var account = await _context.Accounts
@@ -755,12 +751,12 @@ public class DoctorService : IDoctorService
 
         if (roleCode == Security.RolePermissions.DepartmentHeadRole)
         {
-            var headDeptName = await _context.DepartmentHeads
+            var headDeptType = await _context.DepartmentHeads
                 .AsNoTracking()
                 .Where(dh => dh.AccountId == actorAccountId)
-                .Select(dh => dh.Department.Name)
+                .Select(dh => dh.Department.DepartmentType)
                 .FirstOrDefaultAsync(cancellationToken);
-            return IsParaclinicalDepartmentName(headDeptName);
+            return headDeptType == DepartmentType.Paraclinical;
         }
 
         return false;
@@ -895,8 +891,8 @@ public class DoctorService : IDoctorService
         var roleCode = account.Role.Code.Trim().ToUpperInvariant();
         var isAdmin = roleCode == Security.RolePermissions.AdminRole;
         var performerDeptId = doctor?.DepartmentId ?? deptHead?.DepartmentId;
-        var performerDeptName = doctor?.Department?.Name ?? deptHead?.Department?.Name;
-        var isClsStaff = IsParaclinicalDepartmentName(performerDeptName);
+        var performerDeptType = doctor?.Department?.DepartmentType ?? deptHead?.Department?.DepartmentType;
+        var isClsStaff = performerDeptType == DepartmentType.Paraclinical;
 
         if (!isAdmin && performerDeptId == null)
         {

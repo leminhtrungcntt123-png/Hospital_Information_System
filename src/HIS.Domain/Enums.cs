@@ -153,6 +153,12 @@ public enum RoleId
     Cashier = 6
 }
 
+public enum DepartmentType
+{
+    Clinical,
+    Paraclinical
+}
+
 public enum ServiceTypeId
 {
     Examination = 1,

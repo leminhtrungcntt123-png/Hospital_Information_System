@@ -53,6 +53,18 @@ public class RolePermissionsTests
         Assert.Equal("Thu ngân / Kế toán", RolePermissions.GetRoleDisplayName("CASHIER", "thungan_moi"));
     }
 
+    [Fact]
+    public void AuthResponse_PreservesDepartmentIdAndType_IndependentlyOfName()
+    {
+        var clinical = new HIS.BLL.DTOs.AuthResponse(1, "bs_nam", "DOCTOR", "BS. Nam", "Nội tổng quát", 1, HIS.Domain.DepartmentType.Clinical);
+        var paraclinical = new HIS.BLL.DTOs.AuthResponse(2, "bs_cls", "DOCTOR", "BS. Hà", "Trung tâm Xét nghiệm", 11, HIS.Domain.DepartmentType.Paraclinical);
+
+        Assert.Equal(1, clinical.DepartmentId);
+        Assert.Equal(HIS.Domain.DepartmentType.Clinical, clinical.DepartmentType);
+        Assert.Equal(11, paraclinical.DepartmentId);
+        Assert.Equal(HIS.Domain.DepartmentType.Paraclinical, paraclinical.DepartmentType);
+    }
+
     [Theory]
     [InlineData("PATIENT", "Booking", "Patient")]
     [InlineData("ADMIN", "Index", null)]

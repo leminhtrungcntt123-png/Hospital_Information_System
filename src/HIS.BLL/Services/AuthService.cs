@@ -125,10 +125,17 @@ public class AuthService : IAuthService
                 ?? account.DepartmentHead?.FullName
                 ?? account.PatientLinks.FirstOrDefault(link => link.Relationship == PatientRelationship.Self)?.Patient.FullName
                 ?? account.Username;
-            var departmentName = account.Doctor?.Department?.Name
-                ?? account.Nurse?.Department?.Name
-                ?? account.DepartmentHead?.Department?.Name;
-            return Result.Success(new AuthResponse(account.Id, account.Username, account.Role.Code, fullName, departmentName));
+            var department = account.Doctor?.Department
+                ?? account.Nurse?.Department
+                ?? account.DepartmentHead?.Department;
+            return Result.Success(new AuthResponse(
+                account.Id,
+                account.Username,
+                account.Role.Code,
+                fullName,
+                department?.Name,
+                department?.Id,
+                department?.DepartmentType));
         });
     }
 

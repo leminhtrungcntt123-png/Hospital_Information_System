@@ -24,6 +24,7 @@ public sealed class LabParameterConfigPage : UserControl
     private List<AdminServiceRow> _services = [];
     private List<LabTestParameterDto> _parameters = [];
     private int? _editingId;
+    private readonly Controls.UiDbGate _dbGate = new();
 
     public LabParameterConfigPage(
         IDoctorService? doctorService,
@@ -236,7 +237,7 @@ public sealed class LabParameterConfigPage : UserControl
         Controls.Add(root);
     }
 
-    private async Task LoadServicesAsync()
+    private Task LoadServicesAsync() => _dbGate.RunAsync(async () =>
     {
         if (_catalogService == null) return;
         try
@@ -256,9 +257,9 @@ public sealed class LabParameterConfigPage : UserControl
             _lblStatus.Text = $"Lỗi tải danh sách dịch vụ: {ex.Message}";
             _lblStatus.ForeColor = ThemeColors.Danger;
         }
-    }
+    });
 
-    private async Task LoadParametersAsync()
+    private Task LoadParametersAsync() => _dbGate.RunAsync(async () =>
     {
         if (_doctorService == null || _cboService.SelectedValue is not int serviceId) return;
         try
@@ -278,7 +279,7 @@ public sealed class LabParameterConfigPage : UserControl
             _lblStatus.Text = $"Lỗi tải chỉ số: {ex.Message}";
             _lblStatus.ForeColor = ThemeColors.Danger;
         }
-    }
+    });
 
     private void BindSelectedParameter()
     {
@@ -306,7 +307,7 @@ public sealed class LabParameterConfigPage : UserControl
         _txtName.Focus();
     }
 
-    private async Task SaveParameterAsync()
+    private Task SaveParameterAsync() => _dbGate.RunAsync(async () =>
     {
         if (_doctorService == null || _cboService.SelectedValue is not int serviceId) return;
         var res = await _doctorService.SaveLabTestParameterAsync(
@@ -330,9 +331,9 @@ public sealed class LabParameterConfigPage : UserControl
         _lblStatus.ForeColor = ThemeColors.Success;
         await LoadParametersAsync();
         ClearEditor();
-    }
+    });
 
-    private async Task DeleteParameterAsync()
+    private Task DeleteParameterAsync() => _dbGate.RunAsync(async () =>
     {
         if (_doctorService == null || _editingId is null)
         {
@@ -356,5 +357,5 @@ public sealed class LabParameterConfigPage : UserControl
         _lblStatus.ForeColor = ThemeColors.Success;
         ClearEditor();
         await LoadParametersAsync();
-    }
+    });
 }
