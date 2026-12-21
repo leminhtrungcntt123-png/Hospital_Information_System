@@ -101,6 +101,7 @@ public sealed class InpatientAdmissionPage : UserControl
             Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
             ForeColor = ThemeColors.DarkBlue,
             AutoSize = true,
+            UseMnemonic = false,
             Location = new Point(12, 10)
         };
         _lblStatus = new Label
@@ -290,7 +291,7 @@ public sealed class InpatientAdmissionPage : UserControl
         _btnB1CancelOrder = new Button
         {
             Text = "Hủy chờ nhập viện",
-            Width = 140,
+            Width = 160,
             Height = 34,
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.White,

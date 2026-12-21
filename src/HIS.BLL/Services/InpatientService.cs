@@ -982,16 +982,27 @@ public class InpatientService : IInpatientService
 
         var appointments = await _context.Appointments
             .AsNoTracking()
-            .Include(a => a.Patient)
-            .Include(a => a.Department)
-            .Include(a => a.Doctor)
-            .Include(a => a.MedicalRecord)
             .Where(a => a.Reason != null
                         && a.Reason.Contains(AdmitOrderPrefix)
                         && !admittedPatientIds.Contains(a.PatientId)
                         && !a.AppointmentCode.StartsWith("DEP-"))
             .OrderByDescending(a => a.UpdatedAt)
             .Take(100)
+            .Select(a => new
+            {
+                a.Id,
+                a.AppointmentCode,
+                a.PatientId,
+                PatientName = a.Patient.FullName,
+                PatientPhone = a.Patient.PhoneNumber,
+                a.DepartmentId,
+                SourceDeptName = a.Department != null ? a.Department.Name : null,
+                DoctorName = a.Doctor != null ? a.Doctor.FullName : null,
+                a.Reason,
+                a.UpdatedAt,
+                MedDiag = a.MedicalRecord != null ? a.MedicalRecord.PrimaryDiagnosisDesc : null,
+                MedConclusion = a.MedicalRecord != null ? a.MedicalRecord.Conclusion : null
+            })
             .ToListAsync(ct);
 
         var departments = await _context.Departments
@@ -1018,18 +1029,18 @@ public class InpatientService : IInpatientService
 
             var targetDeptName = targetDeptId.HasValue && departments.TryGetValue(targetDeptId.Value, out var dn)
                 ? dn
-                : (a.Department?.Name ?? "—");
+                : (a.SourceDeptName ?? "—");
 
             var diag = !string.IsNullOrWhiteSpace(meta.Diagnosis)
                 ? meta.Diagnosis
-                : a.MedicalRecord?.PrimaryDiagnosisDesc ?? a.MedicalRecord?.Conclusion ?? "Theo dõi nội trú";
+                : a.MedDiag ?? a.MedConclusion ?? "Theo dõi nội trú";
 
             if (!string.IsNullOrWhiteSpace(keyword))
             {
                 var term = keyword.Trim();
                 bool match = a.AppointmentCode.Contains(term, StringComparison.OrdinalIgnoreCase)
-                    || a.Patient.FullName.Contains(term, StringComparison.OrdinalIgnoreCase)
-                    || a.Patient.PhoneNumber.Contains(term, StringComparison.OrdinalIgnoreCase)
+                    || a.PatientName.Contains(term, StringComparison.OrdinalIgnoreCase)
+                    || a.PatientPhone.Contains(term, StringComparison.OrdinalIgnoreCase)
                     || diag.Contains(term, StringComparison.OrdinalIgnoreCase);
                 if (!match) continue;
             }
@@ -1040,15 +1051,15 @@ public class InpatientService : IInpatientService
                 a.AppointmentCode,
                 a.PatientId,
                 a.PatientId.ToString("D8"),
-                a.Patient.FullName,
-                a.Patient.PhoneNumber,
+                a.PatientName,
+                a.PatientPhone,
                 card?.CardNumber,
                 card?.InsurancePlan?.CoveragePct,
                 a.DepartmentId,
-                a.Department?.Name ?? "Ngoại trú",
+                a.SourceDeptName ?? "Ngoại trú",
                 targetDeptId,
                 targetDeptName,
-                !string.IsNullOrWhiteSpace(meta.DoctorName) ? meta.DoctorName : (a.Doctor?.FullName ?? "Bác sĩ"),
+                !string.IsNullOrWhiteSpace(meta.DoctorName) ? meta.DoctorName : (a.DoctorName ?? "Bác sĩ"),
                 diag,
                 meta.Note ?? string.Empty,
                 meta.OrderedAt ?? a.UpdatedAt));

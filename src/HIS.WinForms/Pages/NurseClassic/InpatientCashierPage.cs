@@ -52,6 +52,7 @@ public sealed class InpatientCashierPage : UserControl
     private InpatientDepositSummaryDto? _selectedDeposit;
     private InpatientDischargeSettlementItemDto? _selectedSettlement;
     private CashierShiftDto? _currentShift;
+    private bool _suppressSelection;
 
     public InpatientCashierPage(
         IInpatientService? inpatientService = null,
@@ -94,6 +95,7 @@ public sealed class InpatientCashierPage : UserControl
             Font = new Font("Segoe UI", 12f, FontStyle.Bold),
             ForeColor = ThemeColors.DarkBlue,
             AutoSize = true,
+            UseMnemonic = false,
             Location = new Point(12, 6)
         };
         _lblShiftBanner = new Label
@@ -418,9 +420,16 @@ public sealed class InpatientCashierPage : UserControl
 
     private async Task RefreshAllAsync()
     {
-        await CheckShiftAsync();
-        await LoadDepositsAsync();
-        await LoadSettlementsAsync();
+        try
+        {
+            await CheckShiftAsync();
+            await LoadDepositsAsync();
+            await LoadSettlementsAsync();
+        }
+        catch (Exception ex)
+        {
+            _lblStatus.Text = $"Lỗi tải dữ liệu: {ex.Message}";
+        }
     }
 
     private async Task CheckShiftAsync()
@@ -477,6 +486,7 @@ public sealed class InpatientCashierPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
+            _suppressSelection = true;
             _depositList = (await _inpatientService.GetInpatientDepositListAsync(_txtT1Search.Text)).ToList();
             _gridDeposits.DataSource = _depositList.Select(d => new
             {
@@ -505,6 +515,7 @@ public sealed class InpatientCashierPage : UserControl
         }
         finally
         {
+            _suppressSelection = false;
             _dbGate.Release();
         }
 
@@ -513,10 +524,13 @@ public sealed class InpatientCashierPage : UserControl
 
     private async Task OnDepositRowSelectedAsync()
     {
-        if (_inpatientService is null || _gridDeposits.CurrentRow?.Cells["AdmissionId"]?.Value is not int admId)
+        if (_suppressSelection || _inpatientService is null || _gridDeposits.CurrentRow?.Cells["AdmissionId"]?.Value is not int admId)
         {
-            _selectedDeposit = null;
-            _btnCollectDeposit.Enabled = false;
+            if (!_suppressSelection)
+            {
+                _selectedDeposit = null;
+                _btnCollectDeposit.Enabled = false;
+            }
             return;
         }
 
@@ -529,7 +543,8 @@ public sealed class InpatientCashierPage : UserControl
             $"Định mức gợi ý: {d.SuggestedDeposit:N0} đ  |  Đã tạm ứng: {d.TotalDeposited:N0} đ  |  {d.DepositStatus}";
 
         var remaining = Math.Max(0m, d.SuggestedDeposit - d.TotalDeposited);
-        _numDepositAmount.Value = remaining > 0 ? remaining : d.SuggestedDeposit;
+        var suggested = remaining > 0 ? remaining : d.SuggestedDeposit;
+        _numDepositAmount.Value = Math.Clamp(suggested, _numDepositAmount.Minimum, _numDepositAmount.Maximum);
         _btnCollectDeposit.Enabled = true;
 
         await _dbGate.WaitAsync();
