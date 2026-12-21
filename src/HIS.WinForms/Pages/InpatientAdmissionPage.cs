@@ -477,11 +477,21 @@ public sealed class InpatientAdmissionPage : UserControl
 
     private async Task RefreshAllAsync()
     {
-        await LoadPendingOrdersAsync();
-        await LoadUnadmittedPatientsAsync();
-        await LoadDepartmentBedsAndDoctorsAsync(_cboB1Dept, _cboB1Bed, _cboB1Doctor);
-        await LoadDepartmentBedsAndDoctorsAsync(_cboB2Dept, _cboB2Bed, _cboB2Doctor);
-        _lblStatus.Text = $"Chờ ngoại trú: {_pendingOrders.Count} | BN chưa nằm viện: {_unadmittedPatients.Count} — {DateTime.Now:HH:mm:ss}";
+        try
+        {
+            await LoadPendingOrdersAsync();
+            await LoadDepartmentBedsAndDoctorsAsync(_cboB1Dept, _cboB1Bed, _cboB1Doctor);
+            await LoadDepartmentBedsAndDoctorsAsync(_cboB2Dept, _cboB2Bed, _cboB2Doctor);
+            if (_tabPanels[1].Visible)
+            {
+                await LoadUnadmittedPatientsAsync();
+            }
+            _lblStatus.Text = $"Chờ ngoại trú: {_pendingOrders.Count} | BN chưa nằm viện: {_unadmittedPatients.Count} — {DateTime.Now:HH:mm:ss}";
+        }
+        catch (Exception ex)
+        {
+            _lblStatus.Text = $"Lỗi tải dữ liệu: {ex.Message}";
+        }
     }
 
     private async Task LoadPendingOrdersAsync()
@@ -797,6 +807,11 @@ public sealed class InpatientAdmissionPage : UserControl
             _tabButtons[i].BackColor = active ? ThemeColors.PrimaryBlue : Color.White;
             _tabButtons[i].ForeColor = active ? Color.White : ThemeColors.DarkBlue;
             _tabButtons[i].FlatAppearance.BorderColor = active ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;
+        }
+
+        if (idx == 1 && _unadmittedPatients.Count == 0 && IsHandleCreated)
+        {
+            _ = LoadUnadmittedPatientsAsync();
         }
     }
 

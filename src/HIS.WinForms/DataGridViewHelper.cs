@@ -206,6 +206,7 @@ public static class DataGridViewHelper
     public static void ApplySmartColumnSizing(DataGridView grid)
     {
         if (grid.IsDisposed || grid.Disposing || grid.Columns.Count == 0) return;
+        if (grid.AutoSizeColumnsMode == DataGridViewAutoSizeColumnsMode.None) return;
 
         _customSpecs.TryGetValue(grid, out var specs);
         var headerFont = grid.ColumnHeadersDefaultCellStyle?.Font ?? UiHelper.BodyBoldFont;

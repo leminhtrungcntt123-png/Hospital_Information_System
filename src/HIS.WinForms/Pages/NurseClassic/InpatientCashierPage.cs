@@ -424,7 +424,10 @@ public sealed class InpatientCashierPage : UserControl
         {
             await CheckShiftAsync();
             await LoadDepositsAsync();
-            await LoadSettlementsAsync();
+            if (_tabPanels[1].Visible)
+            {
+                await LoadSettlementsAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -735,6 +738,11 @@ public sealed class InpatientCashierPage : UserControl
             _tabButtons[i].BackColor = active ? ThemeColors.PrimaryBlue : Color.White;
             _tabButtons[i].ForeColor = active ? Color.White : ThemeColors.DarkBlue;
             _tabButtons[i].FlatAppearance.BorderColor = active ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;
+        }
+
+        if (idx == 1 && IsHandleCreated)
+        {
+            _ = LoadSettlementsAsync();
         }
     }
 
