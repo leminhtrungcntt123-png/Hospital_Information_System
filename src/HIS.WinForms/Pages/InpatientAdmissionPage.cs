@@ -233,6 +233,7 @@ public sealed class InpatientAdmissionPage : UserControl
         _gridPendingOrders.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _gridPendingOrders.ScrollBars = ScrollBars.Both;
         _gridPendingOrders.SelectionChanged += async (_, _) => await OnPendingOrderSelectedAsync();
+        _gridPendingOrders.CellClick += async (_, _) => await OnPendingOrderSelectedAsync();
         leftLayout.Controls.Add(_gridPendingOrders, 0, 2);
 
         leftCard.Controls.Add(leftLayout);
@@ -363,6 +364,7 @@ public sealed class InpatientAdmissionPage : UserControl
         _gridUnadmitted.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _gridUnadmitted.ScrollBars = ScrollBars.Both;
         _gridUnadmitted.SelectionChanged += (_, _) => OnUnadmittedPatientSelected();
+        _gridUnadmitted.CellClick += (_, _) => OnUnadmittedPatientSelected();
         leftLayout.Controls.Add(_gridUnadmitted, 0, 2);
 
         leftCard.Controls.Add(leftLayout);
@@ -528,6 +530,12 @@ public sealed class InpatientAdmissionPage : UserControl
                 ("ChanDoan", "Chẩn đoán sơ bộ", 170, DataGridViewContentAlignment.MiddleLeft),
                 ("ThoiGian", "Giờ chỉ định", 95, DataGridViewContentAlignment.MiddleCenter));
             if (_gridPendingOrders.Columns["AppointmentId"] is { } apptCol) apptCol.Visible = false;
+            if (_gridPendingOrders.Rows.Count > 0 && _gridPendingOrders.Columns["MaKham"] != null)
+            {
+                _gridPendingOrders.ClearSelection();
+                _gridPendingOrders.CurrentCell = _gridPendingOrders.Rows[0].Cells["MaKham"];
+                _gridPendingOrders.Rows[0].Selected = true;
+            }
         }
         finally
         {
@@ -606,6 +614,12 @@ public sealed class InpatientAdmissionPage : UserControl
                 ("CCCD", "CCCD", 115, DataGridViewContentAlignment.MiddleCenter),
                 ("BHYT", "Đối tượng", 95, DataGridViewContentAlignment.MiddleCenter));
             if (_gridUnadmitted.Columns["PatientId"] is { } patCol) patCol.Visible = false;
+            if (_gridUnadmitted.Rows.Count > 0 && _gridUnadmitted.Columns["MaBN"] != null)
+            {
+                _gridUnadmitted.ClearSelection();
+                _gridUnadmitted.CurrentCell = _gridUnadmitted.Rows[0].Cells["MaBN"];
+                _gridUnadmitted.Rows[0].Selected = true;
+            }
         }
         finally
         {

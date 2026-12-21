@@ -227,6 +227,7 @@ public sealed class InpatientCashierPage : UserControl
         _gridDeposits.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _gridDeposits.ScrollBars = ScrollBars.Both;
         _gridDeposits.SelectionChanged += async (_, _) => await OnDepositRowSelectedAsync();
+        _gridDeposits.CellClick += async (_, _) => await OnDepositRowSelectedAsync();
         leftLayout.Controls.Add(_gridDeposits, 0, 2);
 
         leftCard.Controls.Add(leftLayout);
@@ -237,12 +238,19 @@ public sealed class InpatientCashierPage : UserControl
         rightCard.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, rightCard.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
 
         var rightLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 278));
+        rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 318));
         rightLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var form = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7 };
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
         var infoBox = new Panel { Dock = DockStyle.Fill, Height = 64, BackColor = ThemeColors.SoftBlueSurface, Padding = new Padding(8) };
         infoBox.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, infoBox.ClientRectangle, ThemeColors.GridBorder, ButtonBorderStyle.Solid);
@@ -357,6 +365,7 @@ public sealed class InpatientCashierPage : UserControl
         _gridSettlements.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _gridSettlements.ScrollBars = ScrollBars.Both;
         _gridSettlements.SelectionChanged += (_, _) => OnSettlementRowSelected();
+        _gridSettlements.CellClick += (_, _) => OnSettlementRowSelected();
         leftLayout.Controls.Add(_gridSettlements, 0, 2);
 
         leftCard.Controls.Add(leftLayout);
@@ -515,6 +524,12 @@ public sealed class InpatientCashierPage : UserControl
                 ("DaTamUng", "Đã tạm ứng", 110, DataGridViewContentAlignment.MiddleRight),
                 ("TrangThai", "Trạng thái", 150, DataGridViewContentAlignment.MiddleCenter));
             if (_gridDeposits.Columns["AdmissionId"] is { } depIdCol) depIdCol.Visible = false;
+            if (_gridDeposits.Rows.Count > 0 && _gridDeposits.Columns["MaNT"] != null)
+            {
+                _gridDeposits.ClearSelection();
+                _gridDeposits.CurrentCell = _gridDeposits.Rows[0].Cells["MaNT"];
+                _gridDeposits.Rows[0].Selected = true;
+            }
         }
         finally
         {
@@ -641,6 +656,12 @@ public sealed class InpatientCashierPage : UserControl
                 ("ConLai", "Quyết toán", 145, DataGridViewContentAlignment.MiddleRight),
                 ("TrangThai", "Trạng thái", 110, DataGridViewContentAlignment.MiddleCenter));
             if (_gridSettlements.Columns["AdmissionId"] is { } setIdCol) setIdCol.Visible = false;
+            if (_gridSettlements.Rows.Count > 0 && _gridSettlements.Columns["MaNT"] != null)
+            {
+                _gridSettlements.ClearSelection();
+                _gridSettlements.CurrentCell = _gridSettlements.Rows[0].Cells["MaNT"];
+                _gridSettlements.Rows[0].Selected = true;
+            }
         }
         finally
         {
