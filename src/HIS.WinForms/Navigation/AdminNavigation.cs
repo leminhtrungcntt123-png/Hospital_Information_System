@@ -1,4 +1,5 @@
 using System.Windows.Forms;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.BLL.Services;
 using HIS.WinForms.Pages;
@@ -47,7 +48,8 @@ public static class AdminNavigation
                     var svc = Svc<IDepartmentService>(sp);
                     return svc != null ? new DepartmentPage(svc) : new PlaceholderPage("Khoa chuyên môn", "Dịch vụ IDepartmentService chưa được đăng ký.");
                 }, AppIcons.Side_Department),
-                new("rooms", "Quản lý Phòng khám", sp => new RoomManagementPage(Svc<IHospitalCatalogService>(sp), Svc<IDepartmentService>(sp)), AppIcons.Side_Rooms)
+                new("rooms", "Quản lý Phòng khám", sp => new RoomManagementPage(Svc<IHospitalCatalogService>(sp), Svc<IDepartmentService>(sp)), AppIcons.Side_Rooms),
+                new("inpatient-beds", "Giường bệnh & Định mức tạm ứng", sp => new AdminInpatientBedPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp)), AppIcons.Side_Rooms)
             }, AppIcons.Nav_OrgStaff),
             new("catalog", "Danh mục & Tài chính", new AdminNavItem[]
             {

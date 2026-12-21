@@ -138,6 +138,7 @@ public sealed class DepartmentMedicalRecordsPage : UserControl
         _shell.Grid.DataSource = filtered.Select(x => new
         {
             x.RecordId,
+            LoaiHoSo = x.RecordType,
             MaHen = x.AppointmentCode,
             BenhNhan = x.PatientName,
             Tuoi = x.Age,

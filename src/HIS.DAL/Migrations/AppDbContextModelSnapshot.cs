@@ -1130,6 +1130,304 @@ namespace HIS.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HIS.Domain.InpatientAdmission", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AdmissionCode")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("admission_code");
+
+                    b.Property<DateTime>("AdmissionDate")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("admission_date");
+
+                    b.Property<string>("AdmissionReason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("admission_reason");
+
+                    b.Property<int>("AttendingDoctorId")
+                        .HasColumnType("integer")
+                        .HasColumnName("attending_doctor_id");
+
+                    b.Property<int>("BedId")
+                        .HasColumnType("integer")
+                        .HasColumnName("bed_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("DepartmentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("department_id");
+
+                    b.Property<DateTime?>("DischargeDate")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("discharge_date");
+
+                    b.Property<string>("DischargeDiagnosis")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("discharge_diagnosis");
+
+                    b.Property<string>("DischargeSummary")
+                        .HasColumnType("text")
+                        .HasColumnName("discharge_summary");
+
+                    b.Property<string>("InitialDiagnosis")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("initial_diagnosis");
+
+                    b.Property<int>("PatientId")
+                        .HasColumnType("integer")
+                        .HasColumnName("patient_id");
+
+                    b.Property<int?>("SourceAppointmentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("source_appointment_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("Id")
+                        .HasName("pk_inpatient_admissions");
+
+                    b.HasIndex("AdmissionCode")
+                        .IsUnique()
+                        .HasDatabaseName("uq_inpatient_admissions_code");
+
+                    b.HasIndex("AttendingDoctorId")
+                        .HasDatabaseName("ix_inpatient_admissions_attending_doctor_id");
+
+                    b.HasIndex("BedId")
+                        .HasDatabaseName("ix_inpatient_admissions_bed_id");
+
+                    b.HasIndex("PatientId")
+                        .HasDatabaseName("ix_inpatient_admissions_patient_id");
+
+                    b.HasIndex("SourceAppointmentId")
+                        .HasDatabaseName("ix_inpatient_admissions_source_appointment_id");
+
+                    b.HasIndex("DepartmentId", "Status")
+                        .HasDatabaseName("idx_inpatient_admissions_dept_status");
+
+                    b.ToTable("inpatient_admissions", (string)null);
+                });
+
+            modelBuilder.Entity("HIS.Domain.InpatientBed", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("BedCode")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("bed_code");
+
+                    b.Property<decimal>("DailyRate")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("daily_rate");
+
+                    b.Property<int>("DepartmentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("department_id");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("RoomNumber")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("room_number");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id")
+                        .HasName("pk_inpatient_beds");
+
+                    b.HasIndex("DepartmentId", "BedCode")
+                        .IsUnique()
+                        .HasDatabaseName("uq_inpatient_beds_dept_code");
+
+                    b.ToTable("inpatient_beds", (string)null);
+                });
+
+            modelBuilder.Entity("HIS.Domain.InpatientRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AdmissionId")
+                        .HasColumnType("integer")
+                        .HasColumnName("admission_id");
+
+                    b.Property<string>("ClinicalExamination")
+                        .HasColumnType("text")
+                        .HasColumnName("clinical_examination");
+
+                    b.Property<int>("DoctorId")
+                        .HasColumnType("integer")
+                        .HasColumnName("doctor_id");
+
+                    b.Property<DateTime>("ExamDateTime")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("exam_date_time");
+
+                    b.Property<string>("PrimaryDiagnosisCode")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("primary_diagnosis_code");
+
+                    b.Property<string>("PrimaryDiagnosisDesc")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("primary_diagnosis_desc");
+
+                    b.Property<string>("ProgressNotes")
+                        .HasColumnType("text")
+                        .HasColumnName("progress_notes");
+
+                    b.Property<DateTime>("RecordedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("recorded_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("Symptoms")
+                        .HasColumnType("text")
+                        .HasColumnName("symptoms");
+
+                    b.Property<string>("TreatmentPlan")
+                        .HasColumnType("text")
+                        .HasColumnName("treatment_plan");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("Id")
+                        .HasName("pk_inpatient_records");
+
+                    b.HasIndex("DoctorId")
+                        .HasDatabaseName("ix_inpatient_records_doctor_id");
+
+                    b.HasIndex("AdmissionId", "ExamDateTime")
+                        .HasDatabaseName("idx_inpatient_records_admission_exam");
+
+                    b.ToTable("inpatient_records", (string)null);
+                });
+
+            modelBuilder.Entity("HIS.Domain.InpatientVitalSign", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AdmissionId")
+                        .HasColumnType("integer")
+                        .HasColumnName("admission_id");
+
+                    b.Property<int?>("DiastolicBp")
+                        .HasColumnType("integer")
+                        .HasColumnName("diastolic_bp");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("notes");
+
+                    b.Property<int?>("Pulse")
+                        .HasColumnType("integer")
+                        .HasColumnName("pulse");
+
+                    b.Property<DateTime>("RecordedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("recorded_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("RecordedByNurseId")
+                        .HasColumnType("integer")
+                        .HasColumnName("recorded_by_nurse_id");
+
+                    b.Property<int?>("RespiratoryRate")
+                        .HasColumnType("integer")
+                        .HasColumnName("respiratory_rate");
+
+                    b.Property<int?>("Spo2")
+                        .HasColumnType("integer")
+                        .HasColumnName("spo2");
+
+                    b.Property<int?>("SystolicBp")
+                        .HasColumnType("integer")
+                        .HasColumnName("systolic_bp");
+
+                    b.Property<decimal?>("Temperature")
+                        .HasPrecision(4, 1)
+                        .HasColumnType("numeric(4,1)")
+                        .HasColumnName("temperature");
+
+                    b.Property<decimal?>("Weight")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("weight");
+
+                    b.HasKey("Id")
+                        .HasName("pk_inpatient_vital_signs");
+
+                    b.HasIndex("RecordedByNurseId")
+                        .HasDatabaseName("ix_inpatient_vital_signs_recorded_by_nurse_id");
+
+                    b.HasIndex("AdmissionId", "RecordedAt")
+                        .HasDatabaseName("idx_inpatient_vitals_admission_time");
+
+                    b.ToTable("inpatient_vital_signs", (string)null);
+                });
+
             modelBuilder.Entity("HIS.Domain.InsuranceCard", b =>
                 {
                     b.Property<int>("Id")
@@ -1602,9 +1900,29 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("doctor_id");
 
+                    b.Property<string>("EmergencyIntervention")
+                        .HasColumnType("text")
+                        .HasColumnName("emergency_intervention");
+
+                    b.Property<string>("EmergencyOutcome")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("emergency_outcome");
+
+                    b.Property<string>("EmergencyTriageLevel")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("emergency_triage_level");
+
                     b.Property<DateOnly?>("FollowUpDate")
                         .HasColumnType("date")
                         .HasColumnName("follow_up_date");
+
+                    b.Property<bool>("IsEmergency")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_emergency");
 
                     b.Property<string>("PrimaryDiagnosisCode")
                         .HasMaxLength(20)
@@ -2368,6 +2686,96 @@ namespace HIS.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HIS.Domain.SurgeryRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AnesthesiaMethod")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("anesthesia_method");
+
+                    b.Property<string>("Complications")
+                        .HasColumnType("text")
+                        .HasColumnName("complications");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<int>("MedicalRecordId")
+                        .HasColumnType("integer")
+                        .HasColumnName("medical_record_id");
+
+                    b.Property<string>("OperativeFindings")
+                        .HasColumnType("text")
+                        .HasColumnName("operative_findings");
+
+                    b.Property<string>("ProcedureName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("procedure_name");
+
+                    b.Property<string>("RecoveryNotes")
+                        .HasColumnType("text")
+                        .HasColumnName("recovery_notes");
+
+                    b.Property<string>("RecoveryRoom")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("recovery_room");
+
+                    b.Property<string>("RecoveryStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasDefaultValue("Đang hồi tỉnh")
+                        .HasColumnName("recovery_status");
+
+                    b.Property<int>("SurgeonId")
+                        .HasColumnType("integer")
+                        .HasColumnName("surgeon_id");
+
+                    b.Property<DateTime?>("SurgeryEndTime")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("surgery_end_time");
+
+                    b.Property<DateTime>("SurgeryStartTime")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("surgery_start_time");
+
+                    b.Property<string>("SurgeryType")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("surgery_type");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("Id")
+                        .HasName("pk_surgery_records");
+
+                    b.HasIndex("MedicalRecordId")
+                        .HasDatabaseName("idx_surgery_records_medical_record");
+
+                    b.HasIndex("SurgeonId")
+                        .HasDatabaseName("ix_surgery_records_surgeon_id");
+
+                    b.ToTable("surgery_records", (string)null);
+                });
+
             modelBuilder.Entity("HIS.Domain.VitalSigns", b =>
                 {
                     b.Property<int>("Id")
@@ -2794,6 +3202,107 @@ namespace HIS.DAL.Migrations
                     b.Navigation("Period");
                 });
 
+            modelBuilder.Entity("HIS.Domain.InpatientAdmission", b =>
+                {
+                    b.HasOne("HIS.Domain.Doctor", "AttendingDoctor")
+                        .WithMany("InpatientAdmissions")
+                        .HasForeignKey("AttendingDoctorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_admissions_doctors_attending_doctor_id");
+
+                    b.HasOne("HIS.Domain.InpatientBed", "Bed")
+                        .WithMany("Admissions")
+                        .HasForeignKey("BedId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_admissions_inpatient_beds_bed_id");
+
+                    b.HasOne("HIS.Domain.Department", "Department")
+                        .WithMany("InpatientAdmissions")
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_admissions_departments_department_id");
+
+                    b.HasOne("HIS.Domain.Patient", "Patient")
+                        .WithMany("InpatientAdmissions")
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_admissions_patients_patient_id");
+
+                    b.HasOne("HIS.Domain.Appointment", "SourceAppointment")
+                        .WithMany()
+                        .HasForeignKey("SourceAppointmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_inpatient_admissions_appointments_source_appointment_id");
+
+                    b.Navigation("AttendingDoctor");
+
+                    b.Navigation("Bed");
+
+                    b.Navigation("Department");
+
+                    b.Navigation("Patient");
+
+                    b.Navigation("SourceAppointment");
+                });
+
+            modelBuilder.Entity("HIS.Domain.InpatientBed", b =>
+                {
+                    b.HasOne("HIS.Domain.Department", "Department")
+                        .WithMany("InpatientBeds")
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_beds_departments_department_id");
+
+                    b.Navigation("Department");
+                });
+
+            modelBuilder.Entity("HIS.Domain.InpatientRecord", b =>
+                {
+                    b.HasOne("HIS.Domain.InpatientAdmission", "Admission")
+                        .WithMany("Records")
+                        .HasForeignKey("AdmissionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_records_inpatient_admissions_admission_id");
+
+                    b.HasOne("HIS.Domain.Doctor", "Doctor")
+                        .WithMany("InpatientRecords")
+                        .HasForeignKey("DoctorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_records_doctors_doctor_id");
+
+                    b.Navigation("Admission");
+
+                    b.Navigation("Doctor");
+                });
+
+            modelBuilder.Entity("HIS.Domain.InpatientVitalSign", b =>
+                {
+                    b.HasOne("HIS.Domain.InpatientAdmission", "Admission")
+                        .WithMany("VitalSigns")
+                        .HasForeignKey("AdmissionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_vital_signs_inpatient_admissions_admission_id");
+
+                    b.HasOne("HIS.Domain.Nurse", "RecordedByNurse")
+                        .WithMany("RecordedInpatientVitalSigns")
+                        .HasForeignKey("RecordedByNurseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_vital_signs_nurses_recorded_by_nurse_id");
+
+                    b.Navigation("Admission");
+
+                    b.Navigation("RecordedByNurse");
+                });
+
             modelBuilder.Entity("HIS.Domain.InsuranceCard", b =>
                 {
                     b.HasOne("HIS.Domain.InsurancePlan", "InsurancePlan")
@@ -3130,6 +3639,27 @@ namespace HIS.DAL.Migrations
                     b.Navigation("ServiceType");
                 });
 
+            modelBuilder.Entity("HIS.Domain.SurgeryRecord", b =>
+                {
+                    b.HasOne("HIS.Domain.MedicalRecord", "MedicalRecord")
+                        .WithMany("SurgeryRecords")
+                        .HasForeignKey("MedicalRecordId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_surgery_records_medical_records_medical_record_id");
+
+                    b.HasOne("HIS.Domain.Doctor", "Surgeon")
+                        .WithMany()
+                        .HasForeignKey("SurgeonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_surgery_records_doctors_surgeon_id");
+
+                    b.Navigation("MedicalRecord");
+
+                    b.Navigation("Surgeon");
+                });
+
             modelBuilder.Entity("HIS.Domain.VitalSigns", b =>
                 {
                     b.HasOne("HIS.Domain.Appointment", "Appointment")
@@ -3238,6 +3768,10 @@ namespace HIS.DAL.Migrations
 
                     b.Navigation("DutyShifts");
 
+                    b.Navigation("InpatientAdmissions");
+
+                    b.Navigation("InpatientBeds");
+
                     b.Navigation("Nurses");
 
                     b.Navigation("Rooms");
@@ -3252,6 +3786,10 @@ namespace HIS.DAL.Migrations
                     b.Navigation("AppointmentSlots");
 
                     b.Navigation("Appointments");
+
+                    b.Navigation("InpatientAdmissions");
+
+                    b.Navigation("InpatientRecords");
 
                     b.Navigation("MedicalRecords");
 
@@ -3269,6 +3807,18 @@ namespace HIS.DAL.Migrations
                     b.Navigation("ReallocatedSchedules");
 
                     b.Navigation("ScheduleExceptions");
+                });
+
+            modelBuilder.Entity("HIS.Domain.InpatientAdmission", b =>
+                {
+                    b.Navigation("Records");
+
+                    b.Navigation("VitalSigns");
+                });
+
+            modelBuilder.Entity("HIS.Domain.InpatientBed", b =>
+                {
+                    b.Navigation("Admissions");
                 });
 
             modelBuilder.Entity("HIS.Domain.InsuranceCard", b =>
@@ -3307,6 +3857,8 @@ namespace HIS.DAL.Migrations
                     b.Navigation("LabOrders");
 
                     b.Navigation("Prescriptions");
+
+                    b.Navigation("SurgeryRecords");
                 });
 
             modelBuilder.Entity("HIS.Domain.Medication", b =>
@@ -3316,6 +3868,8 @@ namespace HIS.DAL.Migrations
 
             modelBuilder.Entity("HIS.Domain.Nurse", b =>
                 {
+                    b.Navigation("RecordedInpatientVitalSigns");
+
                     b.Navigation("RecordedVitalSigns");
                 });
 
@@ -3326,6 +3880,8 @@ namespace HIS.DAL.Migrations
                     b.Navigation("AccountLinks");
 
                     b.Navigation("Appointments");
+
+                    b.Navigation("InpatientAdmissions");
 
                     b.Navigation("InsuranceCards");
 

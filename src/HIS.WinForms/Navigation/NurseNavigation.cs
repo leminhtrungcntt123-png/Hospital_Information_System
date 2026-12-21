@@ -1,5 +1,7 @@
+using HIS.BLL.Interfaces;
 using HIS.BLL.Security;
 using HIS.BLL.Services;
+using HIS.WinForms.Pages;
 using HIS.WinForms.Pages.NurseClassic;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -30,7 +32,8 @@ public static class NurseNavigation
             {
                 new("nurse-cashier-grp", "Thu ngân & Thanh toán", new AdminNavItem[]
                 {
-                    new("nurse-cashier", "Thu ngân & BHYT", sp => new NurseCashierPage(Svc<IBillingService>(sp), Svc<ICashierShiftService>(sp), actorId), AppIcons.Side_Billing)
+                    new("nurse-cashier", "Thu ngân Ngoại trú & BHYT", sp => new NurseCashierPage(Svc<IBillingService>(sp), Svc<ICashierShiftService>(sp), actorId), AppIcons.Side_Billing),
+                    new("nurse-inpatient-cashier", "Thu ngân Nội trú (Tạm ứng & Ra viện)", sp => new InpatientCashierPage(Svc<IInpatientService>(sp), Svc<ICashierShiftService>(sp), actorId), AppIcons.Side_Billing)
                 }, AppIcons.Nav_Overview)
             };
         }
@@ -41,8 +44,14 @@ public static class NurseNavigation
             {
                 new("nurse-dashboard", "Bàn làm việc", sp => new NurseDashboardPage(Svc<INurseDashboardService>(sp), actorId), AppIcons.Side_Dashboard),
                 new("nurse-reception", "Tiếp đón & Gọi số", sp => new NurseReceptionPage(Svc<IReceptionService>(sp), actorId), AppIcons.Side_Appointments),
-                new("nurse-vitals", "Đo sinh hiệu", sp => new NurseVitalSignsPage(Svc<IVitalSignsService>(sp), actorId), AppIcons.Kpi_Patients)
+                new("nurse-vitals", "Đo sinh hiệu ngoại trú", sp => new NurseVitalSignsPage(Svc<IVitalSignsService>(sp), actorId), AppIcons.Kpi_Patients)
             }, AppIcons.Nav_Overview),
+            new("nurse-inpatient-grp", "Điều trị Nội trú", new AdminNavItem[]
+            {
+                new("nurse-inpatient-admit", "Tiếp nhận & Xếp giường", sp => new InpatientAdmissionPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp), actorId), AppIcons.Side_Appointments),
+                new("nurse-inpatient-treatment", "Hồ sơ điều trị & Sinh hiệu NT", sp => new InpatientTreatmentPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp), actorId), AppIcons.Side_AuditLog),
+                new("nurse-bed-map", "Sơ đồ giường bệnh", sp => new InpatientBedMapPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp)), AppIcons.Side_Rooms)
+            }, AppIcons.Nav_Schedule),
             new("nurse-records", "Hồ sơ người khám", new AdminNavItem[]
             {
                 new("nurse-patients", "Người khám trong khoa", sp => new NursePatientsPage(Svc<INurseDashboardService>(sp), Svc<IBillingService>(sp), actorId), AppIcons.Side_Staff)

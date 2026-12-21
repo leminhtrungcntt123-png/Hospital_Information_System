@@ -71,6 +71,7 @@ public class AppDbContext : DbContext
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<VitalSigns> VitalSigns => Set<VitalSigns>();
     public DbSet<MedicalRecord> MedicalRecords => Set<MedicalRecord>();
+    public DbSet<SurgeryRecord> SurgeryRecords => Set<SurgeryRecord>();
     public DbSet<LabOrder> LabOrders => Set<LabOrder>();
     public DbSet<LabResult> LabResults => Set<LabResult>();
     public DbSet<LabTestParameter> LabTestParameters => Set<LabTestParameter>();
@@ -81,6 +82,10 @@ public class AppDbContext : DbContext
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<InvoiceItem> InvoiceItems => Set<InvoiceItem>();
     public DbSet<AccessLog> AccessLogs => Set<AccessLog>();
+    public DbSet<InpatientBed> InpatientBeds => Set<InpatientBed>();
+    public DbSet<InpatientAdmission> InpatientAdmissions => Set<InpatientAdmission>();
+    public DbSet<InpatientRecord> InpatientRecords => Set<InpatientRecord>();
+    public DbSet<InpatientVitalSign> InpatientVitalSigns => Set<InpatientVitalSign>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -118,6 +123,14 @@ public class AppDbContext : DbContext
                 else if (entry.Entity is MedicalRecord medicalRecord)
                 {
                     medicalRecord.UpdatedAt = utcNow;
+                }
+                else if (entry.Entity is InpatientAdmission admission)
+                {
+                    admission.UpdatedAt = utcNow;
+                }
+                else if (entry.Entity is InpatientRecord inpatientRecord)
+                {
+                    inpatientRecord.UpdatedAt = utcNow;
                 }
             }
         }

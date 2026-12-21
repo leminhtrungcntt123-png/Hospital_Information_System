@@ -10,4 +10,5 @@ public class Nurse
     public Account Account { get; set; } = null!;
     public Department? Department { get; set; }
     public ICollection<VitalSigns> RecordedVitalSigns { get; set; } = [];
+    public ICollection<InpatientVitalSign> RecordedInpatientVitalSigns { get; set; } = [];
 }

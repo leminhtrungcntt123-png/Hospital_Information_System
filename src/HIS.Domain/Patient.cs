@@ -17,4 +17,5 @@ public class Patient
     public ICollection<Appointment> Appointments { get; set; } = [];
     public ICollection<Invoice> Invoices { get; set; } = [];
     public ICollection<AccessLog> AccessLogs { get; set; } = [];
+    public ICollection<InpatientAdmission> InpatientAdmissions { get; set; } = [];
 }

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Security;
 using HIS.BLL.Services;
 using HIS.WinForms.Controls;
@@ -141,7 +142,7 @@ public partial class MainForm : Form
 
     private void ConfigureNavLabels()
     {
-        btnNavInpatient.Text = "Điều dưỡng & Sinh hiệu";
+        btnNavInpatient.Text = "Nội trú & Sinh hiệu";
         btnNavPharmacy.Text = "Thu ngân & VietQR";
         lblNavGroupParaclinical.Text = "TÀI CHÍNH & BÁO CÁO";
     }
@@ -207,10 +208,7 @@ public partial class MainForm : Form
 
         btnNavExamination.Click += (_, _) => ShowConsultationPage();
 
-        btnNavInpatient.Click += (_, _) => ShowPlaceholder(
-            "nurse",
-            "Điều dưỡng & Sinh hiệu",
-            "Bảng điều khiển điều dưỡng và ghi nhận chỉ số sinh hiệu trước khi khám (Phase 2).");
+        btnNavInpatient.Click += (_, _) => ShowInpatientManagement();
 
         _btnNavScheduling.Text = "Lịch trực & Slot";
         _btnNavScheduling.UseMnemonic = false;
@@ -326,6 +324,62 @@ public partial class MainForm : Form
         ShowPage(page);
     }
 
+    private void ShowReceptionPage()
+    {
+        if (!EnsureAccess(RolePermissions.Reception))
+        {
+            return;
+        }
+
+        var service = _serviceProvider?.GetService<IReceptionService>();
+        if (service is null || _session is null || _session.AccountId <= 0)
+        {
+            ShowPlaceholder("reception", "Tiếp đón & Hàng đợi", "Cần đăng nhập và kết nối cơ sở dữ liệu.");
+            return;
+        }
+
+        SetActiveNav(btnNavReception);
+        ShowPage(new ReceptionPage(service, _session.AccountId));
+    }
+
+    private void ShowVitalSignsPage()
+    {
+        if (!EnsureAccess(RolePermissions.Nurse))
+        {
+            return;
+        }
+
+        var service = _serviceProvider?.GetService<IVitalSignsService>();
+        if (service is null || _session is null || _session.AccountId <= 0)
+        {
+            ShowPlaceholder("nurse", "Điều dưỡng & Sinh hiệu", "Cần đăng nhập và kết nối cơ sở dữ liệu.");
+            return;
+        }
+
+        SetActiveNav(btnNavInpatient);
+        ShowPage(new VitalSignsPage(service, _session.AccountId));
+    }
+
+    private void ShowInpatientManagement()
+    {
+        if (!CanAccess(RolePermissions.Inpatient) && !CanAccess(RolePermissions.Nurse))
+        {
+            MessageBox.Show(
+                this,
+                "Tài khoản hiện tại không có quyền truy cập phân hệ Nội trú.",
+                "Không đủ quyền",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+
+        var inpatientService = _serviceProvider?.GetService<IInpatientService>();
+        var departmentService = _serviceProvider?.GetService<IDepartmentService>();
+        int actorId = _session?.AccountId ?? 0;
+
+        SetActiveNav(btnNavInpatient);
+        ShowPage(new InpatientTreatmentPage(inpatientService, departmentService, actorId));
+    }
     private void ShowPlaceholder(string key, string title, string subtitle)
     {
         string? module = ModuleForKey(key);
@@ -515,8 +569,11 @@ public partial class MainForm : Form
     private void ApplyPermissions()
     {
         bool isAdmin = _session?.IsAdmin ?? false;
-        bool isNurse = (_session?.IsNurse ?? false) || (_session?.IsCashierAccount ?? false);
-        if (isAdmin || isNurse)
+        bool isNurse = _session?.IsNurse ?? false;
+        bool isCashier = _session?.IsCashierAccount ?? false;
+        bool isDepartmentHead = _session?.IsDepartmentHead == true;
+        bool isDoctor = _session?.IsDoctor == true;
+        if (isAdmin || isNurse || isCashier || isDepartmentHead || isDoctor)
         {
             EnsureAdminClassicShell();
             return;
@@ -526,7 +583,7 @@ public partial class MainForm : Form
         bool canReception = CanAccess(RolePermissions.Reception);
         bool canPatients = CanAccess(RolePermissions.Patients);
         bool canExamination = CanAccess(RolePermissions.Examination);
-        bool canNurse = CanAccess(RolePermissions.Nurse);
+        bool canNurse = CanAccess(RolePermissions.Nurse) || CanAccess(RolePermissions.Inpatient);
         bool canScheduling = CanAccess(RolePermissions.Scheduling);
         bool canCashier = CanAccess(RolePermissions.Cashier);
         bool canReports = CanAccess(RolePermissions.Reports);
@@ -563,7 +620,11 @@ public partial class MainForm : Form
 
     private void NavigateDefaultLandingPage()
     {
-        if (_session?.IsAdmin == true || _session?.IsNurse == true || _session?.IsCashierAccount == true)
+        if (_session?.IsAdmin == true
+            || _session?.IsNurse == true
+            || _session?.IsCashierAccount == true
+            || _session?.IsDepartmentHead == true
+            || _session?.IsDoctor == true)
         {
             NavigateAdminDefault();
             return;

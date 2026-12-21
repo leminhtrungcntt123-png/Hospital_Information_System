@@ -26,24 +26,24 @@ public static class RolePermissions
 
     private static readonly string[] AdminModules =
     [
-        Dashboard, Reception, Patients, Examination, Nurse, Cashier, Scheduling,
+        Dashboard, Reception, Patients, Examination, Nurse, Inpatient, Cashier, Scheduling,
         Reports, Admin, Staff, Department, Catalog
     ];
 
     private static readonly string[] DepartmentHeadModules =
     [
-        Dashboard, Patients, Examination, Scheduling
+        Dashboard, Patients, Examination, Inpatient, Scheduling
     ];
 
     private static readonly string[] DoctorModules =
     [
-        Patients, Examination, Scheduling
+        Patients, Examination, Inpatient, Scheduling
     ];
 
-    // NURSE phụ trách Tiếp đón + Điều dưỡng + Hồ sơ trong khoa (Thu ngân tách riêng sang CASHIER).
+    // NURSE phụ trách Tiếp đón + Điều dưỡng + Nội trú + Hồ sơ trong khoa (Thu ngân tách riêng sang CASHIER).
     private static readonly string[] NurseModules =
     [
-        Reception, Nurse, Patients
+        Reception, Nurse, Inpatient, Patients
     ];
 
     // Role CASHIER chuyên Thu ngân / Kế toán (tách khỏi NURSE, không có quyền Điều dưỡng/Lễ tân).
