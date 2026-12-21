@@ -572,7 +572,7 @@ public static class DevDataSeeder
                 }
             }
 
-            // 11. TÀI KHOẢN KẾ TOÁN / THU NGÂN (Role Nurse = 4 để giữ nguyên schema develop)
+            // 11. TÀI KHOẢN KẾ TOÁN / THU NGÂN (Role Cashier = 6)
             var cashierAcc = await db.Accounts.FirstOrDefaultAsync(a => a.Username == "ketoan");
             if (cashierAcc == null)
             {
@@ -581,7 +581,7 @@ public static class DevDataSeeder
                     Username = "ketoan",
                     Email = "ketoan@his.local",
                     PasswordHash = passwordHash,
-                    RoleId = (int)RoleId.Nurse,
+                    RoleId = (int)RoleId.Cashier,
                     IsActive = true
                 };
                 db.Accounts.Add(cashierAcc);

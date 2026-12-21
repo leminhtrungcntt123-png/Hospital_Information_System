@@ -15,6 +15,7 @@ public class UiNavigationTests
     [InlineData(null)]
     [InlineData("PATIENT")]
     [InlineData("NURSE")]
+    [InlineData("CASHIER")]
     [InlineData("DOCTOR")]
     [InlineData("DEPARTMENT_HEAD")]
     [InlineData("ADMIN")]

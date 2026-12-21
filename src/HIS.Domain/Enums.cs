@@ -149,7 +149,8 @@ public enum RoleId
     DepartmentHead = 2,
     Doctor = 3,
     Nurse = 4,
-    Patient = 5
+    Patient = 5,
+    Cashier = 6
 }
 
 public enum ServiceTypeId

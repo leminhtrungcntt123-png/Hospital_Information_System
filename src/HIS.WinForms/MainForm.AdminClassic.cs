@@ -284,7 +284,8 @@ public partial class MainForm
         {
             return DoctorNavigation.BuildGroups(_session, _serviceProvider);
         }
-        if (string.Equals(_session?.RoleCode?.Trim(), RolePermissions.NurseRole, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(_session?.RoleCode?.Trim(), RolePermissions.NurseRole, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(_session?.RoleCode?.Trim(), RolePermissions.CashierRole, StringComparison.OrdinalIgnoreCase))
         {
             return NurseNavigation.BuildGroups(_session, _serviceProvider);
         }

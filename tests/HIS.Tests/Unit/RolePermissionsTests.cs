@@ -19,6 +19,7 @@ public class RolePermissionsTests
     [InlineData("DEPARTMENT_HEAD", true)]
     [InlineData("DOCTOR", true)]
     [InlineData("NURSE", true)]
+    [InlineData("CASHIER", true)]
     [InlineData("PATIENT", false)]
     [InlineData("UNKNOWN", false)]
     [InlineData(null, false)]
@@ -34,18 +35,22 @@ public class RolePermissionsTests
     }
 
     [Fact]
-    public void NurseAndCashierAccount_MatchDbAndWebRules()
+    public void NurseAndCashierRoles_AreDistinctAndStrictlyScoped()
     {
         var nursePerms = RolePermissions.For("NURSE", "nurse_lan");
         Assert.Contains(RolePermissions.Reception, nursePerms);
         Assert.Contains(RolePermissions.Nurse, nursePerms);
-        Assert.Contains(RolePermissions.Cashier, nursePerms);
+        Assert.DoesNotContain(RolePermissions.Cashier, nursePerms);
         Assert.False(RolePermissions.IsCashierAccount("NURSE", "nurse_lan"));
+        Assert.False(RolePermissions.IsCashierAccount("NURSE", "ketoan"));
 
-        var cashierPerms = RolePermissions.For("NURSE", "ketoan");
+        var cashierPerms = RolePermissions.For("CASHIER", "ketoan");
         Assert.Contains(RolePermissions.Cashier, cashierPerms);
-        Assert.True(RolePermissions.IsCashierAccount("NURSE", "ketoan"));
-        Assert.Equal("Thu ngân / Kế toán", RolePermissions.GetRoleDisplayName("NURSE", "ketoan"));
+        Assert.DoesNotContain(RolePermissions.Nurse, cashierPerms);
+        Assert.DoesNotContain(RolePermissions.Reception, cashierPerms);
+        Assert.True(RolePermissions.IsCashierAccount("CASHIER", "ketoan"));
+        Assert.True(RolePermissions.IsCashierAccount("CASHIER", "thungan_moi"));
+        Assert.Equal("Thu ngân / Kế toán", RolePermissions.GetRoleDisplayName("CASHIER", "thungan_moi"));
     }
 
     [Theory]
@@ -54,6 +59,7 @@ public class RolePermissionsTests
     [InlineData("DEPARTMENT_HEAD", "Index", null)]
     [InlineData("DOCTOR", "Index", null)]
     [InlineData("NURSE", "Index", null)]
+    [InlineData("CASHIER", "Index", null)]
     public void WebAccountDashboard_RoutesPatientsToPortalAndStaffToPublicHome(string role, string expectedAction, string? expectedArea)
     {
         var services = new ServiceCollection().BuildServiceProvider();

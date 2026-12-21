@@ -2104,6 +2104,12 @@ namespace HIS.DAL.Migrations
                             Id = 5,
                             Code = "PATIENT",
                             Name = "Bệnh nhân"
+                        },
+                        new
+                        {
+                            Id = 6,
+                            Code = "CASHIER",
+                            Name = "Thu ngân / Kế toán"
                         });
                 });
 

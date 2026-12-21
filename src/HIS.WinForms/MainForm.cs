@@ -515,7 +515,7 @@ public partial class MainForm : Form
     private void ApplyPermissions()
     {
         bool isAdmin = _session?.IsAdmin ?? false;
-        bool isNurse = _session?.IsNurse ?? false;
+        bool isNurse = (_session?.IsNurse ?? false) || (_session?.IsCashierAccount ?? false);
         if (isAdmin || isNurse)
         {
             EnsureAdminClassicShell();
@@ -563,7 +563,7 @@ public partial class MainForm : Form
 
     private void NavigateDefaultLandingPage()
     {
-        if (_session?.IsAdmin == true || _session?.IsNurse == true)
+        if (_session?.IsAdmin == true || _session?.IsNurse == true || _session?.IsCashierAccount == true)
         {
             NavigateAdminDefault();
             return;
@@ -593,6 +593,9 @@ public partial class MainForm : Form
                 break;
             case RolePermissions.DoctorRole when CanAccess(RolePermissions.Examination):
                 btnNavExamination.PerformClick();
+                break;
+            case RolePermissions.CashierRole when CanAccess(RolePermissions.Cashier):
+                btnNavPharmacy.PerformClick();
                 break;
             case RolePermissions.NurseRole when CanAccess(RolePermissions.Reception):
                 btnNavReception.PerformClick();
