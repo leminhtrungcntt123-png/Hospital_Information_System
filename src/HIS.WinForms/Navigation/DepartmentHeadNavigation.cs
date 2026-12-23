@@ -35,7 +35,7 @@ public static class DepartmentHeadNavigation
                 }, AppIcons.Nav_Overview),
                 new("dept-scheduling", "Điều phối & Giám sát khoa", new AdminNavItem[]
                 {
-                    new("dept-coord", "Điều phối Lịch, Duyệt ca & Giám sát", sp => new SchedulingPage(Svc<IDepartmentHeadService>(sp)!, Svc<IDoctorService>(sp)!, Svc<IDepartmentService>(sp)!, Svc<ISlotGenerationService>(sp)!, Svc<IScheduleChangeService>(sp)!, session), AppIcons.Side_WeeklyBoard)
+                    new("dept-coord", "Điều phối Lịch, Duyệt ca & Giám sát", sp => new SchedulingPage(Svc<IDepartmentHeadService>(sp)!, Svc<IDoctorService>(sp)!, Svc<IDepartmentService>(sp)!, Svc<ISlotGenerationService>(sp)!, Svc<IScheduleChangeService>(sp)!, session!), AppIcons.Side_WeeklyBoard)
                 }, AppIcons.Nav_Schedule)
             };
         }

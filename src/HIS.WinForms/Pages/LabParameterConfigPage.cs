@@ -59,6 +59,7 @@ public sealed class LabParameterConfigPage : UserControl
         var header = new Label
         {
             Text = "Cấu hình chỉ số xét nghiệm theo loại dịch vụ (Chỉ Admin & Trưởng khoa CLS)",
+            UseMnemonic = false,
             Font = new Font("Segoe UI", 13F, FontStyle.Bold),
             ForeColor = ThemeColors.Text,
             AutoSize = true,
@@ -106,7 +107,17 @@ public sealed class LabParameterConfigPage : UserControl
         {
             Dock = DockStyle.Fill,
             Orientation = Orientation.Vertical,
-            SplitterDistance = 620
+            FixedPanel = FixedPanel.Panel2
+        };
+        body.SizeChanged += (_, _) =>
+        {
+            int target = body.Width - 390;
+            int min = body.Panel1MinSize;
+            int max = body.Width - body.Panel2MinSize - body.SplitterWidth;
+            if (max > min && target >= min && target <= max)
+            {
+                body.SplitterDistance = target;
+            }
         };
 
         _grid = new DataGridView
@@ -121,6 +132,8 @@ public sealed class LabParameterConfigPage : UserControl
             BackgroundColor = Color.White,
             BorderStyle = BorderStyle.FixedSingle,
             RowHeadersVisible = false,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+            ColumnHeadersHeight = 32,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
         };
         _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabTestParameterDto.DisplayOrder), HeaderText = "TT", FillWeight = 10 });
@@ -139,7 +152,7 @@ public sealed class LabParameterConfigPage : UserControl
             ColumnCount = 2,
             RowCount = 8
         };
-        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
         editor.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         void AddField(int row, string label, Control ctrl)
@@ -170,7 +183,7 @@ public sealed class LabParameterConfigPage : UserControl
         _txtUnit = new TextBox { Font = new Font("Segoe UI", 9.5F), PlaceholderText = "Ví dụ: mmol/L, 10^9/L, g/L..." };
         _txtRange = new TextBox { Font = new Font("Segoe UI", 9.5F), PlaceholderText = "Ví dụ: 3.9 - 6.4" };
         _numOrder = new NumericUpDown { Minimum = 0, Maximum = 999, Value = 1, Font = new Font("Segoe UI", 9.5F) };
-        _chkActive = new CheckBox { Text = "Đang sử dụng cho phiếu mới", Checked = true, AutoSize = true, Font = new Font("Segoe UI", 9.5F) };
+        _chkActive = new CheckBox { Text = "Đang sử dụng cho phiếu mới", Checked = true, AutoSize = false, Height = 28, Font = new Font("Segoe UI", 9.5F) };
 
         AddField(1, "Tên chỉ số *", _txtName);
         AddField(2, "Đơn vị", _txtUnit);

@@ -9,8 +9,10 @@ internal static class DepartmentHeadPageHelper
     public static bool TryGetSelectedRowId(DataGridView grid, string columnName, out int id)
     {
         id = 0;
-        if (grid.CurrentRow == null || !grid.Columns.Contains(columnName)) return false;
-        object? val = grid.CurrentRow.Cells[columnName].Value;
+        if (!grid.Columns.Contains(columnName)) return false;
+        var row = grid.CurrentRow ?? (grid.SelectedRows.Count > 0 ? grid.SelectedRows[0] : null);
+        if (row == null) return false;
+        object? val = row.Cells[columnName].Value;
         return val is int i && (id = i) > 0;
     }
 

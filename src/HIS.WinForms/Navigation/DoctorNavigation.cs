@@ -34,7 +34,7 @@ public static class DoctorNavigation
                 }, AppIcons.Nav_Overview),
                 new("doc-scheduling", "Lịch trực & Đăng ký ca", new AdminNavItem[]
                 {
-                    new("doc-my-schedule", "Lịch trực & Đăng ký ca", sp => new SchedulingPage(Svc<IDepartmentHeadService>(sp)!, Svc<IDoctorService>(sp)!, Svc<IDepartmentService>(sp)!, Svc<ISlotGenerationService>(sp)!, Svc<IScheduleChangeService>(sp)!, session), AppIcons.Side_WeeklyBoard)
+                    new("doc-my-schedule", "Lịch trực & Đăng ký ca", sp => new SchedulingPage(Svc<IDepartmentHeadService>(sp)!, Svc<IDoctorService>(sp)!, Svc<IDepartmentService>(sp)!, Svc<ISlotGenerationService>(sp)!, Svc<IScheduleChangeService>(sp)!, session!), AppIcons.Side_WeeklyBoard)
                 }, AppIcons.Nav_Schedule)
             };
         }

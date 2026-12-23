@@ -472,18 +472,22 @@ public partial class MainForm : Form
     private void ShowPage(UserControl page)
     {
         contentHostPanel.SuspendLayout();
-
-        if (_currentPage != null)
+        try
         {
-            contentHostPanel.Controls.Remove(_currentPage);
-            _currentPage.Dispose();
+            if (_currentPage != null)
+            {
+                contentHostPanel.Controls.Remove(_currentPage);
+                _currentPage.Dispose();
+            }
+
+            _currentPage = page;
+            page.Dock = DockStyle.Fill;
+            contentHostPanel.Controls.Add(page);
         }
-
-        _currentPage = page;
-        page.Dock = DockStyle.Fill;
-        contentHostPanel.Controls.Add(page);
-
-        contentHostPanel.ResumeLayout();
+        finally
+        {
+            contentHostPanel.ResumeLayout();
+        }
     }
 
     private void OpenView(string view)
