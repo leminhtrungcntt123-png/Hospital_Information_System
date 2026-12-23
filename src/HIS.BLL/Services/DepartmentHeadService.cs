@@ -914,13 +914,12 @@ public partial class DepartmentHeadService : IDepartmentHeadService
     // 4. Giám sát bệnh án trong khoa
     public async Task<IReadOnlyList<DepartmentMedicalRecordDto>> GetMedicalRecordsAsync(int departmentId, int viewerAccountId, string? ipAddress = null, CancellationToken ct = default)
     {
-        var deptName = await _context.Departments
+        var deptType = await _context.Departments
             .AsNoTracking()
             .Where(d => d.Id == departmentId)
-            .Select(d => d.Name)
+            .Select(d => d.DepartmentType)
             .FirstOrDefaultAsync(ct);
-        bool isParaclinical = !string.IsNullOrWhiteSpace(deptName) &&
-            deptName.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
+        bool isParaclinical = deptType == DepartmentType.Paraclinical;
 
         var outpatientRecords = await _context.MedicalRecords
             .AsNoTracking()
@@ -943,7 +942,12 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 r.Conclusion ?? (isParaclinical ? "Có chỉ định CLS (" + r.LabOrders.Count() + " phiếu)" : "Đã hoàn thành"),
                 r.ClinicalExamination,
                 r.Symptoms,
-                "Ngoại trú"
+                "Ngoại trú",
+                r.IsEmergency,
+                r.EmergencyTriageLevel,
+                r.EmergencyIntervention,
+                r.EmergencyOutcome,
+                r.SurgeryRecords.Count()
             ))
             .ToListAsync(ct);
 
@@ -1145,13 +1149,12 @@ public partial class DepartmentHeadService : IDepartmentHeadService
         var query = _context.Patients.AsNoTracking();
         if (departmentId.HasValue && departmentId.Value > 0)
         {
-            var deptName = await _context.Departments
+            var deptType = await _context.Departments
                 .AsNoTracking()
                 .Where(d => d.Id == departmentId.Value)
-                .Select(d => d.Name)
+                .Select(d => d.DepartmentType)
                 .FirstOrDefaultAsync(ct);
-            bool isParaclinical = !string.IsNullOrWhiteSpace(deptName) &&
-                deptName.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
+            bool isParaclinical = deptType == DepartmentType.Paraclinical;
 
             query = query.Where(p => p.Appointments.Any(a =>
                 a.DepartmentId == departmentId.Value

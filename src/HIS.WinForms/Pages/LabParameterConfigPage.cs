@@ -24,6 +24,7 @@ public sealed class LabParameterConfigPage : UserControl
     private List<AdminServiceRow> _services = [];
     private List<LabTestParameterDto> _parameters = [];
     private int? _editingId;
+    private readonly Controls.UiDbGate _dbGate = new();
 
     public LabParameterConfigPage(
         IDoctorService? doctorService,
@@ -58,6 +59,7 @@ public sealed class LabParameterConfigPage : UserControl
         var header = new Label
         {
             Text = "Cấu hình chỉ số xét nghiệm theo loại dịch vụ (Chỉ Admin & Trưởng khoa CLS)",
+            UseMnemonic = false,
             Font = new Font("Segoe UI", 13F, FontStyle.Bold),
             ForeColor = ThemeColors.Text,
             AutoSize = true,
@@ -105,7 +107,17 @@ public sealed class LabParameterConfigPage : UserControl
         {
             Dock = DockStyle.Fill,
             Orientation = Orientation.Vertical,
-            SplitterDistance = 620
+            FixedPanel = FixedPanel.Panel2
+        };
+        body.SizeChanged += (_, _) =>
+        {
+            int target = body.Width - 390;
+            int min = body.Panel1MinSize;
+            int max = body.Width - body.Panel2MinSize - body.SplitterWidth;
+            if (max > min && target >= min && target <= max)
+            {
+                body.SplitterDistance = target;
+            }
         };
 
         _grid = new DataGridView
@@ -120,6 +132,8 @@ public sealed class LabParameterConfigPage : UserControl
             BackgroundColor = Color.White,
             BorderStyle = BorderStyle.FixedSingle,
             RowHeadersVisible = false,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+            ColumnHeadersHeight = 32,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
         };
         _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabTestParameterDto.DisplayOrder), HeaderText = "TT", FillWeight = 10 });
@@ -138,7 +152,7 @@ public sealed class LabParameterConfigPage : UserControl
             ColumnCount = 2,
             RowCount = 8
         };
-        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
         editor.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         void AddField(int row, string label, Control ctrl)
@@ -169,7 +183,7 @@ public sealed class LabParameterConfigPage : UserControl
         _txtUnit = new TextBox { Font = new Font("Segoe UI", 9.5F), PlaceholderText = "Ví dụ: mmol/L, 10^9/L, g/L..." };
         _txtRange = new TextBox { Font = new Font("Segoe UI", 9.5F), PlaceholderText = "Ví dụ: 3.9 - 6.4" };
         _numOrder = new NumericUpDown { Minimum = 0, Maximum = 999, Value = 1, Font = new Font("Segoe UI", 9.5F) };
-        _chkActive = new CheckBox { Text = "Đang sử dụng cho phiếu mới", Checked = true, AutoSize = true, Font = new Font("Segoe UI", 9.5F) };
+        _chkActive = new CheckBox { Text = "Đang sử dụng cho phiếu mới", Checked = true, AutoSize = false, Height = 28, Font = new Font("Segoe UI", 9.5F) };
 
         AddField(1, "Tên chỉ số *", _txtName);
         AddField(2, "Đơn vị", _txtUnit);
@@ -236,7 +250,7 @@ public sealed class LabParameterConfigPage : UserControl
         Controls.Add(root);
     }
 
-    private async Task LoadServicesAsync()
+    private Task LoadServicesAsync() => _dbGate.RunAsync(async () =>
     {
         if (_catalogService == null) return;
         try
@@ -256,9 +270,9 @@ public sealed class LabParameterConfigPage : UserControl
             _lblStatus.Text = $"Lỗi tải danh sách dịch vụ: {ex.Message}";
             _lblStatus.ForeColor = ThemeColors.Danger;
         }
-    }
+    });
 
-    private async Task LoadParametersAsync()
+    private Task LoadParametersAsync() => _dbGate.RunAsync(async () =>
     {
         if (_doctorService == null || _cboService.SelectedValue is not int serviceId) return;
         try
@@ -278,7 +292,7 @@ public sealed class LabParameterConfigPage : UserControl
             _lblStatus.Text = $"Lỗi tải chỉ số: {ex.Message}";
             _lblStatus.ForeColor = ThemeColors.Danger;
         }
-    }
+    });
 
     private void BindSelectedParameter()
     {
@@ -306,7 +320,7 @@ public sealed class LabParameterConfigPage : UserControl
         _txtName.Focus();
     }
 
-    private async Task SaveParameterAsync()
+    private Task SaveParameterAsync() => _dbGate.RunAsync(async () =>
     {
         if (_doctorService == null || _cboService.SelectedValue is not int serviceId) return;
         var res = await _doctorService.SaveLabTestParameterAsync(
@@ -330,9 +344,9 @@ public sealed class LabParameterConfigPage : UserControl
         _lblStatus.ForeColor = ThemeColors.Success;
         await LoadParametersAsync();
         ClearEditor();
-    }
+    });
 
-    private async Task DeleteParameterAsync()
+    private Task DeleteParameterAsync() => _dbGate.RunAsync(async () =>
     {
         if (_doctorService == null || _editingId is null)
         {
@@ -356,5 +370,5 @@ public sealed class LabParameterConfigPage : UserControl
         _lblStatus.ForeColor = ThemeColors.Success;
         ClearEditor();
         await LoadParametersAsync();
-    }
+    });
 }

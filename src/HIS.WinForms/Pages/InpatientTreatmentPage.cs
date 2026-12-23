@@ -224,7 +224,7 @@ public sealed class InpatientTreatmentPage : UserControl
             RowCount = 3
         };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var lblHeader = new Label
@@ -245,11 +245,11 @@ public sealed class InpatientTreatmentPage : UserControl
             RowCount = 3,
             Padding = new Padding(0, 2, 0, 4)
         };
-        filterTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88));
+        filterTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         filterTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        filterTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-        filterTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-        filterTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        filterTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
+        filterTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
+        filterTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
 
         _cboFilterDept = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         _cboFilterDept.SelectedIndexChanged += async (_, _) =>
@@ -267,7 +267,7 @@ public sealed class InpatientTreatmentPage : UserControl
 
         var searchPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         searchPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        searchPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58));
+        searchPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
         _txtSearch = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Tìm mã NT, tên BN, SĐT..." };
         _txtSearch.KeyDown += async (_, e) =>
         {
@@ -277,7 +277,7 @@ public sealed class InpatientTreatmentPage : UserControl
                 await LoadAdmissionsAsync(_selectedDetail?.Id);
             }
         };
-        var btnFind = CreateClassicButton("Tìm", true, 54, 24);
+        var btnFind = CreateClassicButton("Tìm", true, 64, 28);
         btnFind.Dock = DockStyle.Fill;
         btnFind.Click += async (_, _) => await LoadAdmissionsAsync(_selectedDetail?.Id);
         searchPanel.Controls.Add(_txtSearch, 0, 0);
@@ -314,7 +314,7 @@ public sealed class InpatientTreatmentPage : UserControl
             RowCount = 3,
             BackColor = ThemeColors.ContentBackground
         };
-        rightRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+        rightRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
         rightRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         rightRoot.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -333,7 +333,7 @@ public sealed class InpatientTreatmentPage : UserControl
             Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
             ForeColor = ThemeColors.DarkBlue,
             Dock = DockStyle.Top,
-            Height = 24
+            Height = 28
         };
         _lblBannerSecondary = new Label
         {
@@ -425,9 +425,9 @@ public sealed class InpatientTreatmentPage : UserControl
             RowCount = 9,
             Padding = new Padding(2)
         };
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
         // Row 0: Locked Doctor + ExamDateTime (dd/MM/yyyy HH:mm)
@@ -499,14 +499,17 @@ public sealed class InpatientTreatmentPage : UserControl
         form.SetColumnSpan(_txtProgressNotes, 3);
 
         // Row 5: Medication Quick Picker
-        var medPicker = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Height = 32, Margin = new Padding(0, 4, 0, 2) };
-        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
-        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
-        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 152));
+        var medPicker = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Height = 36, Margin = new Padding(0, 4, 0, 2) };
+        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
+        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         _cboMedication = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         _txtMedDosage = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Liều dùng (VD: 1v x 2/ngày)" };
-        var btnAddMed = CreateClassicButton("+ Thêm vào Y lệnh", false, 148, 28);
+        var btnAddMed = CreateClassicButton("+ Thêm vào Y lệnh", false, 200, 30);
+        btnAddMed.AutoSize = true;
+        btnAddMed.MinimumSize = new Size(195, 30);
+        btnAddMed.Padding = new Padding(10, 0, 10, 0);
         btnAddMed.Dock = DockStyle.Fill;
         btnAddMed.Click += (_, _) => AppendSelectedMedication();
 
@@ -571,20 +574,24 @@ public sealed class InpatientTreatmentPage : UserControl
             RowCount = 3,
             BackColor = Color.White
         };
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
 
-        var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight };
+        var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
         var lblHint = new Label
         {
             Text = "Toàn bộ diễn biến & y lệnh từ lúc nhập viện đến hiện tại:",
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
             ForeColor = ThemeColors.DarkBlue,
             AutoSize = true,
-            Padding = new Padding(0, 7, 12, 0)
+            UseMnemonic = false,
+            Padding = new Padding(0, 9, 12, 0)
         };
-        _btnEditSelectedRecord = CreateClassicButton("Sửa phiếu đang chọn", true, 160, 28);
+        _btnEditSelectedRecord = CreateClassicButton("Sửa phiếu đang chọn", true, 195, 32);
+        _btnEditSelectedRecord.AutoSize = true;
+        _btnEditSelectedRecord.MinimumSize = new Size(195, 32);
+        _btnEditSelectedRecord.Padding = new Padding(10, 0, 10, 0);
         _btnEditSelectedRecord.Enabled = _canWriteClinical;
         _btnEditSelectedRecord.Click += (_, _) => LoadSelectedRecordIntoEditor();
 
@@ -722,7 +729,7 @@ public sealed class InpatientTreatmentPage : UserControl
             RowCount = 6,
             Padding = new Padding(4)
         };
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165));
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         // Clinical summary box (NO money/billing!)
@@ -781,8 +788,10 @@ public sealed class InpatientTreatmentPage : UserControl
         _btnDischarge = new Button
         {
             Text = "Xác nhận chỉ định xuất viện",
-            Width = 220,
+            AutoSize = true,
+            MinimumSize = new Size(260, 36),
             Height = 36,
+            Padding = new Padding(14, 0, 14, 0),
             FlatStyle = FlatStyle.Flat,
             BackColor = ThemeColors.Danger,
             ForeColor = Color.White,
@@ -1291,7 +1300,10 @@ public sealed class InpatientTreatmentPage : UserControl
     private static Label CreateFieldLabel(string text) => new()
     {
         Text = text,
-        Dock = DockStyle.Fill,
+        AutoSize = true,
+        UseMnemonic = false,
+        Anchor = AnchorStyles.Left,
+        Margin = new Padding(0, 4, 8, 4),
         TextAlign = ContentAlignment.MiddleLeft,
         ForeColor = ThemeColors.Text,
         Font = new Font("Segoe UI", 9f, FontStyle.Bold)

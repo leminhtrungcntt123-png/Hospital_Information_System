@@ -78,9 +78,7 @@ public partial class MainForm
         _adminTopNavPanel!.SendToBack();
         workspacePanel.BringToFront();
 
-        _adminGroups = (_session?.IsAdmin ?? false)
-            ? AdminNavigation.BuildGroups(_session, _serviceProvider)
-            : BuildRoleNavGroups();
+        _adminGroups = DepartmentNavigationBuilder.BuildGroups(_session, _serviceProvider);
 
         RenderTopNavButtons();
         _ = RefreshDatabaseStatusAsync();
@@ -288,22 +286,8 @@ public partial class MainForm
         return false;
     }
 
-    private IReadOnlyList<AdminNavGroup> BuildRoleNavGroups()
-    {
-        if (string.Equals(_session?.RoleCode?.Trim(), RolePermissions.DepartmentHeadRole, StringComparison.OrdinalIgnoreCase))
-        {
-            return DepartmentHeadNavigation.BuildGroups(_session, _serviceProvider);
-        }
-        if (string.Equals(_session?.RoleCode?.Trim(), RolePermissions.DoctorRole, StringComparison.OrdinalIgnoreCase))
-        {
-            return DoctorNavigation.BuildGroups(_session, _serviceProvider);
-        }
-        if (string.Equals(_session?.RoleCode?.Trim(), RolePermissions.NurseRole, StringComparison.OrdinalIgnoreCase))
-        {
-            return NurseNavigation.BuildGroups(_session, _serviceProvider);
-        }
-        return Array.Empty<AdminNavGroup>();
-    }
+    private IReadOnlyList<AdminNavGroup> BuildRoleNavGroups() =>
+        DepartmentNavigationBuilder.BuildGroups(_session, _serviceProvider);
 
     private void RenderAllSidebarGroups()
     {

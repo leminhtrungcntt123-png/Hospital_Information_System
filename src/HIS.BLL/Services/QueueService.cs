@@ -33,7 +33,8 @@ public class QueueService : IQueueService
         // Chỉ lấy lượt khám của HÔM NAY để không gọi nhầm ca tồn từ ngày trước.
         var query = _context.Appointments
             .AsNoTracking()
-            .Where(a => a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.VitalSigns != null)
+            .Where(a => (a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.VitalSigns != null)
+                        || (a.StatusId == (int)AppointmentStatusId.CheckedIn && a.PriorityLevel >= 3))
             .Where(a => (a.Slot != null && a.Slot.StartTime >= todayStart && a.Slot.StartTime < todayEnd)
                         || (a.Slot == null && a.CreatedAt >= todayStart && a.CreatedAt < todayEnd));
 
@@ -76,23 +77,30 @@ public class QueueService : IQueueService
 
             foreach (var candidateId in candidateIds)
             {
-                await _context.Database.ExecuteSqlInterpolatedAsync(
-                    $"SELECT pg_advisory_xact_lock({candidateId})", ct);
+                if (_context.Database.IsNpgsql())
+                {
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT pg_advisory_xact_lock({candidateId})", ct);
+                }
 
                 // Đọc lại SAU khi có khóa (có tracking) để kiểm tra trạng thái mới nhất.
                 var lockedApp = await _context.Appointments
                     .Include(a => a.VitalSigns)
                     .SingleOrDefaultAsync(a => a.Id == candidateId, ct);
 
+                bool isEmergencyBypass = lockedApp != null
+                    && lockedApp.StatusId == (int)AppointmentStatusId.CheckedIn
+                    && lockedApp.PriorityLevel >= 3;
+
                 if (lockedApp == null ||
-                    lockedApp.StatusId != (int)AppointmentStatusId.ReadyForDoctor ||
-                    lockedApp.VitalSigns == null)
+                    (!isEmergencyBypass && (lockedApp.StatusId != (int)AppointmentStatusId.ReadyForDoctor || lockedApp.VitalSigns == null)))
                 {
                     // Ca này vừa được bác sĩ khác gọi: thử ca kế tiếp trong hàng
                     continue;
                 }
 
                 var now = _timeProvider.GetLocalNow().DateTime;
+                int oldStatusId = lockedApp.StatusId;
                 lockedApp.StatusId = (int)AppointmentStatusId.InProgress;
                 lockedApp.CalledAt = now;
                 lockedApp.UpdatedAt = now;
@@ -100,7 +108,7 @@ public class QueueService : IQueueService
                 _context.AppointmentStatusHistories.Add(new AppointmentStatusHistory
                 {
                     AppointmentId = lockedApp.Id,
-                    OldStatusId = (int)AppointmentStatusId.ReadyForDoctor,
+                    OldStatusId = oldStatusId,
                     NewStatusId = (int)AppointmentStatusId.InProgress,
                     PerformedBy = doctorAccountId,
                     ChangedAt = now
