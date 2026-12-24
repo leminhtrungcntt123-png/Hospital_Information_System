@@ -4,6 +4,7 @@ using System.Text.Json;
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
 using HIS.BLL.Options;
+using HIS.BLL.Security;
 using HIS.DAL;
 using HIS.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -63,6 +64,15 @@ public class BillingService : IBillingService
 
             return result;
         });
+    }
+
+    private async Task<Result<T>> ExecuteCashierTransactionAsync<T>(
+        int cashierId, Func<CancellationToken, Task<Result<T>>> action, CancellationToken ct)
+    {
+        if (!await CashierAccess.CanCollectAsync(_context, cashierId, ct))
+            return CashierAccess.Denied<T>();
+
+        return await ExecuteInTransactionAsync(action, ct);
     }
 
     private Task<AccessLog?> LockOpenShiftAsync(int cashierAccountId, CancellationToken ct)
@@ -154,14 +164,21 @@ public class BillingService : IBillingService
             return Result.Failure<int>("INVALID_REQUEST", "Thông tin thanh toán không hợp lệ.");
         }
 
+        if (!await CashierAccess.CanCollectAsync(_context, cashierId.GetValueOrDefault(), ct))
+            return CashierAccess.Denied<int>();
+
         var invoice = await _context.Invoices
             .Include(i => i.Payments)
+            .Include(i => i.Appointment)
             .FirstOrDefaultAsync(i => i.Id == invoiceId, ct);
 
         if (invoice == null)
         {
             return Result.Failure<int>("NOT_FOUND", "Không tìm thấy hóa đơn.");
         }
+
+        if (IsInpatientAppointment(invoice.Appointment))
+            return Result.Failure<int>("INPATIENT_INVOICE", "Hồ sơ nội trú được quyết toán tại quầy nội trú.");
 
         var method = paymentMethod.Equals("BANK_TRANSFER", StringComparison.OrdinalIgnoreCase)
             || paymentMethod.Equals("BankTransfer", StringComparison.OrdinalIgnoreCase)
@@ -204,6 +221,7 @@ public class BillingService : IBillingService
             .Include(a => a.MedicalRecord)!.ThenInclude(m => m!.Prescriptions)!.ThenInclude(p => p.PrescriptionItems)!.ThenInclude(pi => pi.Medication)
             .Where(a => a.StatusId >= (int)AppointmentStatusId.CheckedIn
                 && a.StatusId <= (int)AppointmentStatusId.Completed
+                && (a.Reason == null || !a.Reason.StartsWith(InpatientBillingScope.AppointmentReasonPrefix))
                 && (!a.AppointmentCode.StartsWith("DEP-") || (a.Invoice != null && a.Invoice.TotalAmount > 0)));
 
         if (invoiceStatus == InvoiceStatus.Paid)
@@ -220,9 +238,14 @@ public class BillingService : IBillingService
             search = search.Trim();
             string searchUpper = search.ToUpperInvariant();
             bool hasIntId = TryParsePatientId(search, out var parsedId);
+            int? searchInvoiceId = searchUpper.StartsWith("HD-", StringComparison.Ordinal)
+                && int.TryParse(searchUpper[3..], out var parsedInvId)
+                ? parsedInvId
+                : null;
 
             query = query.Where(a =>
                 (hasIntId && a.PatientId == parsedId)
+                || (searchInvoiceId.HasValue && a.Invoice != null && a.Invoice.Id == searchInvoiceId.Value)
                 || a.AppointmentCode.ToUpper() == searchUpper
                 || (a.Patient.NationalId != null && a.Patient.NationalId == search)
                 || a.Patient.PhoneNumber.Contains(search)
@@ -244,16 +267,17 @@ public class BillingService : IBillingService
             .AsNoTracking()
             .Include(c => c.InsurancePlan)
             .Where(c => patientIds.Contains(c.PatientId) && c.IsActive)
+            .OrderByDescending(c => c.ValidFrom).ThenByDescending(c => c.Id)
             .ToListAsync(ct);
 
-        var depositPayments = await _context.Payments
+        var depositPayments = await OutpatientDeposits(_context.Payments)
             .AsNoTracking()
             .Include(p => p.Invoice)
             .Where(p => p.PaymentType == PaymentType.Deposit && patientIds.Contains(p.Invoice.PatientId))
             .ToListAsync(ct);
 
         var patientDeposits = depositPayments
-            .GroupBy(p => p.Invoice.PatientId)
+            .GroupBy(p => p.Invoice.AppointmentId)
             .ToDictionary(
                 g => g.Key,
                 g => g.Sum(p =>
@@ -277,7 +301,7 @@ public class BillingService : IBillingService
             decimal totalAmount;
             decimal patientPayAmount;
 
-            if (a.Invoice != null)
+            if (a.Invoice?.Status == InvoiceStatus.Paid)
             {
                 totalAmount = a.Invoice.TotalAmount;
                 patientPayAmount = a.Invoice.PatientAmount;
@@ -289,7 +313,7 @@ public class BillingService : IBillingService
                 patientPayAmount = calcPatient;
             }
 
-            decimal depositBalance = patientDeposits.TryGetValue(a.PatientId, out var depBal) ? depBal : 0m;
+            decimal depositBalance = patientDeposits.TryGetValue(a.Id, out var depBal) ? depBal : 0m;
 
             var statusName = a.StatusId switch
             {
@@ -316,7 +340,8 @@ public class BillingService : IBillingService
                 a.Invoice != null ? $"HD-{a.Invoice.Id:D6}" : null,
                 a.Patient.NationalId,
                 depositBalance,
-                patientPayAmount));
+                patientPayAmount,
+                a.Patient.DateOfBirth));
         }
 
         return list;
@@ -344,10 +369,21 @@ public class BillingService : IBillingService
 
         var examDate = app.Slot != null ? DateOnly.FromDateTime(app.Slot.StartTime) : DateOnly.FromDateTime(app.CreatedAt);
 
-        var insuranceCard = await _context.InsuranceCards
+        var cards = await _context.InsuranceCards
             .AsNoTracking()
             .Include(c => c.InsurancePlan)
-            .FirstOrDefaultAsync(c => c.PatientId == app.PatientId && c.IsActive && c.ValidFrom <= examDate && c.ValidTo >= examDate, ct);
+            .Where(c => c.PatientId == app.PatientId)
+            .OrderByDescending(c => c.ValidFrom).ThenByDescending(c => c.Id)
+            .ToListAsync(ct);
+        var insuranceCard = cards.FirstOrDefault(c => c.IsActive && c.ValidFrom <= examDate && c.ValidTo >= examDate);
+        var expiredCard = cards.Where(c => c.IsActive && c.ValidTo < examDate).MaxBy(c => c.ValidTo);
+        var futureCard = cards.Where(c => c.IsActive && c.ValidFrom > examDate).MinBy(c => c.ValidFrom);
+        var displayedCard = insuranceCard ?? expiredCard ?? futureCard ?? cards.FirstOrDefault();
+        var insuranceValidity = insuranceCard is not null ? InsuranceCardValidity.Active
+            : expiredCard is not null ? InsuranceCardValidity.Expired
+            : futureCard is not null ? InsuranceCardValidity.NotYetValid
+            : displayedCard is not null ? InsuranceCardValidity.Inactive
+            : InsuranceCardValidity.Missing;
 
         bool hasInsurance = insuranceCard != null;
         decimal baseCoveragePct = GetBaseCoveragePct(insuranceCard);
@@ -359,6 +395,12 @@ public class BillingService : IBillingService
             BuildInvoiceLineItems(app, examService, hasInsurance, baseCoveragePct);
 
         var invoice = app.Invoice;
+        if (invoice?.Status == InvoiceStatus.Paid)
+        {
+            totalAmount = invoice.TotalAmount;
+            insuranceCoveredAmount = invoice.InsuranceCoveredAmount;
+            patientAmountTotal = invoice.PatientAmount;
+        }
         var allPayments = invoice?.Payments
             .Where(p => p.PaymentType != PaymentType.Deposit)
             .OrderBy(p => p.PaidAt)
@@ -417,12 +459,12 @@ public class BillingService : IBillingService
             _ => "Khác"
         };
 
-        var patientDepositPayments = await _context.Payments
+        var patientDepositPayments = await OutpatientDeposits(_context.Payments)
             .AsNoTracking()
             .Include(p => p.Invoice)!.ThenInclude(i => i.Patient)
             .Include(p => p.Invoice)!.ThenInclude(i => i.Appointment)
             .Include(p => p.Cashier)
-            .Where(p => p.PaymentType == PaymentType.Deposit && p.Invoice.PatientId == app.PatientId)
+            .Where(p => p.PaymentType == PaymentType.Deposit && p.Invoice.AppointmentId == app.Id)
             .OrderByDescending(p => p.PaidAt)
             .ToListAsync(ct);
 
@@ -496,9 +538,10 @@ public class BillingService : IBillingService
             app.StatusId,
             appointmentStatusName,
             insuranceCard?.InsurancePlanId,
-            insuranceCard?.ValidFrom,
-            insuranceCard?.ValidTo,
-            insuranceCard?.IsRegisteredHere ?? true);
+            displayedCard?.ValidFrom,
+            displayedCard?.ValidTo,
+            insuranceCard?.IsRegisteredHere ?? true,
+            insuranceValidity);
 
         return Result.Success(detail);
     }
@@ -515,7 +558,7 @@ public class BillingService : IBillingService
             return Result.Failure<int>("INVALID_AMOUNT", "Số tiền cấn trừ tạm ứng không được âm.");
         }
 
-        return await ExecuteInTransactionAsync(async innerCt =>
+        return await ExecuteCashierTransactionAsync(request.CashierAccountId, async innerCt =>
         {
             if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
             {
@@ -532,7 +575,14 @@ public class BillingService : IBillingService
                 return Result.Failure<int>("NOT_FOUND", "Không tìm thấy thông tin lượt khám.");
             }
 
-            if (app.Invoice != null && (app.Invoice.Status == InvoiceStatus.Paid || app.Invoice.Payments.Any(p => p.PaymentType == PaymentType.Payment)))
+            if (IsInpatientAppointment(app))
+            {
+                return Result.Failure<int>("INPATIENT_INVOICE", "Hồ sơ nội trú được quyết toán tại quầy nội trú.");
+            }
+
+            if (app.Invoice != null && (app.Invoice.Status == InvoiceStatus.Paid ||
+                app.Invoice.Payments.Any(p => p.PaymentType == PaymentType.Payment &&
+                    p.Note?.StartsWith(InpatientBillingScope.DepositPrefix, StringComparison.OrdinalIgnoreCase) != true)))
             {
                 return Result.Failure<int>("ALREADY_PAID", "Lượt khám này đã được thanh toán viện phí trước đó.");
             }
@@ -555,7 +605,9 @@ public class BillingService : IBillingService
             var examDate = detail.ExamDate;
 
             var insuranceCard = await _context.InsuranceCards
-                .FirstOrDefaultAsync(c => c.PatientId == app.PatientId && c.IsActive && c.ValidFrom <= examDate && c.ValidTo >= examDate, innerCt);
+                .Where(c => c.PatientId == app.PatientId && c.IsActive && c.ValidFrom <= examDate && c.ValidTo >= examDate)
+                .OrderByDescending(c => c.ValidFrom).ThenByDescending(c => c.Id)
+                .FirstOrDefaultAsync(innerCt);
 
             var shift = await LockOpenShiftAsync(request.CashierAccountId, innerCt);
             if (shift == null)
@@ -574,9 +626,9 @@ public class BillingService : IBillingService
                     return Result.Failure<int>("DEPOSIT_NOT_FOUND", "Không tìm thấy thông tin phiếu tạm ứng hợp lệ.");
                 }
 
-                if (depositPayment.Invoice.PatientId != app.PatientId)
+                if (depositPayment.Invoice.AppointmentId != app.Id)
                 {
-                    return Result.Failure<int>("DEPOSIT_MISMATCH", "Phiếu tạm ứng không thuộc về bệnh nhân này.");
+                    return Result.Failure<int>("DEPOSIT_MISMATCH", "Phiếu tạm ứng không thuộc lượt khám này.");
                 }
 
                 var depMeta = ParseDepositState(depositPayment.ReceiptEmail);
@@ -652,7 +704,7 @@ public class BillingService : IBillingService
             return Result.Failure<SettleDischargeResultDto>("INVALID_EMAIL", "Địa chỉ email nhận biên lai không đúng định dạng.");
         }
 
-        return await ExecuteInTransactionAsync(async innerCt =>
+        return await ExecuteCashierTransactionAsync(request.CashierAccountId, async innerCt =>
         {
             if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
             {
@@ -689,7 +741,10 @@ public class BillingService : IBillingService
                 return Result.Failure<SettleDischargeResultDto>("NOT_FOUND", "Không tìm thấy thông tin lượt khám.");
             }
 
-            if (app.Invoice != null && app.Invoice.Status == InvoiceStatus.Paid)
+            if (IsInpatientAppointment(app))
+                return Result.Failure<SettleDischargeResultDto>("INPATIENT_INVOICE", "Hồ sơ nội trú được quyết toán tại quầy nội trú.");
+
+            if (app.Invoice != null && app.Invoice.Status != InvoiceStatus.Unpaid)
             {
                 return Result.Failure<SettleDischargeResultDto>("ALREADY_PAID", "Lượt khám này đã hoàn tất quyết toán trước đó.");
             }
@@ -717,9 +772,14 @@ public class BillingService : IBillingService
             }
 
             var insuranceCard = await _context.InsuranceCards
-                .FirstOrDefaultAsync(c => c.PatientId == app.PatientId && c.IsActive && c.ValidFrom <= detail.ExamDate && c.ValidTo >= detail.ExamDate, innerCt);
+                .Where(c => c.PatientId == app.PatientId && c.IsActive && c.ValidFrom <= detail.ExamDate && c.ValidTo >= detail.ExamDate)
+                .OrderByDescending(c => c.ValidFrom).ThenByDescending(c => c.Id)
+                .FirstOrDefaultAsync(innerCt);
 
-            var activeDeposits = await LockPatientDepositPaymentsAsync(app.PatientId, innerCt);
+            var activeDeposits = await LockPatientDepositPaymentsAsync(app.PatientId, innerCt, app.Id);
+            if ((request.ExpectedPatientAmount.HasValue && request.ExpectedPatientAmount != detail.PatientAmount) ||
+                (request.ExpectedDepositBalance.HasValue && request.ExpectedDepositBalance != detail.AvailableDepositBalance))
+                return Result.Failure<SettleDischargeResultDto>("QUOTE_CHANGED", "Bảng kê hoặc số dư đã thay đổi. Vui lòng kiểm tra lại.");
             var invoice = UpsertPaidInvoice(app, detail, insuranceCard, now);
 
             decimal patientRemainingOwed = detail.PatientAmount;
@@ -1086,7 +1146,7 @@ public class BillingService : IBillingService
         if (!Enum.IsDefined(request.Method))
             return Result.Failure<DepositDto>("INVALID_METHOD", "Hình thức thanh toán không hợp lệ.");
 
-        return await ExecuteInTransactionAsync(async innerCt =>
+        return await ExecuteCashierTransactionAsync(request.CashierAccountId, async innerCt =>
         {
             var patient = await _context.Patients.FirstOrDefaultAsync(p => p.Id == request.PatientId, innerCt);
             if (patient == null)
@@ -1107,7 +1167,7 @@ public class BillingService : IBillingService
 
             string approvedByValue = !string.IsNullOrWhiteSpace(request.ApprovedBy)
                 ? request.ApprovedBy.Trim()
-                : (app?.Doctor != null ? (app.Doctor.FullName.StartsWith("BS") ? app.Doctor.FullName : $"BS. {app.Doctor.FullName}") : "BS. Phạm Thu Hằng");
+                : (app?.Doctor != null ? (app.Doctor.FullName.StartsWith("BS") ? app.Doctor.FullName : $"BS. {app.Doctor.FullName}") : "Chưa ghi nhận");
             string purposeValue = string.IsNullOrWhiteSpace(request.Purpose)
                 ? "Tạm ứng viện phí"
                 : request.Purpose.Trim();
@@ -1126,17 +1186,6 @@ public class BillingService : IBillingService
 
             _context.Payments.Add(payment);
             await _context.SaveChangesAsync(innerCt);
-
-            if (_context.Database.IsRelational())
-            {
-                await _context.Payments
-                    .Where(p => p.Id == payment.Id)
-                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.PaymentType, PaymentType.Deposit), innerCt);
-                var paymentTypeEntry = _context.Entry(payment).Property(p => p.PaymentType);
-                paymentTypeEntry.OriginalValue = PaymentType.Deposit;
-                paymentTypeEntry.CurrentValue = PaymentType.Deposit;
-                paymentTypeEntry.IsModified = false;
-            }
 
             if (request.CashierAccountId > 0)
             {
@@ -1169,7 +1218,7 @@ public class BillingService : IBillingService
 
     public async Task<PatientDepositSummaryDto> GetPatientDepositSummaryAsync(int patientId, CancellationToken ct = default)
     {
-        var deposits = await _context.Payments
+        var deposits = await OutpatientDeposits(_context.Payments)
             .AsNoTracking()
             .Include(p => p.Cashier)
             .Include(p => p.Invoice)!.ThenInclude(i => i.Appointment)
@@ -1194,7 +1243,7 @@ public class BillingService : IBillingService
         int? patientId = null,
         CancellationToken ct = default)
     {
-        var query = _context.Payments
+        var query = OutpatientDeposits(_context.Payments)
             .AsNoTracking()
             .Include(p => p.Invoice)!.ThenInclude(i => i.Patient)
             .Include(p => p.Invoice)!.ThenInclude(i => i.Appointment)
@@ -1244,7 +1293,7 @@ public class BillingService : IBillingService
 
     public async Task<DepositSummaryTotalsDto> GetDepositTotalsAsync(CancellationToken ct = default)
     {
-        var rows = await _context.Payments
+        var rows = await OutpatientDeposits(_context.Payments)
             .AsNoTracking()
             .Where(p => p.PaymentType == PaymentType.Deposit
                 && !p.Invoice.Patient.FullName.StartsWith("BN Test")
@@ -1289,7 +1338,7 @@ public class BillingService : IBillingService
         if (request.Method == PaymentMethod.BankTransfer && string.IsNullOrWhiteSpace(request.ReferenceCode))
             return Result.Failure<string>("MISSING_REFERENCE", "Vui lòng nhập mã giao dịch ngân hàng khi hoàn tiền qua chuyển khoản.");
 
-        return await ExecuteInTransactionAsync(async innerCt =>
+        return await ExecuteCashierTransactionAsync(request.CashierAccountId, async innerCt =>
         {
             var depositPayment = await LockDepositPaymentByIdAsync(request.DepositId, innerCt);
             if (depositPayment == null || depositPayment.PaymentType != PaymentType.Deposit)
@@ -1365,7 +1414,7 @@ public class BillingService : IBillingService
             return Result.Failure<QuickPatientDepositLookupDto>("PATIENT_NOT_FOUND", "Không tìm thấy thông tin bệnh nhân phù hợp.");
         }
 
-        var deposits = await _context.Payments
+        var deposits = await OutpatientDeposits(_context.Payments)
             .AsNoTracking()
             .Include(p => p.Cashier)
             .Include(p => p.Invoice)!.ThenInclude(i => i.Appointment)
@@ -1466,7 +1515,7 @@ public class BillingService : IBillingService
         if (string.IsNullOrWhiteSpace(request.Reason))
             return Result.Failure<RefundAllDepositsResultDto>("MISSING_REASON", "Bắt buộc phải nhập lý do tất toán & hoàn tiền.");
 
-        return await ExecuteInTransactionAsync(async innerCt =>
+        return await ExecuteCashierTransactionAsync(request.CashierAccountId, async innerCt =>
         {
             var patient = await _context.Patients.FirstOrDefaultAsync(p => p.Id == request.PatientId, innerCt);
             if (patient == null)
@@ -1574,7 +1623,7 @@ public class BillingService : IBillingService
         if (request.Method == PaymentMethod.BankTransfer && string.IsNullOrWhiteSpace(request.ReferenceCode))
             return Result.Failure<string>("MISSING_REFERENCE", "Vui lòng nhập mã giao dịch ngân hàng khi hoàn tiền qua chuyển khoản.");
 
-        return await ExecuteInTransactionAsync(async innerCt =>
+        return await ExecuteCashierTransactionAsync(request.CashierAccountId, async innerCt =>
         {
             Invoice? invoice;
             if (_context.Database.IsNpgsql())
@@ -1595,6 +1644,9 @@ public class BillingService : IBillingService
 
             if (invoice == null)
                 return Result.Failure<string>("NOT_FOUND", "Không tìm thấy hóa đơn viện phí.");
+
+            if (IsInpatientAppointment(invoice.Appointment))
+                return Result.Failure<string>("INPATIENT_INVOICE", "Hồ sơ nội trú được quyết toán tại quầy nội trú.");
 
             if (invoice.Status == InvoiceStatus.Unpaid)
                 return Result.Failure<string>("UNPAID_INVOICE", "Không thể hoàn tiền cho hóa đơn chưa thanh toán.");
@@ -1766,41 +1818,41 @@ public class BillingService : IBillingService
     {
         if (_context.Database.IsNpgsql())
         {
-            return _context.Payments
-                .FromSqlInterpolated($"SELECT * FROM payments WHERE id = {depositPaymentId} AND payment_type = 'DEPOSIT' FOR UPDATE")
+            return OutpatientDeposits(_context.Payments
+                .FromSqlInterpolated($"SELECT * FROM payments WHERE id = {depositPaymentId} AND payment_type = 'DEPOSIT' FOR UPDATE"))
                 .Include(p => p.Invoice)!.ThenInclude(i => i.Patient)
                 .FirstOrDefaultAsync(ct);
         }
 
-        return _context.Payments
+        return OutpatientDeposits(_context.Payments)
             .Include(p => p.Invoice)!.ThenInclude(i => i.Patient)
             .FirstOrDefaultAsync(p => p.Id == depositPaymentId && p.PaymentType == PaymentType.Deposit, ct);
     }
 
-    private async Task<List<Payment>> LockPatientDepositPaymentsAsync(int patientId, CancellationToken ct)
+    private async Task<List<Payment>> LockPatientDepositPaymentsAsync(int patientId, CancellationToken ct, int? appointmentId = null)
     {
         List<Payment> allDeposits;
         if (_context.Database.IsNpgsql())
         {
-            allDeposits = await _context.Payments
+            allDeposits = await OutpatientDeposits(_context.Payments
                 .FromSqlInterpolated($@"
                     SELECT p.*
                     FROM payments p
                     INNER JOIN invoices i ON i.id = p.invoice_id
-                    WHERE i.patient_id = {patientId} AND p.payment_type = 'DEPOSIT'
-                    ORDER BY p.paid_at
-                    FOR UPDATE OF p")
+                    WHERE i.patient_id = {patientId} AND ({appointmentId.HasValue} = FALSE OR i.appointment_id = {appointmentId.GetValueOrDefault()}) AND p.payment_type = 'DEPOSIT'
+                    ORDER BY p.paid_at, p.id
+                    FOR UPDATE OF p"))
                 .ToListAsync(ct);
         }
         else
         {
-            allDeposits = await _context.Payments
-                .Where(p => p.PaymentType == PaymentType.Deposit && p.Invoice.PatientId == patientId)
-                .OrderBy(p => p.PaidAt)
+            allDeposits = await OutpatientDeposits(_context.Payments)
+                .Where(p => p.PaymentType == PaymentType.Deposit && p.Invoice.PatientId == patientId && (!appointmentId.HasValue || p.Invoice.AppointmentId == appointmentId))
+                .OrderBy(p => p.PaidAt).ThenBy(p => p.Id)
                 .ToListAsync(ct);
         }
 
-        return allDeposits
+        return allDeposits.OrderBy(p => p.PaidAt).ThenBy(p => p.Id)
             .Where(p =>
             {
                 var meta = ParseDepositState(p.ReceiptEmail);
@@ -1819,17 +1871,18 @@ public class BillingService : IBillingService
 
         if (requestedAppointmentId.HasValue)
         {
-            app = await _context.Appointments
-                .Include(a => a.Doctor)
-                .Include(a => a.Invoice)
-                .FirstOrDefaultAsync(a => a.Id == requestedAppointmentId.Value, ct);
+            app = await LockAppointmentAsync(requestedAppointmentId.Value, ct);
+            if (app is null || app.PatientId != patientId || IsInpatientAppointment(app) ||
+                app.Invoice is { Status: not InvoiceStatus.Unpaid } ||
+                app.StatusId < (int)AppointmentStatusId.CheckedIn || app.StatusId > (int)AppointmentStatusId.Completed) return (null, null);
         }
         else
         {
             app = await _context.Appointments
                 .Include(a => a.Doctor)
                 .Include(a => a.Invoice)
-                .Where(a => a.PatientId == patientId && (a.Invoice == null || a.Invoice.Status != InvoiceStatus.Paid))
+                .Where(a => a.PatientId == patientId && (a.Invoice == null || a.Invoice.Status != InvoiceStatus.Paid) &&
+                    (a.Reason == null || !a.Reason.StartsWith(InpatientBillingScope.AppointmentReasonPrefix)))
                 .OrderByDescending(a => a.CreatedAt)
                 .FirstOrDefaultAsync(ct);
         }
@@ -1875,6 +1928,14 @@ public class BillingService : IBillingService
 
         return (app.Invoice, app);
     }
+
+    private static IQueryable<Payment> OutpatientDeposits(IQueryable<Payment> payments) =>
+        payments.Where(p => (p.Note == null || !p.Note.StartsWith(InpatientBillingScope.DepositPrefix)) &&
+            (p.Invoice.Appointment.Reason == null ||
+             !p.Invoice.Appointment.Reason.StartsWith(InpatientBillingScope.AppointmentReasonPrefix)));
+
+    private static bool IsInpatientAppointment(Appointment? appointment) =>
+        appointment?.Reason?.StartsWith(InpatientBillingScope.AppointmentReasonPrefix, StringComparison.Ordinal) == true;
 
     private Invoice UpsertPaidInvoice(Appointment app, InvoiceDetailDto detail, InsuranceCard? insuranceCard, DateTime now)
     {

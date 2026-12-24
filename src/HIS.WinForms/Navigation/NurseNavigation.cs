@@ -1,5 +1,4 @@
 using HIS.BLL.Interfaces;
-using HIS.BLL.Security;
 using HIS.BLL.Services;
 using HIS.WinForms.Pages;
 using HIS.WinForms.Pages.NurseClassic;
@@ -8,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace HIS.WinForms.Navigation;
 
 /// <summary>
-/// Cây điều hướng Classic cho vai trò Điều dưỡng / Lễ tân (NURSE) và Thu ngân (ketoan),
+/// Cây điều hướng Classic cho Điều dưỡng / Lễ tân (NURSE) và Thu ngân (CASHIER),
 /// dùng chung khung Top Nav -> Sidebar -> Content với Admin, Trưởng khoa và Bác sĩ.
 /// </summary>
 public static class NurseNavigation
@@ -32,11 +31,14 @@ public static class NurseNavigation
             {
                 new("nurse-cashier-grp", "Thu ngân & Thanh toán", new AdminNavItem[]
                 {
-                    new("nurse-cashier", "Thu ngân Ngoại trú & BHYT", sp => new NurseCashierPage(Svc<IBillingService>(sp), Svc<ICashierShiftService>(sp), actorId), AppIcons.Side_Billing),
+                    new("nurse-cashier", "Thu ngân Ngoại trú & BHYT", sp => new NurseCashierPage(Svc<IBillingService>(sp), Svc<ICashierShiftService>(sp), actorId, Svc<IEmailSender>(sp)), AppIcons.Side_Billing),
                     new("nurse-inpatient-cashier", "Thu ngân Nội trú (Tạm ứng & Ra viện)", sp => new InpatientCashierPage(Svc<IInpatientService>(sp), Svc<ICashierShiftService>(sp), actorId), AppIcons.Side_Billing)
                 }, AppIcons.Nav_Overview)
             };
         }
+
+        if (session?.IsNurse != true)
+            return Array.Empty<AdminNavGroup>();
 
         return new AdminNavGroup[]
         {
