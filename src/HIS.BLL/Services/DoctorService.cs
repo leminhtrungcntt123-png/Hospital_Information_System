@@ -1,8 +1,10 @@
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Options;
 using HIS.DAL;
 using HIS.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace HIS.BLL.Services;
 
@@ -10,11 +12,19 @@ public class DoctorService : IDoctorService
 {
     private readonly AppDbContext _context;
     private readonly TimeProvider _timeProvider;
+    private readonly QueueDispatchPolicy _dispatchPolicy;
+    private readonly IOptions<BookingOptions> _bookingOptions;
 
-    public DoctorService(AppDbContext context, TimeProvider timeProvider)
+    public DoctorService(
+        AppDbContext context,
+        TimeProvider timeProvider,
+        QueueDispatchPolicy dispatchPolicy,
+        IOptions<BookingOptions> bookingOptions)
     {
         _context = context;
         _timeProvider = timeProvider;
+        _dispatchPolicy = dispatchPolicy;
+        _bookingOptions = bookingOptions;
     }
 
     // Lấy danh sách bác sĩ kèm chuyên khoa và khoa phòng
@@ -56,40 +66,166 @@ public class DoctorService : IDoctorService
             .ToListAsync(cancellationToken);
     }
 
-    // Lấy danh sách bệnh nhân chờ khám theo bác sĩ và ca khám
+    // Lấy danh sách bệnh nhân chờ khám theo bác sĩ và ca khám (dùng chung QueueDispatchPolicy 5 tầng)
     public async Task<IReadOnlyList<QueuePatientDto>> GetQueuePatientsAsync(int doctorId, DateOnly date, ExamShift shift, CancellationToken cancellationToken = default)
     {
         var startDateTime = shift == ExamShift.Morning
-            ? date.ToDateTime(new TimeOnly(7, 0))
-            : date.ToDateTime(new TimeOnly(13, 0));
+            ? date.ToDateTime(TimeOnly.MinValue)
+            : date.ToDateTime(new TimeOnly(12, 0));
 
         var endDateTime = shift == ExamShift.Morning
             ? date.ToDateTime(new TimeOnly(12, 0))
-            : date.ToDateTime(new TimeOnly(18, 0));
+            : date.AddDays(1).ToDateTime(TimeOnly.MinValue);
 
-        return await _context.Appointments
+        var appointments = await _context.Appointments
             .AsNoTracking()
+            .Include(a => a.Patient)
+            .Include(a => a.Room)
+            .Include(a => a.Slot)
+            .Include(a => a.VitalSigns)
             .Where(a => a.DoctorId == doctorId &&
                         ((a.Slot != null &&
                           a.Slot.StartTime >= startDateTime &&
-                          a.Slot.StartTime <= endDateTime) ||
+                          a.Slot.StartTime < endDateTime) ||
                          (a.Slot == null &&
                           a.CreatedAt >= startDateTime &&
-                          a.CreatedAt <= endDateTime)) &&
+                          a.CreatedAt < endDateTime)) &&
                         (a.StatusId == (int)AppointmentStatusId.CheckedIn ||
                          a.StatusId == (int)AppointmentStatusId.ReadyForDoctor ||
                          a.StatusId == (int)AppointmentStatusId.InProgress))
-            .OrderByDescending(a => a.PriorityLevel)
-            .ThenBy(a => a.QueueNumber)
-            .Select(a => new QueuePatientDto(
-                a.Id,
-                a.AppointmentCode,
-                a.Patient.FullName,
-                a.QueueNumber,
-                a.PriorityLevel,
-                a.CheckedInAt,
-                a.StatusId))
             .ToListAsync(cancellationToken);
+
+        if (appointments.Count == 0)
+        {
+            return [];
+        }
+
+        var now = DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Unspecified);
+        var roomIds = appointments.Where(a => a.RoomId.HasValue).Select(a => a.RoomId!.Value).Distinct().ToList();
+        var roomStates = roomIds.Count > 0
+            ? await _context.RoomQueueStates
+                .AsNoTracking()
+                .Where(r => r.QueueDate == date && r.Shift == shift && roomIds.Contains(r.RoomId))
+                .ToDictionaryAsync(r => r.RoomId, cancellationToken)
+            : new Dictionary<int, RoomQueueState>();
+
+        var result = new List<QueuePatientDto>(appointments.Count);
+
+        // 1. Ca đang khám trực tiếp trong phòng (InProgress + InConsultation)
+        var inConsultation = appointments
+            .Where(a => a.StatusId == (int)AppointmentStatusId.InProgress && a.QueueStage == QueueStage.InConsultation)
+            .OrderByDescending(a => a.CalledAt ?? a.UpdatedAt)
+            .ToList();
+
+        foreach (var a in inConsultation)
+        {
+            result.Add(ToQueuePatientDto(a, 0, "Đang khám trong phòng", now, false, false));
+        }
+
+        // 2. Các ca đủ điều kiện điều phối theo QueueDispatchPolicy 5 tầng (gom theo phòng)
+        var dispatchable = appointments
+            .Where(a => (a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.VitalSigns != null && (a.QueueStage != QueueStage.Skipped || a.IsReinserted))
+                     || (a.StatusId == (int)AppointmentStatusId.InProgress && a.QueueStage == QueueStage.ReadyForResultReview))
+            .ToList();
+
+        var appById = dispatchable.ToDictionary(a => a.Id);
+        foreach (var group in dispatchable.GroupBy(a => a.RoomId ?? 0))
+        {
+            roomStates.TryGetValue(group.Key, out var stateEntity);
+            var candidates = group.Select(QueueService.ToCandidate).ToList();
+            var simulated = _dispatchPolicy.SimulateOrderAt(
+                candidates,
+                QueueDispatchState.FromEntity(stateEntity),
+                _bookingOptions.Value,
+                now);
+
+            foreach (var entry in simulated)
+            {
+                var a = appById[entry.Candidate.AppointmentId];
+                result.Add(ToQueuePatientDto(
+                    a,
+                    entry.ExpectedOrder,
+                    QueueDispatchPolicy.GetTierLabel(entry.Tier),
+                    now,
+                    entry.IsAgingWarning,
+                    entry.IsAgingTriggered,
+                    entry.WaitingMinutes));
+            }
+        }
+
+        // 3. Ca đang chờ kết quả CLS (InProgress + WaitingForLabs)
+        var waitingLabs = appointments
+            .Where(a => a.StatusId == (int)AppointmentStatusId.InProgress && a.QueueStage == QueueStage.WaitingForLabs)
+            .OrderBy(a => a.UpdatedAt)
+            .ToList();
+
+        foreach (var a in waitingLabs)
+        {
+            result.Add(ToQueuePatientDto(a, 0, "Chờ kết quả CLS", now, false, false));
+        }
+
+        // 4. Ca gọi nhỡ chưa chèn lại (ReadyForDoctor + Skipped)
+        var skipped = appointments
+            .Where(a => a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.QueueStage == QueueStage.Skipped && !a.IsReinserted)
+            .OrderBy(a => a.SkippedAt ?? a.UpdatedAt)
+            .ToList();
+
+        foreach (var a in skipped)
+        {
+            result.Add(ToQueuePatientDto(a, 0, "Gọi nhỡ (Skip)", now, false, false));
+        }
+
+        // 5. Ca đã check-in chờ đo sinh hiệu (hoặc ReadyForDoctor chưa có sinh hiệu)
+        var includedIds = result.Select(r => r.AppointmentId).ToHashSet();
+        var remaining = appointments
+            .Where(a => !includedIds.Contains(a.Id))
+            .OrderByDescending(a => a.PriorityLevel)
+            .ThenBy(a => a.CheckedInAt ?? a.CreatedAt)
+            .ThenBy(a => a.QueueSequence ?? int.MaxValue)
+            .ToList();
+
+        foreach (var a in remaining)
+        {
+            result.Add(ToQueuePatientDto(a, 0, "Chờ đo sinh hiệu", now, false, false));
+        }
+
+        return result;
+    }
+
+    private static QueuePatientDto ToQueuePatientDto(
+        Appointment a,
+        int expectedOrder,
+        string tierLabel,
+        DateTime now,
+        bool isAgingWarning,
+        bool isAgingTriggered,
+        int? waitingMinutesOverride = null)
+    {
+        var readyAt = a.ReadyAt ?? a.VitalSigns?.RecordedAt ?? a.CheckedInAt ?? a.CreatedAt;
+        int waitMins = waitingMinutesOverride ?? Math.Max(0, (int)Math.Floor((now - readyAt).TotalMinutes));
+
+        return new QueuePatientDto(
+            a.Id,
+            a.AppointmentCode,
+            a.Patient.FullName,
+            a.QueueNumber,
+            a.PriorityLevel,
+            a.CheckedInAt,
+            a.StatusId,
+            a.BookingChannel,
+            a.QueueStage,
+            a.IsLateArrival,
+            a.PriorityReason,
+            readyAt,
+            a.Slot?.StartTime,
+            waitMins,
+            isAgingWarning,
+            isAgingTriggered,
+            a.RoomId ?? 0,
+            a.Room?.RoomNumber,
+            expectedOrder,
+            tierLabel,
+            a.IsReinserted);
     }
 
     // Bắt đầu khám bệnh cho lượt khám (ReadyForDoctor -> InProgress)
@@ -156,6 +292,8 @@ public class DoctorService : IDoctorService
 
             var now = _timeProvider.GetLocalNow().DateTime;
             appointment.StatusId = (int)AppointmentStatusId.InProgress;
+            appointment.QueueStage = QueueStage.InConsultation;
+            appointment.CalledAt ??= now;
             appointment.UpdatedAt = now;
 
             _context.AppointmentStatusHistories.Add(new AppointmentStatusHistory
@@ -280,11 +418,18 @@ public class DoctorService : IDoctorService
             }
         }
 
-        // Chỉ chuyển sang Completed khi không có chỉ định chờ kết quả; nếu có chỉ định giữ InProgress để bác sĩ chẩn đoán tiếp ở tab Chỉ định & kết quả
+        // Chỉ chuyển sang Completed khi không có chỉ định chờ kết quả; nếu có chỉ định giữ InProgress + QueueStage = WaitingForLabs
         appointment.UpdatedAt = now;
-        if (!waitingForLabs && oldStatus != AppointmentStatusId.Completed)
+        if (waitingForLabs)
+        {
+            appointment.QueueStage = QueueStage.WaitingForLabs;
+            await ClearCurrentQueueCallIfMatchedAsync(appointment, now, cancellationToken);
+        }
+        else if (oldStatus != AppointmentStatusId.Completed)
         {
             appointment.StatusId = (int)AppointmentStatusId.Completed;
+            appointment.QueueStage = QueueStage.InConsultation;
+            await ClearCurrentQueueCallIfMatchedAsync(appointment, now, cancellationToken);
 
             _context.AppointmentStatusHistories.Add(new AppointmentStatusHistory
             {
@@ -376,6 +521,7 @@ public class DoctorService : IDoctorService
 
         record.Appointment.StatusId = (int)AppointmentStatusId.Completed;
         record.Appointment.UpdatedAt = now;
+        await ClearCurrentQueueCallIfMatchedAsync(record.Appointment, now, cancellationToken);
 
         _context.AppointmentStatusHistories.Add(new AppointmentStatusHistory
         {
@@ -941,8 +1087,42 @@ public class DoctorService : IDoctorService
 
         _context.LabResults.Add(labResult);
         labOrder.Status = LabOrderStatus.Completed;
+
+        // Nếu tất cả chỉ định CLS của bệnh án đã có kết quả, tự động chuyển lượt khám sang ReadyForResultReview (Tầng 3a)
+        bool hasOtherPendingLabs = await _context.LabOrders
+            .AnyAsync(l => l.MedicalRecordId == labOrder.MedicalRecordId
+                        && l.Id != labOrder.Id
+                        && l.Status != LabOrderStatus.Completed, cancellationToken);
+
+        var appointment = labOrder.MedicalRecord.Appointment;
+        if (!hasOtherPendingLabs && appointment.StatusId == (int)AppointmentStatusId.InProgress)
+        {
+            appointment.QueueStage = QueueStage.ReadyForResultReview;
+            appointment.ReadyAt = DateTime.SpecifyKind(now, DateTimeKind.Unspecified);
+            appointment.UpdatedAt = now;
+        }
+
         await _context.SaveChangesAsync(cancellationToken);
         return Result.Success();
+    }
+
+    private async Task ClearCurrentQueueCallIfMatchedAsync(Appointment appointment, DateTime now, CancellationToken ct)
+    {
+        if (!appointment.RoomId.HasValue)
+        {
+            return;
+        }
+
+        var activeStates = await _context.RoomQueueStates
+            .Where(r => r.RoomId == appointment.RoomId.Value && r.CurrentAppointmentId == appointment.Id)
+            .ToListAsync(ct);
+
+        foreach (var state in activeStates)
+        {
+            state.CurrentAppointmentId = null;
+            state.RecallCount = 0;
+            state.UpdatedAt = now;
+        }
     }
 
     public async Task<IReadOnlyList<LabTestParameterDto>> GetLabTestParametersAsync(

@@ -38,6 +38,8 @@ public sealed class GuestBookingRequest
     public int? PatientId { get; set; }
 
     public int? BookedByAccountId { get; set; }
+
+    public bool ConsentAccepted { get; set; }
 }
 
 public sealed class SendBookingOtpRequest
@@ -57,7 +59,9 @@ public sealed record GuestBookingSlot(
     DateTime StartTime,
     DateTime EndTime,
     string Room,
-    int Remaining);
+    int Remaining,
+    int ShiftOnlineQuota = 0,
+    int ShiftOnlineRemaining = 0);
 
 public sealed record GuestBookingReceipt(
     string AppointmentCode,
@@ -66,4 +70,5 @@ public sealed record GuestBookingReceipt(
     string Department,
     string Room,
     DateTime StartTime,
-    DateTime EndTime);
+    DateTime EndTime,
+    string? QrCodeDataUri = null);

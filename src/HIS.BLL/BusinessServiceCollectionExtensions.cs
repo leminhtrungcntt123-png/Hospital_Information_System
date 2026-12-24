@@ -13,6 +13,7 @@ public static class BusinessServiceCollectionExtensions
     public static IServiceCollection AddHisBusiness(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<TimeProvider, VietnamTimeProvider>();
+        services.AddSingleton<QueueDispatchPolicy>();
 
         services.AddOptions<BookingOptions>()
             .Bind(configuration.GetSection(BookingOptions.SectionName))

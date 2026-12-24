@@ -10,7 +10,7 @@ public static class AppointmentStateMachine
         [AppointmentStatusId.Confirmed] = [AppointmentStatusId.CheckedIn, AppointmentStatusId.Cancelled, AppointmentStatusId.NoShow, AppointmentStatusId.RescheduleRequired],
         [AppointmentStatusId.CheckedIn] = [AppointmentStatusId.ReadyForDoctor, AppointmentStatusId.Cancelled, AppointmentStatusId.Expired],
         [AppointmentStatusId.ReadyForDoctor] = [AppointmentStatusId.InProgress, AppointmentStatusId.Expired],
-        [AppointmentStatusId.InProgress] = [AppointmentStatusId.Completed, AppointmentStatusId.Expired],
+        [AppointmentStatusId.InProgress] = [AppointmentStatusId.Completed, AppointmentStatusId.Expired, AppointmentStatusId.ReadyForDoctor],
         [AppointmentStatusId.RescheduleRequired] = [AppointmentStatusId.Cancelled, AppointmentStatusId.Pending, AppointmentStatusId.Confirmed],
         [AppointmentStatusId.Completed] = [],
         [AppointmentStatusId.Cancelled] = [],

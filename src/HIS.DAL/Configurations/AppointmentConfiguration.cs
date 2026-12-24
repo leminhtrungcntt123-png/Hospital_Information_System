@@ -14,6 +14,9 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
             t.HasCheckConstraint("ck_appointments_booking_channel", "booking_channel IN ('WEB','ON_SITE')");
             t.HasCheckConstraint("ck_appointments_visit_type", "visit_type IN ('SCHEDULED','WALK_IN')");
             t.HasCheckConstraint("ck_appointments_priority_level", "priority_level BETWEEN 0 AND 3");
+            t.HasCheckConstraint("ck_appointments_queue_stage", "queue_stage IN ('WAITING_NEW_EXAM','IN_CONSULTATION','SKIPPED','WAITING_FOR_LABS','READY_FOR_RESULT_REVIEW')");
+            t.HasCheckConstraint("ck_appointments_skip_count", "skip_count >= 0");
+            t.HasCheckConstraint("ck_appointments_reschedule_count", "reschedule_count >= 0");
         });
 
         builder.HasKey(e => e.Id);
@@ -24,7 +27,21 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
         builder.Property(e => e.BookingChannel).HasConversion<UpperSnakeCaseEnumConverter<BookingChannel>>().HasMaxLength(15).HasDefaultValue(BookingChannel.Web);
         builder.Property(e => e.VisitType).HasConversion<UpperSnakeCaseEnumConverter<VisitType>>().HasMaxLength(15).HasDefaultValue(VisitType.Scheduled);
         builder.Property(e => e.PriorityLevel).HasDefaultValue(0);
+        builder.Property(e => e.PriorityReason).HasMaxLength(120);
         builder.Property(e => e.QueueNumber).HasMaxLength(10);
+        builder.Property(e => e.QueueSequence);
+        builder.Property(e => e.QueueStage)
+            .HasConversion<UpperSnakeCaseEnumConverter<QueueStage>>()
+            .HasMaxLength(30)
+            .HasDefaultValue(QueueStage.WaitingNewExam);
+        builder.Property(e => e.IsLateArrival).HasDefaultValue(false);
+        builder.Property(e => e.ReadyAt).HasColumnType("timestamp without time zone");
+        builder.Property(e => e.SkipCount).HasDefaultValue(0);
+        builder.Property(e => e.SkippedAt).HasColumnType("timestamp without time zone");
+        builder.Property(e => e.ReinsertAtCallSeq);
+        builder.Property(e => e.IsReinserted).HasDefaultValue(false);
+        builder.Property(e => e.RescheduleCount).HasDefaultValue(0);
+        builder.Property(e => e.ConsentAcceptedAt).HasColumnType("timestamp without time zone");
         builder.Property(e => e.Reason).HasMaxLength(255);
         builder.Property(e => e.ContactEmail).HasMaxLength(100);
         builder.Property(e => e.HoldUntil).HasColumnType("timestamp without time zone");
@@ -86,5 +103,8 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
             .IsUnique()
             .HasFilter("slot_id IS NOT NULL AND status_id IN (1,2,3,4,5)")
             .HasDatabaseName("uq_patient_slot_active");
+
+        builder.HasIndex(e => new { e.RoomId, e.StatusId, e.QueueStage, e.PriorityLevel })
+            .HasDatabaseName("idx_appointments_room_queue");
     }
 }

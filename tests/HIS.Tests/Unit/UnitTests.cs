@@ -30,9 +30,17 @@ public class RegisterPatientRequestValidatorTests
     [Fact]
     public void Should_Pass_When_Request_Is_Valid()
     {
-        var model = new RegisterPatientRequest("patient1", "Password123", "Nguyễn Văn A", new DateOnly(1995, 1, 1), "0912345678", "patient@test.com");
+        var model = new RegisterPatientRequest("patient1", "Password123", "Nguyễn Văn A", new DateOnly(1995, 1, 1), "0912345678", "patient@test.com", ConsentAccepted: true);
         var result = _validator.TestValidate(model);
         result.ShouldNotHaveAnyValidationErrors();
+    }
+
+    [Fact]
+    public void Should_Have_Error_When_Consent_Is_Not_Accepted()
+    {
+        var model = new RegisterPatientRequest("patient1", "Password123", "Nguyễn Văn A", new DateOnly(1995, 1, 1), "0912345678", "patient@test.com", ConsentAccepted: false);
+        var result = _validator.TestValidate(model);
+        result.ShouldHaveValidationErrorFor(x => x.ConsentAccepted);
     }
 }
 
@@ -53,6 +61,7 @@ public class AppointmentStateMachineTests
     [InlineData(AppointmentStatusId.ReadyForDoctor, AppointmentStatusId.InProgress, true)]
     [InlineData(AppointmentStatusId.ReadyForDoctor, AppointmentStatusId.Completed, false)]
     [InlineData(AppointmentStatusId.InProgress, AppointmentStatusId.Completed, true)]
+    [InlineData(AppointmentStatusId.InProgress, AppointmentStatusId.ReadyForDoctor, true)]
     [InlineData(AppointmentStatusId.Completed, AppointmentStatusId.Cancelled, false)]
     [InlineData(AppointmentStatusId.Cancelled, AppointmentStatusId.Confirmed, false)]
     [InlineData(AppointmentStatusId.Cancelled, AppointmentStatusId.Completed, false)]

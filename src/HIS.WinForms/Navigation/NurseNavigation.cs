@@ -34,7 +34,7 @@ public static class NurseNavigation
                 {
                     new("nurse-cashier", "Thu ngân Ngoại trú & BHYT", sp => new NurseCashierPage(Svc<IBillingService>(sp), Svc<ICashierShiftService>(sp), actorId), AppIcons.Side_Billing),
                     new("nurse-inpatient-cashier", "Thu ngân Nội trú (Tạm ứng & Ra viện)", sp => new InpatientCashierPage(Svc<IInpatientService>(sp), Svc<ICashierShiftService>(sp), actorId), AppIcons.Side_Billing),
-                    new("nurse-reception", "Tiếp đón & Gọi số", sp => new NurseReceptionPage(Svc<IReceptionService>(sp), actorId), AppIcons.Side_Appointments)
+                    new("nurse-reception", "Tiếp đón & Gọi số", sp => new NurseReceptionPage(Svc<IReceptionService>(sp), actorId, Svc<IServiceScopeFactory>(sp)), AppIcons.Side_Appointments)
                 }, AppIcons.Nav_Overview),
                 new("nurse-records", "Hồ sơ người khám", new AdminNavItem[]
                 {
@@ -48,7 +48,7 @@ public static class NurseNavigation
             new("nurse-work", "Công việc hôm nay", new AdminNavItem[]
             {
                 new("nurse-dashboard", "Bàn làm việc", sp => new NurseDashboardPage(Svc<INurseDashboardService>(sp), actorId), AppIcons.Side_Dashboard),
-                new("nurse-reception", "Tiếp đón & Gọi số", sp => new NurseReceptionPage(Svc<IReceptionService>(sp), actorId), AppIcons.Side_Appointments),
+                new("nurse-reception", "Tiếp đón & Gọi số", sp => new NurseReceptionPage(Svc<IReceptionService>(sp), actorId, Svc<IServiceScopeFactory>(sp)), AppIcons.Side_Appointments),
                 new("nurse-vitals", "Đo sinh hiệu ngoại trú", sp => new NurseVitalSignsPage(Svc<IVitalSignsService>(sp), actorId), AppIcons.Kpi_Patients),
                 new("nurse-cashier", "Thu ngân Ngoại trú & BHYT", sp => new NurseCashierPage(Svc<IBillingService>(sp), Svc<ICashierShiftService>(sp), actorId), AppIcons.Side_Billing),
                 new("nurse-inpatient-cashier", "Thu ngân Nội trú", sp => new InpatientCashierPage(Svc<IInpatientService>(sp), Svc<ICashierShiftService>(sp), actorId), AppIcons.Side_Billing)

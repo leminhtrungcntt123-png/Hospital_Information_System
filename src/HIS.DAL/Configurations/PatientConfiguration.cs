@@ -12,6 +12,7 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
         builder.ToTable("patients", t =>
         {
             t.HasCheckConstraint("ck_patients_gender", "gender IN ('MALE','FEMALE','OTHER')");
+            t.HasCheckConstraint("ck_patients_no_show_count", "no_show_count >= 0");
         });
 
         builder.HasKey(e => e.Id);
@@ -25,6 +26,8 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
         builder.Property(e => e.PhoneNumber).HasMaxLength(15).IsRequired();
         builder.Property(e => e.Address).HasMaxLength(255);
         builder.Property(e => e.Allergies).HasMaxLength(500);
+        builder.Property(e => e.NoShowCount).HasDefaultValue(0);
+        builder.Property(e => e.HealthDataConsentAt).HasColumnType("timestamp without time zone");
         builder.Property(e => e.CreatedAt).HasColumnType("timestamp without time zone").HasDefaultValueSql("now()");
     }
 }

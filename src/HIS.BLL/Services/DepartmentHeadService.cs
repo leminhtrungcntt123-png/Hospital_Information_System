@@ -1037,7 +1037,8 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                         a.StatusId == (int)AppointmentStatusId.InProgress ||
                         a.StatusId == (int)AppointmentStatusId.Confirmed)
             .OrderByDescending(a => a.PriorityLevel)
-            .ThenBy(a => a.QueueNumber)
+            .ThenBy(a => a.QueueSequence ?? int.MaxValue)
+            .ThenBy(a => a.CheckedInAt ?? a.CreatedAt)
             .Select(a => new DepartmentQueueItemDto(
                 a.Id,
                 a.AppointmentCode,

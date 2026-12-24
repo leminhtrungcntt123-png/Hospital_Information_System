@@ -19,6 +19,7 @@
     <PackageReference Include="FluentValidation" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
     <PackageReference Include="BCrypt.Net-Next" />
+    <PackageReference Include="QRCoder" />
   </ItemGroup>
 
 </Project>

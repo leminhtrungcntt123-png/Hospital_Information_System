@@ -15,7 +15,8 @@ namespace HIS.BLL.Services;
 public sealed class ReceptionService(
     AppDbContext db,
     TimeProvider clock,
-    IOptions<BookingOptions> options) : IReceptionService
+    IOptions<BookingOptions> options,
+    ISlotGenerationService slotGenerationService) : IReceptionService
 {
     private DateTime Now => DateTime.SpecifyKind(clock.GetLocalNow().DateTime, DateTimeKind.Unspecified);
 
@@ -45,7 +46,7 @@ public sealed class ReceptionService(
 
         var start = Today.ToDateTime(TimeOnly.MinValue);
         var end = start.AddDays(1);
-        search = search?.Trim();
+        search = QueuePriorityRules.ExtractAppointmentCode(search);
 
         var visits = db.Appointments
             .AsNoTracking()
@@ -86,7 +87,10 @@ public sealed class ReceptionService(
                 a.BookingChannel,
                 a.StatusId,
                 a.QueueNumber,
-                a.PriorityLevel))
+                a.PriorityLevel,
+                a.IsLateArrival,
+                a.PriorityReason,
+                a.Slot != null ? a.Slot.StartTime : null))
             .Take(100)
             .ToListAsync(ct);
 
@@ -99,7 +103,6 @@ public sealed class ReceptionService(
                 && s.Status == DoctorScheduleStatus.Approved
                 && s.WorkDate == Today
                 && s.RoomId != null
-                // cùng điều kiện với đăng ký vãng lai (phòng phải thuộc khoa), tránh hiện ca rồi báo "không còn tiếp nhận"
                 && s.Room != null && s.Room.DepartmentId == nurse.DepartmentId
                 && !db.ScheduleExceptions
                     .Any(e => e.DoctorId == s.DoctorId
@@ -140,13 +143,28 @@ public sealed class ReceptionService(
             Today,
             rows,
             choices,
-            patients));
+            patients,
+            nurse.DepartmentId ?? 0));
     }
 
-    public Task<Result<string>> CheckInAsync(
+    public async Task<Result<string>> CheckInAsync(
         int staffAccountId,
         int appointmentId,
         bool identityVerified,
+        CancellationToken ct = default)
+    {
+        var result = await CheckInWithDetailsAsync(staffAccountId, appointmentId, identityVerified, null, null, ct);
+        return result.IsSuccess && result.Value != null
+            ? Result.Success(result.Value.QueueNumber)
+            : Result.Failure<string>(result.Error);
+    }
+
+    public Task<Result<CheckInResultDto>> CheckInWithDetailsAsync(
+        int staffAccountId,
+        int appointmentId,
+        bool identityVerified,
+        int? priorityLevel = null,
+        string? priorityReason = null,
         CancellationToken ct = default) => WriteAsync(
         staffAccountId,
         async nurse =>
@@ -164,7 +182,16 @@ public sealed class ReceptionService(
                     && a.CheckedInAt != null
                     && a.QueueNumber != null)
             {
-                return a.QueueNumber;
+                var seqExisting = a.QueueSequence ?? QueuePriorityRules.ParseQueueSequence(a.QueueNumber, a.Id);
+                return new CheckInResultDto(
+                    a.QueueNumber,
+                    seqExisting,
+                    a.IsLateArrival,
+                    a.PriorityLevel,
+                    a.PriorityReason,
+                    a.IsLateArrival
+                        ? $"Khách trễ quá {options.Value.LateGraceMinutes} phút — đã tự động xếp vào luồng B."
+                        : null);
             }
 
             Require(
@@ -210,19 +237,52 @@ public sealed class ReceptionService(
                 link.Status = LinkStatus.Active;
                 link.VerifiedBy = staffAccountId;
                 link.VerifiedAt = Now;
-                // Identity verification does not grant access to another adult's medical records.
                 link.CanViewRecords = link.Relationship == PatientRelationship.Self
                     || link.Relationship == PatientRelationship.Child
                     && a.Patient.DateOfBirth.AddYears(18) > Today;
             }
 
-            a.QueueNumber = await IssueNumberAsync(a.RoomId!.Value, schedule!.Shift, BookingChannel.Web, ct);
+            var (queueNumber, queueSeq) = await IssueNumberAsync(a.RoomId!.Value, schedule!.Shift, BookingChannel.Web, ct);
+            bool isLate = Now > a.Slot.StartTime.AddMinutes(options.Value.LateGraceMinutes);
+
+            if (priorityLevel.HasValue)
+            {
+                a.PriorityLevel = Math.Clamp(priorityLevel.Value, 0, 3);
+                a.PriorityReason = string.IsNullOrWhiteSpace(priorityReason) ? null : priorityReason.Trim();
+            }
+            else if (a.PriorityLevel == 0)
+            {
+                var suggested = QueuePriorityRules.SuggestByAge(a.Patient.DateOfBirth, Today);
+                if (suggested.Level > 0)
+                {
+                    a.PriorityLevel = suggested.Level;
+                    a.PriorityReason = suggested.Reason;
+                }
+            }
+
+            a.QueueNumber = queueNumber;
+            a.QueueSequence = queueSeq;
+            a.QueueStage = QueueStage.WaitingNewExam;
+            a.IsLateArrival = isLate;
             a.CheckedInAt = Now;
             a.StatusId = (int)AppointmentStatusId.CheckedIn;
-            db.AppointmentStatusHistories.Add(new AppointmentStatusHistory { Appointment = a, OldStatusId = 2, NewStatusId = 3, PerformedBy = staffAccountId, ChangedAt = Now });
-            Audit(staffAccountId, a.PatientId, "CHECK_IN_WEB");
+            a.UpdatedAt = Now;
 
-            return a.QueueNumber;
+            db.AppointmentStatusHistories.Add(new AppointmentStatusHistory
+            {
+                Appointment = a,
+                OldStatusId = (int)AppointmentStatusId.Confirmed,
+                NewStatusId = (int)AppointmentStatusId.CheckedIn,
+                PerformedBy = staffAccountId,
+                ChangedAt = Now
+            });
+            Audit(staffAccountId, a.PatientId, isLate ? "CHECK_IN_WEB_LATE" : "CHECK_IN_WEB");
+
+            string? warning = isLate
+                ? $"Khách trễ quá {options.Value.LateGraceMinutes} phút so với giờ hẹn ({a.Slot.StartTime:HH:mm}) — đã tự động xếp vào luồng B."
+                : null;
+
+            return new CheckInResultDto(queueNumber, queueSeq, isLate, a.PriorityLevel, a.PriorityReason, warning);
         },
         ct);
 
@@ -342,25 +402,36 @@ public sealed class ReceptionService(
                     ct),
                 "Người khám đã có lượt đang hiệu lực hôm nay tại khoa.");
 
+            var (queueNumber, queueSeq) = await IssueNumberAsync(schedule!.RoomId!.Value, schedule.Shift, BookingChannel.OnSite, ct);
+
             var a = new Appointment
             {
                 AppointmentCode = "HIS-" + Today.ToString("yyyyMMdd") + "-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)),
                 Patient = patient,
                 DepartmentId = nurse.DepartmentId,
-                DoctorId = schedule!.DoctorId,
+                DoctorId = schedule.DoctorId,
                 RoomId = schedule.RoomId,
                 BookingChannel = BookingChannel.OnSite,
                 VisitType = VisitType.WalkIn,
-                StatusId = 3,
+                StatusId = (int)AppointmentStatusId.CheckedIn,
                 CheckedInAt = Now,
-                QueueNumber = await IssueNumberAsync(schedule.RoomId!.Value, schedule.Shift, BookingChannel.OnSite, ct),
-                PriorityLevel = request.PriorityLevel,
+                QueueNumber = queueNumber,
+                QueueSequence = queueSeq,
+                QueueStage = QueueStage.WaitingNewExam,
+                PriorityLevel = Math.Clamp(request.PriorityLevel, 0, 3),
+                PriorityReason = string.IsNullOrWhiteSpace(request.PriorityReason) ? null : request.PriorityReason.Trim(),
                 Reason = request.Reason?.Trim(),
                 CreatedAt = Now,
                 UpdatedAt = Now
             };
             db.Appointments.Add(a);
-            db.AppointmentStatusHistories.Add(new AppointmentStatusHistory { Appointment = a, NewStatusId = 3, PerformedBy = staffAccountId, ChangedAt = Now });
+            db.AppointmentStatusHistories.Add(new AppointmentStatusHistory
+            {
+                Appointment = a,
+                NewStatusId = (int)AppointmentStatusId.CheckedIn,
+                PerformedBy = staffAccountId,
+                ChangedAt = Now
+            });
             await db.SaveChangesAsync(ct);
             Audit(staffAccountId, patient.Id, "REGISTER_WALK_IN");
 
@@ -368,21 +439,35 @@ public sealed class ReceptionService(
         },
         ct);
 
+    public async Task<Result<int>> FinalizeShiftNoShowsAsync(int staffAccountId, CancellationToken ct = default)
+    {
+        var nurse = await NurseAsync(staffAccountId, ct);
+        if (nurse == null || nurse.DepartmentId == null)
+        {
+            return Result.Failure<int>("Forbidden", "Tài khoản chưa có quyền chốt vắng mặt trong khoa.");
+        }
+
+        return await slotGenerationService.ProcessNoShowsAsync(nurse.DepartmentId.Value, staffAccountId, ct);
+    }
+
     public static bool CanCheckIn(
         DateTime now,
         DateTime slot,
         DateTime shiftEnd,
         int earlyMinutes) => now.Date == slot.Date;
 
-    private async Task<string> IssueNumberAsync(
+    private async Task<(string QueueNumber, int QueueSequence)> IssueNumberAsync(
         int roomId,
         ExamShift shift,
         BookingChannel channel,
         CancellationToken ct)
     {
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_advisory_xact_lock({roomId}, {Today.DayNumber * 10 + (int)shift * 2 + (int)channel})",
-            ct);
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock({roomId}, {Today.DayNumber * 10 + (int)shift * 2 + (int)channel})",
+                ct);
+        }
 
         var counter = await db.QueueCounters
             .SingleOrDefaultAsync(q => q.QueueDate == Today
@@ -403,8 +488,8 @@ public sealed class ReceptionService(
         }
 
         counter.LastNumber++;
-
-        return (channel == BookingChannel.Web ? "O" : "W") + counter.LastNumber.ToString("D2");
+        var queueNo = QueuePriorityRules.FormatQueueNumber(channel, counter.LastNumber);
+        return (queueNo, counter.LastNumber);
     }
 
     private void Audit(
@@ -422,32 +507,37 @@ public sealed class ReceptionService(
         }
     }
 
-    private async Task<Result<string>> WriteAsync(
+    private async Task<Result<T>> WriteAsync<T>(
         int accountId,
-        Func<Nurse, Task<string>> action,
+        Func<Nurse, Task<T>> action,
         CancellationToken ct)
     {
         try
         {
             return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+            {
+                db.ChangeTracker.Clear();
+                await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+                var nurse = await NurseAsync(accountId, ct);
+                Require(nurse != null, "Tài khoản chưa có quyền tiếp nhận trong khoa.");
+                if (db.Database.IsNpgsql())
                 {
-                    db.ChangeTracker.Clear();
-                    await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-                    var nurse = await NurseAsync(accountId, ct);
-                    Require(nurse != null, "Tài khoản chưa có quyền tiếp nhận trong khoa.");
-                    await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({nurse!.DepartmentId!.Value}, {Today.DayNumber})", ct);
-                    var number = await action(nurse);
-                    await db.SaveChangesAsync(ct);
-                    await tx.CommitAsync(ct);
+                    await db.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT pg_advisory_xact_lock({nurse!.DepartmentId!.Value}, {Today.DayNumber})", ct);
+                }
 
-                    return Result.Success(number);
-                });
+                var result = await action(nurse!);
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+
+                return Result.Success(result);
+            });
         }
         catch (ReceptionException e)
         {
             db.ChangeTracker.Clear();
 
-            return Result.Failure<string>("Reception", e.Message);
+            return Result.Failure<T>("Reception", e.Message);
         }
     }
 }

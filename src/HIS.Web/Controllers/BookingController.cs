@@ -232,7 +232,7 @@ public class BookingController(
         <p style=""margin: 0;""><strong>Phòng khám:</strong> {System.Net.WebUtility.HtmlEncode(receipt.Room)}</p>
         {reasonRow}
     </div>
-    <p style=""font-size: 12px; color: #627d92; margin: 0 0 6px 0;"">Vui lòng đến trước giờ khám 15 phút, mang theo giấy tờ tùy thân / thẻ BHYT (nếu có) và cung cấp <strong>mã lịch hẹn {System.Net.WebUtility.HtmlEncode(receipt.AppointmentCode)}</strong> tại quầy tiếp nhận.</p>
+    <p style=""font-size: 12px; color: #627d92; margin: 0 0 6px 0;""><strong>Lưu ý tiếp nhận:</strong> Vui lòng có mặt trước giờ khám 15 phút, mang theo giấy tờ tùy thân / thẻ BHYT (nếu có) và xuất trình <strong>mã lịch hẹn / mã QR {System.Net.WebUtility.HtmlEncode(receipt.AppointmentCode)}</strong> tại quầy. Check-in trễ quá 15 phút sẽ tự động chuyển sang luồng trực tiếp (nhánh B).</p>
     <p style=""font-size: 12px; color: #8ba2b1; margin: 12px 0 0 0; text-align: center;"">© 2026 MediCare · Hệ thống thông tin bệnh viện trực tuyến</p>
 </div>";
                     try
@@ -246,7 +246,7 @@ public class BookingController(
                     }
                 }
 
-                return Json(new { receipt, emailSent, sentEmail = receiptEmail });
+                return Json(new { receipt, qrCodeDataUri = receipt.QrCodeDataUri, emailSent, sentEmail = receiptEmail });
             }
             return BadRequest(new { message = result.Error.Message });
         }

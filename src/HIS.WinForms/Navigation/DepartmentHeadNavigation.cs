@@ -21,12 +21,18 @@ public static class DepartmentHeadNavigation
         T? Svc<T>(IServiceProvider? sp) where T : class
             => sp?.GetService<T>() ?? serviceProvider?.GetService<T>();
 
+        var overviewItems = new List<AdminNavItem>
+        {
+            new("dept-dashboard", "Tổng quan vận hành", sp => new DepartmentHeadDashboardPage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_Dashboard)
+        };
+        if (session?.IsParaclinicalDepartment == true)
+        {
+            overviewItems.Insert(0, new("dept-paraclinical", "Cận lâm sàng (Trả kết quả)", sp => new ParaclinicalPage(Svc<IDoctorService>(sp), Svc<IHospitalCatalogService>(sp), session), AppIcons.Side_AuditLog));
+        }
+
         return new AdminNavGroup[]
         {
-            new("dept-overview", "Tổng quan khoa", new AdminNavItem[]
-            {
-                new("dept-dashboard", "Tổng quan vận hành", sp => new DepartmentHeadDashboardPage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_Dashboard)
-            }, AppIcons.Nav_Overview),
+            new("dept-overview", "Tổng quan khoa", overviewItems.ToArray(), AppIcons.Nav_Overview),
             new("dept-scheduling", "Lịch khám & Điều phối", new AdminNavItem[]
             {
                 new("dept-schedules", "Lịch khám mẫu & Phân công", sp => new DepartmentSchedulePage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_WeeklyBoard),

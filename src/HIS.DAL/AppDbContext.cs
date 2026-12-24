@@ -66,6 +66,7 @@ public class AppDbContext : DbContext
     public DbSet<ScheduleException> ScheduleExceptions => Set<ScheduleException>();
     public DbSet<AppointmentSlot> AppointmentSlots => Set<AppointmentSlot>();
     public DbSet<QueueCounter> QueueCounters => Set<QueueCounter>();
+    public DbSet<RoomQueueState> RoomQueueStates => Set<RoomQueueState>();
     public DbSet<Appointment> Appointments => Set<Appointment>();
     public DbSet<AppointmentStatusHistory> AppointmentStatusHistories => Set<AppointmentStatusHistory>();
     public DbSet<Notification> Notifications => Set<Notification>();
@@ -130,6 +131,10 @@ public class AppDbContext : DbContext
                 else if (entry.Entity is InpatientRecord inpatientRecord)
                 {
                     inpatientRecord.UpdatedAt = utcNow;
+                }
+                else if (entry.Entity is RoomQueueState roomQueueState)
+                {
+                    roomQueueState.UpdatedAt = utcNow;
                 }
             }
         }
