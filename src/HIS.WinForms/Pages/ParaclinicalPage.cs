@@ -44,6 +44,7 @@ public sealed class ParaclinicalPage : UserControl
     private ParaclinicalOrderDto? _selectedOrder;
     private List<ParamGridRow> _paramRows = [];
     private bool _isLoading;
+    private readonly SemaphoreSlim _dbLock = new(1, 1);
 
     public ParaclinicalPage(
         IDoctorService? doctorService,
@@ -441,6 +442,7 @@ public sealed class ParaclinicalPage : UserControl
     private async Task LoadOrdersAsync()
     {
         if (_doctorService == null) return;
+        await _dbLock.WaitAsync();
         _isLoading = true;
         try
         {
@@ -472,6 +474,16 @@ public sealed class ParaclinicalPage : UserControl
 
             _lblFooterStatus.Text = $"Tổng số phiếu hiển thị: {_orders.Count}.";
             _lblFooterStatus.ForeColor = ThemeColors.MutedText;
+
+            if (_gridOrders.Rows.Count > 0)
+            {
+                _gridOrders.Rows[0].Selected = true;
+                await BindSelectedOrderCoreAsync();
+            }
+            else
+            {
+                ClearDetails();
+            }
         }
         catch (Exception ex)
         {
@@ -481,16 +493,7 @@ public sealed class ParaclinicalPage : UserControl
         finally
         {
             _isLoading = false;
-        }
-
-        if (_gridOrders.Rows.Count > 0)
-        {
-            _gridOrders.Rows[0].Selected = true;
-            await BindSelectedOrderAsync();
-        }
-        else
-        {
-            ClearDetails();
+            _dbLock.Release();
         }
     }
 
@@ -509,6 +512,19 @@ public sealed class ParaclinicalPage : UserControl
     }
 
     private async Task BindSelectedOrderAsync()
+    {
+        await _dbLock.WaitAsync();
+        try
+        {
+            await BindSelectedOrderCoreAsync();
+        }
+        finally
+        {
+            _dbLock.Release();
+        }
+    }
+
+    private async Task BindSelectedOrderCoreAsync()
     {
         if (_gridOrders.CurrentRow?.Tag is not ParaclinicalOrderDto order)
         {
@@ -675,16 +691,27 @@ public sealed class ParaclinicalPage : UserControl
                 r.IsAbnormal))
             .ToList();
 
-        var res = await _doctorService.SaveParaclinicalResultAsync(
-            new SaveParaclinicalResultRequest(
-                _session.AccountId,
-                _selectedOrder.LabOrderId,
-                _txtResultText.Text,
-                _txtFilePath.Text,
-                itemInputs));
+        _btnSaveResult.Enabled = false;
+        HIS.BLL.Common.Result res;
+        await _dbLock.WaitAsync();
+        try
+        {
+            res = await _doctorService.SaveParaclinicalResultAsync(
+                new SaveParaclinicalResultRequest(
+                    _session.AccountId,
+                    _selectedOrder.LabOrderId,
+                    _txtResultText.Text,
+                    _txtFilePath.Text,
+                    itemInputs));
+        }
+        finally
+        {
+            _dbLock.Release();
+        }
 
         if (!res.IsSuccess)
         {
+            _btnSaveResult.Enabled = true;
             MessageBox.Show(res.Error.Message, "Không thể lưu kết quả", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }

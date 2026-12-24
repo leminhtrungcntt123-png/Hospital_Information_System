@@ -365,7 +365,7 @@ public static class UiHelper
             if (info.Thickness > 1)
             {
                 pen.Alignment = PenAlignment.Inset;
-                e.Graphics.DrawRectangle(pen, 0, 0, control.Width, control.Height);
+                e.Graphics.DrawRectangle(pen, 0, 0, control.Width - 1, control.Height - 1);
             }
             else
             {

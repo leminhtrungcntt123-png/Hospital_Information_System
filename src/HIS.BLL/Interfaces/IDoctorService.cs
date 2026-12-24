@@ -46,4 +46,19 @@ public interface IDoctorService
     Task<IReadOnlyList<LabTestParameterDto>> GetLabTestParametersAsync(int? serviceId = null, bool activeOnly = false, CancellationToken cancellationToken = default);
     Task<Result<int>> SaveLabTestParameterAsync(int actorAccountId, SaveLabTestParameterRequest request, CancellationToken cancellationToken = default);
     Task<Result> DeleteLabTestParameterAsync(int actorAccountId, int parameterId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Tiếp nhận bệnh nhân cấp cứu khẩn trực tiếp vào hàng đợi đang khám của bác sĩ.
+    /// </summary>
+    Task<Result<int>> AdmitEmergencyPatientAsync(int doctorAccountId, AdmitEmergencyRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lấy danh sách hồ sơ phẫu thuật và theo dõi hồi phục theo bệnh án hoặc khoa.
+    /// </summary>
+    Task<IReadOnlyList<SurgeryRecordDto>> GetSurgeryRecordsAsync(int? medicalRecordId = null, int? departmentId = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Tạo mới hoặc cập nhật hồ sơ phẫu thuật và trạng thái hồi phục hậu phẫu.
+    /// </summary>
+    Task<Result<int>> SaveSurgeryRecordAsync(int actorAccountId, SaveSurgeryRecordRequest request, CancellationToken cancellationToken = default);
 }

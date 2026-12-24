@@ -14,6 +14,9 @@ public class MedicalRecordConfiguration : IEntityTypeConfiguration<MedicalRecord
         builder.Property(e => e.PrimaryDiagnosisCode).HasMaxLength(20);
         builder.Property(e => e.PrimaryDiagnosisDesc).HasMaxLength(255);
         builder.Property(e => e.FollowUpDate);
+        builder.Property(e => e.IsEmergency).HasDefaultValue(false);
+        builder.Property(e => e.EmergencyTriageLevel).HasMaxLength(50);
+        builder.Property(e => e.EmergencyOutcome).HasMaxLength(100);
         builder.Property(e => e.CreatedAt).HasColumnType("timestamp without time zone").HasDefaultValueSql("now()");
         builder.Property(e => e.UpdatedAt).HasColumnType("timestamp without time zone").HasDefaultValueSql("now()");
 

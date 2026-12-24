@@ -111,7 +111,7 @@ public class AuthService : IAuthService
                 return InvalidLogin();
             }
 
-            if (account.Role.Code is not ("ADMIN" or "DEPARTMENT_HEAD" or "DOCTOR" or "NURSE" or "PATIENT"))
+            if (account.Role.Code is not ("ADMIN" or "DEPARTMENT_HEAD" or "DOCTOR" or "NURSE" or "CASHIER" or "PATIENT"))
             {
                 return InvalidLogin();
             }
@@ -125,10 +125,17 @@ public class AuthService : IAuthService
                 ?? account.DepartmentHead?.FullName
                 ?? account.PatientLinks.FirstOrDefault(link => link.Relationship == PatientRelationship.Self)?.Patient.FullName
                 ?? account.Username;
-            var departmentName = account.Doctor?.Department?.Name
-                ?? account.Nurse?.Department?.Name
-                ?? account.DepartmentHead?.Department?.Name;
-            return Result.Success(new AuthResponse(account.Id, account.Username, account.Role.Code, fullName, departmentName));
+            var department = account.Doctor?.Department
+                ?? account.Nurse?.Department
+                ?? account.DepartmentHead?.Department;
+            return Result.Success(new AuthResponse(
+                account.Id,
+                account.Username,
+                account.Role.Code,
+                fullName,
+                department?.Name,
+                department?.Id,
+                department?.DepartmentType));
         });
     }
 

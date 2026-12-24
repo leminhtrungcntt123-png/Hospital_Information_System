@@ -86,8 +86,17 @@ public partial class StaffPage : UserControl
             new DataGridViewTextBoxColumn { Name = "colFullName", DataPropertyName = "FullName", HeaderText = "Họ và tên", ReadOnly = true },
             new DataGridViewTextBoxColumn { Name = "colRoleName", DataPropertyName = "RoleName", HeaderText = "Vai trò", ReadOnly = true },
             new DataGridViewTextBoxColumn { Name = "colRoleCode", DataPropertyName = "RoleCode", HeaderText = "Mã vai trò", ReadOnly = true },
-            new DataGridViewTextBoxColumn { Name = "colStatusText", DataPropertyName = "StatusText", HeaderText = "Trạng thái", ReadOnly = true }
+            new DataGridViewTextBoxColumn { Name = "colStatusText", DataPropertyName = "IsActive", HeaderText = "Trạng thái", ReadOnly = true }
         });
+        _staffGrid.CellFormatting += (_, e) =>
+        {
+            if (e.ColumnIndex >= 0 && _staffGrid.Columns[e.ColumnIndex].Name == "colStatusText" && e.Value is bool active)
+            {
+                e.Value = active ? "Hoạt động" : "Đã khóa";
+                e.CellStyle!.ForeColor = active ? Theme.Green : Theme.Red;
+                e.FormattingApplied = true;
+            }
+        };
 
         _statusLabel = _shell.ConnectionStatusLabel;
 

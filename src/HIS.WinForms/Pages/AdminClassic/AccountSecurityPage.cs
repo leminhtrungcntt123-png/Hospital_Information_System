@@ -119,6 +119,17 @@ public sealed class AccountSecurityPage : UserControl
             TrangThai = a.IsActive ? "Hoạt động" : "Đã khóa"
         }).ToList();
 
+        void SetHeader(string name, string text)
+        {
+            if (_shell.Grid.Columns.Contains(name)) _shell.Grid.Columns[name]!.HeaderText = text;
+        }
+        SetHeader("Id", "Mã TK");
+        SetHeader("TaiKhoan", "Tên đăng nhập");
+        SetHeader("HoTen", "Họ và tên");
+        SetHeader("VaiTro", "Vai trò");
+        SetHeader("Khoa", "Khoa");
+        SetHeader("TrangThai", "Trạng thái");
+
         _shell.RecordCountLabel.Text = $"Tổng số: {filtered.Count} bản ghi";
     }
 

@@ -191,7 +191,7 @@ namespace HIS.DAL.Migrations
                     a.checked_in_at,
                     a.created_at
                 )
-                WHERE a.status_id IN (4, 5) AND a.ready_at IS NULL;
+                WHERE (a.status_id IN (4, 5) OR (a.status_id = 3 AND a.priority_level >= 3)) AND a.ready_at IS NULL;
 
                 UPDATE patients p
                 SET no_show_count = sub.cnt

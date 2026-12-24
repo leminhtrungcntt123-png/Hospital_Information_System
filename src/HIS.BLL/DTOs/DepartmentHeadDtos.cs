@@ -148,7 +148,12 @@ public record DepartmentMedicalRecordDto(
     string Conclusion,
     string? ClinicalExamination = null,
     string? Symptoms = null,
-    string RecordType = "Ngoại trú"
+    string RecordType = "Ngoại trú",
+    bool IsEmergency = false,
+    string? EmergencyTriageLevel = null,
+    string? EmergencyIntervention = null,
+    string? EmergencyOutcome = null,
+    int SurgeryCount = 0
 );
 
 public record DepartmentPatientListItemDto(

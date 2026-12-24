@@ -5,6 +5,7 @@ public class Department
     public int Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
+    public DepartmentType DepartmentType { get; set; } = DepartmentType.Clinical;
 
     public ICollection<ClinicRoom> Rooms { get; set; } = [];
     public ICollection<DutyShift> DutyShifts { get; set; } = [];

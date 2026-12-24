@@ -23,6 +23,15 @@ public static class AppointmentStateMachine
         return AllowedTransitions.TryGetValue(current, out var targets) && targets.Contains(next);
     }
 
+    public static bool CanTransition(AppointmentStatusId current, AppointmentStatusId next, int priorityLevel)
+    {
+        if (priorityLevel >= 3 && current == AppointmentStatusId.CheckedIn && next == AppointmentStatusId.InProgress)
+        {
+            return true;
+        }
+        return CanTransition(current, next);
+    }
+
     public static bool IsTerminal(AppointmentStatusId status)
     {
         return status is AppointmentStatusId.Completed

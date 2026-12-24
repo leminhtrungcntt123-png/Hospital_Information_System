@@ -113,7 +113,8 @@ public class QueueService : IQueueService
                 .Include(a => a.Slot)
                 .Include(a => a.VitalSigns)
                 .Where(a => a.RoomId == resolvedRoomId)
-                .Where(a => (a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.VitalSigns != null)
+                .Where(a => (a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && (a.VitalSigns != null || a.PriorityLevel >= 3))
+                         || (a.StatusId == (int)AppointmentStatusId.CheckedIn && a.PriorityLevel >= 3)
                          || (a.StatusId == (int)AppointmentStatusId.InProgress && a.QueueStage == QueueStage.ReadyForResultReview))
                 .Where(a => (a.Slot != null && a.Slot.StartTime >= dayStart && a.Slot.StartTime < dayEnd)
                          || (a.Slot == null && a.CreatedAt >= dayStart && a.CreatedAt < dayEnd));
@@ -161,9 +162,11 @@ public class QueueService : IQueueService
                 chosenApp.CalledAt = callNow;
                 chosenApp.UpdatedAt = callNow;
             }
-            else if (chosenApp.StatusId == (int)AppointmentStatusId.ReadyForDoctor)
+            else if (chosenApp.StatusId == (int)AppointmentStatusId.ReadyForDoctor
+                || (chosenApp.StatusId == (int)AppointmentStatusId.CheckedIn && chosenApp.PriorityLevel >= 3))
             {
-                if (!AppointmentStateMachine.CanTransition(AppointmentStatusId.ReadyForDoctor, AppointmentStatusId.InProgress))
+                var oldStatus = (AppointmentStatusId)chosenApp.StatusId;
+                if (!AppointmentStateMachine.CanTransition(oldStatus, AppointmentStatusId.InProgress, chosenApp.PriorityLevel))
                 {
                     return Result.Failure<CalledPatientDto>("INVALID_STATE", "Không thể chuyển trạng thái lượt khám sang Đang khám.");
                 }
@@ -176,7 +179,7 @@ public class QueueService : IQueueService
                 _context.AppointmentStatusHistories.Add(new AppointmentStatusHistory
                 {
                     AppointmentId = chosenApp.Id,
-                    OldStatusId = (int)AppointmentStatusId.ReadyForDoctor,
+                    OldStatusId = (int)oldStatus,
                     NewStatusId = (int)AppointmentStatusId.InProgress,
                     PerformedBy = doctorAccountId,
                     ChangedAt = callNow
@@ -572,7 +575,8 @@ public class QueueService : IQueueService
             .Include(a => a.Slot)
             .Include(a => a.VitalSigns)
             .Where(a => a.RoomId == roomId)
-            .Where(a => (a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.VitalSigns != null)
+            .Where(a => (a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && (a.VitalSigns != null || a.PriorityLevel >= 3))
+                     || (a.StatusId == (int)AppointmentStatusId.CheckedIn && a.PriorityLevel >= 3)
                      || a.StatusId == (int)AppointmentStatusId.InProgress)
             .Where(a => (a.Slot != null && a.Slot.StartTime >= dayStart && a.Slot.StartTime < dayEnd)
                      || (a.Slot == null && a.CreatedAt >= dayStart && a.CreatedAt < dayEnd))
@@ -605,6 +609,7 @@ public class QueueService : IQueueService
 
         var waitingApps = shiftAppointments
             .Where(a => (a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.QueueStage != QueueStage.Skipped)
+                     || (a.StatusId == (int)AppointmentStatusId.CheckedIn && a.PriorityLevel >= 3 && a.QueueStage != QueueStage.Skipped)
                      || (a.StatusId == (int)AppointmentStatusId.InProgress && a.QueueStage == QueueStage.ReadyForResultReview))
             .ToList();
 
@@ -795,7 +800,8 @@ public class QueueService : IQueueService
                 .AsNoTracking()
                 .Where(a => a.DoctorId == doctor.Id
                          && a.RoomId != null
-                         && ((a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.VitalSigns != null)
+                         && ((a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && (a.VitalSigns != null || a.PriorityLevel >= 3))
+                             || (a.StatusId == (int)AppointmentStatusId.CheckedIn && a.PriorityLevel >= 3)
                              || a.StatusId == (int)AppointmentStatusId.InProgress)
                          && ((a.Slot != null && a.Slot.StartTime >= dayStart && a.Slot.StartTime < dayEnd)
                              || (a.Slot == null && a.CreatedAt >= dayStart && a.CreatedAt < dayEnd)))
@@ -817,7 +823,8 @@ public class QueueService : IQueueService
                 .AsNoTracking()
                 .Where(a => a.DepartmentId == deptId.Value
                          && a.RoomId != null
-                         && ((a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.VitalSigns != null)
+                         && ((a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && (a.VitalSigns != null || a.PriorityLevel >= 3))
+                             || (a.StatusId == (int)AppointmentStatusId.CheckedIn && a.PriorityLevel >= 3)
                              || a.StatusId == (int)AppointmentStatusId.InProgress)
                          && ((a.Slot != null && a.Slot.StartTime >= dayStart && a.Slot.StartTime < dayEnd)
                              || (a.Slot == null && a.CreatedAt >= dayStart && a.CreatedAt < dayEnd)))

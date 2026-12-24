@@ -18,13 +18,13 @@ public class DoctorService : IDoctorService
     public DoctorService(
         AppDbContext context,
         TimeProvider timeProvider,
-        QueueDispatchPolicy dispatchPolicy,
-        IOptions<BookingOptions> bookingOptions)
+        QueueDispatchPolicy? dispatchPolicy = null,
+        IOptions<BookingOptions>? bookingOptions = null)
     {
         _context = context;
         _timeProvider = timeProvider;
-        _dispatchPolicy = dispatchPolicy;
-        _bookingOptions = bookingOptions;
+        _dispatchPolicy = dispatchPolicy ?? new QueueDispatchPolicy(timeProvider);
+        _bookingOptions = bookingOptions ?? Microsoft.Extensions.Options.Options.Create(new BookingOptions());
     }
 
     // Lấy danh sách bác sĩ kèm chuyên khoa và khoa phòng
@@ -77,6 +77,7 @@ public class DoctorService : IDoctorService
             ? date.ToDateTime(new TimeOnly(12, 0))
             : date.AddDays(1).ToDateTime(TimeOnly.MinValue);
 
+        // Walk-in / cấp cứu (Slot == null) có thể tiếp nhận 24/7 theo nửa ngày (00:00-12:00 / 12:00-24:00).
         var appointments = await _context.Appointments
             .AsNoTracking()
             .Include(a => a.Patient)
@@ -111,9 +112,10 @@ public class DoctorService : IDoctorService
 
         var result = new List<QueuePatientDto>(appointments.Count);
 
-        // 1. Ca đang khám trực tiếp trong phòng (InProgress + InConsultation)
+        // 1. Ca đang khám trực tiếp trong phòng (InProgress, trừ các ca đang chờ/đọc KQ CLS)
         var inConsultation = appointments
-            .Where(a => a.StatusId == (int)AppointmentStatusId.InProgress && a.QueueStage == QueueStage.InConsultation)
+            .Where(a => a.StatusId == (int)AppointmentStatusId.InProgress
+                     && a.QueueStage is not (QueueStage.WaitingForLabs or QueueStage.ReadyForResultReview))
             .OrderByDescending(a => a.CalledAt ?? a.UpdatedAt)
             .ToList();
 
@@ -124,7 +126,8 @@ public class DoctorService : IDoctorService
 
         // 2. Các ca đủ điều kiện điều phối theo QueueDispatchPolicy 5 tầng (gom theo phòng)
         var dispatchable = appointments
-            .Where(a => (a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.VitalSigns != null && (a.QueueStage != QueueStage.Skipped || a.IsReinserted))
+            .Where(a => (a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && (a.VitalSigns != null || a.PriorityLevel >= 3) && (a.QueueStage != QueueStage.Skipped || a.IsReinserted))
+                     || (a.StatusId == (int)AppointmentStatusId.CheckedIn && a.PriorityLevel >= 3)
                      || (a.StatusId == (int)AppointmentStatusId.InProgress && a.QueueStage == QueueStage.ReadyForResultReview))
             .ToList();
 
@@ -248,8 +251,11 @@ public class DoctorService : IDoctorService
         {
             await using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
 
-            await _context.Database.ExecuteSqlInterpolatedAsync(
-                $"SELECT pg_advisory_xact_lock({appointmentId})", cancellationToken);
+            if (_context.Database.IsNpgsql())
+            {
+                await _context.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT pg_advisory_xact_lock({appointmentId})", cancellationToken);
+            }
 
             var appointment = await _context.Appointments
                 .Include(a => a.VitalSigns)
@@ -271,7 +277,10 @@ public class DoctorService : IDoctorService
                 return Result.Success();
             }
 
-            if (appointment.StatusId != (int)AppointmentStatusId.ReadyForDoctor)
+            bool isEmergencyBypass = appointment.PriorityLevel >= 3
+                && appointment.StatusId == (int)AppointmentStatusId.CheckedIn;
+
+            if (!isEmergencyBypass && appointment.StatusId != (int)AppointmentStatusId.ReadyForDoctor)
             {
                 return Result.Failure("InvalidState",
                     appointment.StatusId == (int)AppointmentStatusId.CheckedIn
@@ -279,13 +288,14 @@ public class DoctorService : IDoctorService
                         : $"Lượt khám đang ở trạng thái {appointment.StatusId}, không thể bắt đầu khám.");
             }
 
-            if (appointment.VitalSigns == null)
+            if (!isEmergencyBypass && appointment.VitalSigns == null)
             {
                 return Result.Failure("MissingVitals",
                     "Lượt khám chưa có dữ liệu sinh hiệu trong hệ thống. Vui lòng chuyển điều dưỡng đo sinh hiệu.");
             }
 
-            if (!AppointmentStateMachine.CanTransition(AppointmentStatusId.ReadyForDoctor, AppointmentStatusId.InProgress))
+            var oldStatus = (AppointmentStatusId)appointment.StatusId;
+            if (!AppointmentStateMachine.CanTransition(oldStatus, AppointmentStatusId.InProgress, appointment.PriorityLevel))
             {
                 return Result.Failure("InvalidTransition", "Không thể chuyển trạng thái sang InProgress.");
             }
@@ -299,7 +309,7 @@ public class DoctorService : IDoctorService
             _context.AppointmentStatusHistories.Add(new AppointmentStatusHistory
             {
                 AppointmentId = appointment.Id,
-                OldStatusId = (int)AppointmentStatusId.ReadyForDoctor,
+                OldStatusId = (int)oldStatus,
                 NewStatusId = (int)AppointmentStatusId.InProgress,
                 PerformedBy = doctorAccountId,
                 ChangedAt = now
@@ -361,6 +371,10 @@ public class DoctorService : IDoctorService
             PrimaryDiagnosisDesc = request.PrimaryDiagnosisDesc,
             SecondaryDiagnosis = string.IsNullOrWhiteSpace(request.SecondaryDiagnosis) ? null : request.SecondaryDiagnosis.Trim(),
             Conclusion = request.Conclusion,
+            IsEmergency = request.IsEmergency || appointment.PriorityLevel >= 3,
+            EmergencyTriageLevel = string.IsNullOrWhiteSpace(request.EmergencyTriageLevel) ? null : request.EmergencyTriageLevel.Trim(),
+            EmergencyIntervention = string.IsNullOrWhiteSpace(request.EmergencyIntervention) ? null : request.EmergencyIntervention.Trim(),
+            EmergencyOutcome = string.IsNullOrWhiteSpace(request.EmergencyOutcome) ? null : request.EmergencyOutcome.Trim(),
             CreatedAt = now,
             UpdatedAt = now
         };
@@ -861,10 +875,6 @@ public class DoctorService : IDoctorService
             .ToListAsync(cancellationToken);
     }
 
-    private static bool IsParaclinicalDepartmentName(string? name) =>
-        !string.IsNullOrWhiteSpace(name) &&
-        name.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
-
     private async Task<bool> CanManageLabParametersAsync(int actorAccountId, CancellationToken cancellationToken)
     {
         var account = await _context.Accounts
@@ -884,12 +894,12 @@ public class DoctorService : IDoctorService
 
         if (roleCode == Security.RolePermissions.DepartmentHeadRole)
         {
-            var headDeptName = await _context.DepartmentHeads
+            var headDeptType = await _context.DepartmentHeads
                 .AsNoTracking()
                 .Where(dh => dh.AccountId == actorAccountId)
-                .Select(dh => dh.Department.Name)
+                .Select(dh => dh.Department.DepartmentType)
                 .FirstOrDefaultAsync(cancellationToken);
-            return IsParaclinicalDepartmentName(headDeptName);
+            return headDeptType == DepartmentType.Paraclinical;
         }
 
         return false;
@@ -1024,8 +1034,8 @@ public class DoctorService : IDoctorService
         var roleCode = account.Role.Code.Trim().ToUpperInvariant();
         var isAdmin = roleCode == Security.RolePermissions.AdminRole;
         var performerDeptId = doctor?.DepartmentId ?? deptHead?.DepartmentId;
-        var performerDeptName = doctor?.Department?.Name ?? deptHead?.Department?.Name;
-        var isClsStaff = IsParaclinicalDepartmentName(performerDeptName);
+        var performerDeptType = doctor?.Department?.DepartmentType ?? deptHead?.Department?.DepartmentType;
+        var isClsStaff = performerDeptType == DepartmentType.Paraclinical;
 
         if (!isAdmin && performerDeptId == null)
         {
@@ -1230,5 +1240,209 @@ public class DoctorService : IDoctorService
         _context.LabTestParameters.Remove(entity);
         await _context.SaveChangesAsync(cancellationToken);
         return Result.Success();
+    }
+
+    /// <summary>
+    /// Tiếp nhận bệnh nhân cấp cứu trực tiếp tại phòng khám và chuyển ngay vào trạng thái đang khám.
+    /// </summary>
+    public async Task<Result<int>> AdmitEmergencyPatientAsync(
+        int doctorAccountId,
+        AdmitEmergencyRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var doctor = await _context.Doctors.FirstOrDefaultAsync(d => d.AccountId == doctorAccountId, cancellationToken);
+        if (doctor == null)
+        {
+            return Result.Failure<int>("Forbidden", "Chỉ bác sĩ trực mới được tiếp nhận cấp cứu trực tiếp.");
+        }
+
+        var now = _timeProvider.GetLocalNow().DateTime;
+        Patient? patient;
+
+        if (request.PatientId is > 0)
+        {
+            patient = await _context.Patients.FirstOrDefaultAsync(p => p.Id == request.PatientId.Value, cancellationToken);
+            if (patient == null)
+            {
+                return Result.Failure<int>("NotFound", "Không tìm thấy thông tin bệnh nhân.");
+            }
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(request.FullName))
+            {
+                return Result.Failure<int>("Validation", "Vui lòng nhập họ tên bệnh nhân cấp cứu.");
+            }
+
+            patient = new Patient
+            {
+                FullName = request.FullName.Trim(),
+                DateOfBirth = request.DateOfBirth ?? new DateOnly(1990, 1, 1),
+                Gender = request.Gender ?? Gender.Other,
+                PhoneNumber = string.IsNullOrWhiteSpace(request.PhoneNumber) ? "0000000000" : request.PhoneNumber.Trim(),
+                CreatedAt = now
+            };
+            _context.Patients.Add(patient);
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+
+        var code = "CC-" + now.ToString("yyyyMMdd") + "-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(3));
+        var appointment = new Appointment
+        {
+            AppointmentCode = code,
+            PatientId = patient.Id,
+            BookedBy = doctorAccountId,
+            DoctorId = doctor.Id,
+            DepartmentId = doctor.DepartmentId,
+            StatusId = (int)AppointmentStatusId.InProgress,
+            QueueStage = QueueStage.InConsultation,
+            BookingChannel = BookingChannel.OnSite,
+            VisitType = VisitType.WalkIn,
+            PriorityLevel = 3,
+            QueueNumber = "CC" + now.ToString("HHmm"),
+            Reason = string.IsNullOrWhiteSpace(request.Reason) ? "Tiếp nhận cấp cứu khẩn" : request.Reason.Trim(),
+            CheckedInAt = now,
+            ReadyAt = now,
+            CalledAt = now,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        _context.Appointments.Add(appointment);
+        await _context.SaveChangesAsync(cancellationToken);
+
+        _context.AppointmentStatusHistories.Add(new AppointmentStatusHistory
+        {
+            AppointmentId = appointment.Id,
+            OldStatusId = (int)AppointmentStatusId.CheckedIn,
+            NewStatusId = (int)AppointmentStatusId.InProgress,
+            PerformedBy = doctorAccountId,
+            ChangedAt = now
+        });
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return Result.Success(appointment.Id);
+    }
+
+    /// <summary>
+    /// Lấy danh sách hồ sơ phẫu thuật và theo dõi hồi phục theo hồ sơ bệnh án hoặc khoa.
+    /// </summary>
+    public async Task<IReadOnlyList<SurgeryRecordDto>> GetSurgeryRecordsAsync(
+        int? medicalRecordId = null,
+        int? departmentId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.SurgeryRecords.AsNoTracking();
+
+        if (medicalRecordId.HasValue)
+        {
+            query = query.Where(s => s.MedicalRecordId == medicalRecordId.Value);
+        }
+
+        if (departmentId.HasValue)
+        {
+            query = query.Where(s => s.MedicalRecord.Doctor.DepartmentId == departmentId.Value);
+        }
+
+        return await query
+            .OrderByDescending(s => s.SurgeryStartTime)
+            .Select(s => new SurgeryRecordDto(
+                s.Id,
+                s.MedicalRecordId,
+                s.MedicalRecord.Appointment.AppointmentCode,
+                s.MedicalRecord.Appointment.Patient.FullName,
+                s.SurgeonId,
+                s.Surgeon.FullName,
+                s.ProcedureName,
+                s.SurgeryType,
+                s.AnesthesiaMethod,
+                s.SurgeryStartTime,
+                s.SurgeryEndTime,
+                s.OperativeFindings,
+                s.Complications,
+                s.RecoveryRoom,
+                s.RecoveryStatus,
+                s.RecoveryNotes,
+                s.CreatedAt,
+                s.UpdatedAt))
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Lưu mới hoặc cập nhật hồ sơ phẫu thuật và theo dõi hồi phục hậu phẫu cho bệnh nhân.
+    /// </summary>
+    public async Task<Result<int>> SaveSurgeryRecordAsync(
+        int actorAccountId,
+        SaveSurgeryRecordRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.ProcedureName))
+        {
+            return Result.Failure<int>("Validation", "Vui lòng nhập tên phẫu thuật / thủ thuật.");
+        }
+
+        if (request.SurgeryEndTime.HasValue && request.SurgeryEndTime.Value < request.SurgeryStartTime)
+        {
+            return Result.Failure<int>("Validation", "Thời gian kết thúc phẫu thuật phải sau thời gian bắt đầu.");
+        }
+
+        var record = await _context.MedicalRecords
+            .Include(m => m.Appointment)
+            .FirstOrDefaultAsync(m => m.Id == request.MedicalRecordId, cancellationToken);
+        if (record == null)
+        {
+            return Result.Failure<int>("NotFound", "Không tìm thấy hồ sơ bệnh án liên kết.");
+        }
+
+        var surgeon = await _context.Doctors.FirstOrDefaultAsync(d => d.Id == request.SurgeonId, cancellationToken);
+        if (surgeon == null)
+        {
+            return Result.Failure<int>("NotFound", "Không tìm thấy bác sĩ phẫu thuật.");
+        }
+
+        var now = _timeProvider.GetLocalNow().DateTime;
+        SurgeryRecord entity;
+
+        if (request.Id is > 0)
+        {
+            entity = await _context.SurgeryRecords
+                .FirstOrDefaultAsync(s => s.Id == request.Id.Value && s.MedicalRecordId == request.MedicalRecordId, cancellationToken)
+                ?? throw new InvalidOperationException("Không tìm thấy hồ sơ phẫu thuật cần cập nhật.");
+        }
+        else
+        {
+            entity = new SurgeryRecord
+            {
+                MedicalRecordId = request.MedicalRecordId,
+                CreatedAt = now
+            };
+            _context.SurgeryRecords.Add(entity);
+        }
+
+        entity.SurgeonId = request.SurgeonId;
+        entity.ProcedureName = request.ProcedureName.Trim();
+        entity.SurgeryType = string.IsNullOrWhiteSpace(request.SurgeryType) ? null : request.SurgeryType.Trim();
+        entity.AnesthesiaMethod = string.IsNullOrWhiteSpace(request.AnesthesiaMethod) ? null : request.AnesthesiaMethod.Trim();
+        entity.SurgeryStartTime = request.SurgeryStartTime;
+        entity.SurgeryEndTime = request.SurgeryEndTime;
+        entity.OperativeFindings = string.IsNullOrWhiteSpace(request.OperativeFindings) ? null : request.OperativeFindings.Trim();
+        entity.Complications = string.IsNullOrWhiteSpace(request.Complications) ? null : request.Complications.Trim();
+        entity.RecoveryRoom = string.IsNullOrWhiteSpace(request.RecoveryRoom) ? null : request.RecoveryRoom.Trim();
+        entity.RecoveryStatus = string.IsNullOrWhiteSpace(request.RecoveryStatus) ? "Đang hồi tỉnh" : request.RecoveryStatus.Trim();
+        entity.RecoveryNotes = string.IsNullOrWhiteSpace(request.RecoveryNotes) ? null : request.RecoveryNotes.Trim();
+        entity.UpdatedAt = now;
+
+        _context.AccessLogs.Add(new AccessLog
+        {
+            AccountId = actorAccountId,
+            PatientId = record.Appointment.PatientId,
+            MedicalRecordId = record.Id,
+            Action = "SAVE_SURGERY_RECORD",
+            OccurredAt = now,
+            IpAddress = request.IpAddress
+        });
+
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result.Success(entity.Id);
     }
 }

@@ -115,12 +115,12 @@ public sealed class SchedulingPage : UserControl
             if (_cboDepartment.SelectedItem is DepartmentListItemDto d && d.Id > 0 && d.Id != _currentDepartmentId)
             {
                 _currentDepartmentId = d.Id;
-                await LoadDepartmentDataAsync();
+                await _dbGate.RunAsync(LoadDepartmentDataAsync);
             }
         };
 
         var btnRefreshAll = UiHelpers.CreateButton("Làm mới dữ liệu", Theme.Surface, Theme.Navy, 130, 30);
-        btnRefreshAll.Click += async (_, _) => await LoadDepartmentDataAsync();
+        btnRefreshAll.Click += async (_, _) => await _dbGate.RunAsync(LoadDepartmentDataAsync);
 
         _lblRoleContext = new Label
         {
@@ -376,8 +376,10 @@ public sealed class SchedulingPage : UserControl
         Controls.Add(topBar);
         Controls.Add(header);
 
-        Load += async (_, _) => await InitializeDataAsync();
+        Load += async (_, _) => await _dbGate.RunAsync(InitializeDataAsync);
     }
+
+    private readonly UiDbGate _dbGate = new();
 
     private async Task InitializeDataAsync()
     {

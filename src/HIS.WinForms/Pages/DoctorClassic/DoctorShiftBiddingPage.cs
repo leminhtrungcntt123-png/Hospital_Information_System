@@ -52,7 +52,7 @@ public sealed class DoctorShiftBiddingPage : UserControl
         var btnCancelBid = ClassicPageShell.CreateClassicButton("Hủy đăng ký", 125, ClassicButtonVariant.Danger, AppIcons.Act_Reject);
         btnCancelBid.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, CancelSelectedBidAsync, _lblStatus);
 
-        _cboPeriod = new ComboBox { Width = 280, DropDownStyle = ComboBoxStyle.DropDownList, Font = UiHelper.BodyFont };
+        _cboPeriod = new ComboBox { Width = 420, DropDownStyle = ComboBoxStyle.DropDownList, Font = UiHelper.BodyFont };
         _cboPeriod.SelectedIndexChanged += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDemandGridAsync, _lblStatus);
 
         _txtNote = new TextBox { Width = 220, Font = UiHelper.BodyFont, PlaceholderText = "Ghi chú đăng ký ca (tùy chọn)..." };

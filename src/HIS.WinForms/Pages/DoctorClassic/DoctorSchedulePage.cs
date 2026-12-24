@@ -102,7 +102,10 @@ public sealed class DoctorSchedulePage : UserControl
             .ToList();
 
         BindGrid();
-        _lblStatus.Text = $"Đã tải lịch của BS. {_ctx.FullName}.";
+        string displayName = _ctx.FullName.StartsWith("BS.", StringComparison.OrdinalIgnoreCase)
+            ? _ctx.FullName
+            : $"BS. {_ctx.FullName}";
+        _lblStatus.Text = $"Đã tải lịch của {displayName}.";
     }
 
     private void BindGrid()

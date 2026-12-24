@@ -472,18 +472,22 @@ public partial class MainForm : Form
     private void ShowPage(UserControl page)
     {
         contentHostPanel.SuspendLayout();
-
-        if (_currentPage != null)
+        try
         {
-            contentHostPanel.Controls.Remove(_currentPage);
-            _currentPage.Dispose();
+            if (_currentPage != null)
+            {
+                contentHostPanel.Controls.Remove(_currentPage);
+                _currentPage.Dispose();
+            }
+
+            _currentPage = page;
+            page.Dock = DockStyle.Fill;
+            contentHostPanel.Controls.Add(page);
         }
-
-        _currentPage = page;
-        page.Dock = DockStyle.Fill;
-        contentHostPanel.Controls.Add(page);
-
-        contentHostPanel.ResumeLayout();
+        finally
+        {
+            contentHostPanel.ResumeLayout();
+        }
     }
 
     private void OpenView(string view)
@@ -569,6 +573,7 @@ public partial class MainForm : Form
     private bool UsesClassicShell() =>
         _session?.IsAdmin == true
         || _session?.IsNurse == true
+        || _session?.IsCashierAccount == true
         || _session?.IsDoctor == true
         || _session?.IsDepartmentHead == true;
 
@@ -652,6 +657,9 @@ public partial class MainForm : Form
                 break;
             case RolePermissions.DoctorRole when CanAccess(RolePermissions.Examination):
                 btnNavExamination.PerformClick();
+                break;
+            case RolePermissions.CashierRole when CanAccess(RolePermissions.Cashier):
+                btnNavPharmacy.PerformClick();
                 break;
             case RolePermissions.NurseRole when CanAccess(RolePermissions.Reception):
                 btnNavReception.PerformClick();

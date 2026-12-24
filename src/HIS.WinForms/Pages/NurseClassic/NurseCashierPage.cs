@@ -316,6 +316,11 @@ public sealed class NurseCashierPage : UserControl
             SetHeader(_dgvPending, "TrangThaiHD", "Hóa đơn");
 
             DataGridViewHelper.ApplySmartColumnSizing(_dgvPending);
+            if (_dgvPending.Rows.Count > 0 && _dgvPending.Columns.Contains("MaLich"))
+            {
+                _dgvPending.Rows[0].Selected = true;
+                _dgvPending.CurrentCell = _dgvPending.Rows[0].Cells["MaLich"];
+            }
             _lblRecordCount.Text = $"Tổng số: {rows.Count} lượt";
             _lblStatus.Text = $"Đã tải {rows.Count} lượt viện phí.";
         }

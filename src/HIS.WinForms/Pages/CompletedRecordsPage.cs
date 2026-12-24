@@ -62,7 +62,7 @@ public sealed class CompletedRecordsPage : UserControl
             if (_cboDoctor.SelectedItem is DoctorListItemDto d)
             {
                 _selectedDoctorId = d.Id;
-                await LoadRecordsAsync();
+                await _dbGate.RunAsync(LoadRecordsAsync);
             }
         };
 
@@ -76,7 +76,7 @@ public sealed class CompletedRecordsPage : UserControl
         _txtSearch.TextChanged += (_, _) => BindFilteredRows();
 
         var btnRefresh = UiHelpers.CreateButton("Làm mới", Theme.Surface, Theme.Navy, 95, 29);
-        btnRefresh.Click += async (_, _) => await LoadRecordsAsync();
+        btnRefresh.Click += async (_, _) => await _dbGate.RunAsync(LoadRecordsAsync);
 
         topBar.Controls.AddRange([
             new Label { Text = "Bác sĩ:", AutoSize = true, Margin = new Padding(0, 7, 6, 0), Font = new Font("Segoe UI", 9F, FontStyle.Bold) },
@@ -127,8 +127,10 @@ public sealed class CompletedRecordsPage : UserControl
         Controls.Add(topBar);
         Controls.Add(header);
 
-        Load += async (_, _) => await InitializeAsync();
+        Load += async (_, _) => await _dbGate.RunAsync(InitializeAsync);
     }
+
+    private readonly UiDbGate _dbGate = new();
 
     private async Task InitializeAsync()
     {

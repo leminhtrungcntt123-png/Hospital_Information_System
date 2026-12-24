@@ -410,4 +410,254 @@ public class QueueDispatchPolicyTests
         Assert.Equal(44, result.Value);
         Assert.NotEqual(calledDetail.QueueSequence, result.Value);
     }
+
+    [Fact]
+    public async Task CallNextPatientDetailAsync_EmergencyCheckedInWithoutVitals_CallsBeforeNormalReady_LogsCheckedInHistory_AndPreservesCounters()
+    {
+        var clock = new FakeTimeProvider(BaseTime);
+        var policy = new QueueDispatchPolicy(clock);
+        var options = Microsoft.Extensions.Options.Options.Create(new BookingOptions());
+        var harness = new MockAppDbContextHarness(clock);
+
+        var dept = new Department { Id = 1, Name = "Khoa Nội" };
+        var room = new ClinicRoom { Id = 10, DepartmentId = 1, Department = dept, RoomNumber = "P101", RoomName = "Phòng Nội 1", IsActive = true };
+        var doctor = new Doctor { Id = 5, AccountId = 50, DepartmentId = 1, Department = dept, FullName = "BS. Nam" };
+        var normalPatient = new Patient { Id = 1, FullName = "Nguyễn Văn Thường", DateOfBirth = new DateOnly(1990, 1, 1) };
+        var emergencyPatient = new Patient { Id = 2, FullName = "Trần Văn Cấp Cứu", DateOfBirth = new DateOnly(1988, 5, 10) };
+
+        var roomState = new RoomQueueState
+        {
+            QueueDate = DateOnly.FromDateTime(BaseTime),
+            RoomId = room.Id,
+            Shift = ExamShift.Morning,
+            ConsecutiveNormalACalls = 1,
+            ConsecutiveNormalBCalls = 0,
+            TotalCallsCount = 4
+        };
+
+        var normalApp = new Appointment
+        {
+            Id = 101,
+            AppointmentCode = "HIS-NORMAL-01",
+            PatientId = normalPatient.Id,
+            Patient = normalPatient,
+            DoctorId = doctor.Id,
+            Doctor = doctor,
+            DepartmentId = dept.Id,
+            RoomId = room.Id,
+            Room = room,
+            StatusId = (int)AppointmentStatusId.ReadyForDoctor,
+            QueueStage = QueueStage.WaitingNewExam,
+            BookingChannel = BookingChannel.Web,
+            PriorityLevel = 0,
+            QueueNumber = "A001",
+            QueueSequence = 1,
+            Slot = new AppointmentSlot { StartTime = BaseTime },
+            VitalSigns = new VitalSigns { AppointmentId = 101, RecordedAt = BaseTime.AddMinutes(-15) },
+            CheckedInAt = BaseTime.AddMinutes(-20),
+            ReadyAt = BaseTime.AddMinutes(-15),
+            CreatedAt = BaseTime.AddMinutes(-30)
+        };
+
+        var emergencyApp = new Appointment
+        {
+            Id = 102,
+            AppointmentCode = "CC-20261220-01",
+            PatientId = emergencyPatient.Id,
+            Patient = emergencyPatient,
+            DoctorId = doctor.Id,
+            Doctor = doctor,
+            DepartmentId = dept.Id,
+            RoomId = room.Id,
+            Room = room,
+            StatusId = (int)AppointmentStatusId.CheckedIn,
+            QueueStage = QueueStage.WaitingNewExam,
+            BookingChannel = BookingChannel.OnSite,
+            PriorityLevel = 3,
+            QueueNumber = "B001",
+            QueueSequence = 1,
+            VitalSigns = null,
+            CheckedInAt = BaseTime.AddMinutes(-2),
+            ReadyAt = BaseTime.AddMinutes(-2),
+            CreatedAt = BaseTime.AddMinutes(-2)
+        };
+
+        harness.Doctors.Add(doctor);
+        harness.ClinicRooms.Add(room);
+        harness.RoomQueueStates.Add(roomState);
+        harness.Appointments.AddRange([normalApp, emergencyApp]);
+
+        var service = new QueueService(harness.Context, clock, policy, options);
+        var result = await service.CallNextPatientDetailAsync(room.Id, doctor.AccountId);
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Value);
+        Assert.Equal(emergencyApp.Id, result.Value!.AppointmentId);
+        Assert.Equal(QueueDispatchTier.Emergency, result.Value.DispatchTier);
+        Assert.Equal((int)AppointmentStatusId.InProgress, emergencyApp.StatusId);
+        Assert.Equal(QueueStage.InConsultation, emergencyApp.QueueStage);
+
+        var history = Assert.Single(harness.AppointmentStatusHistories);
+        Assert.Equal(emergencyApp.Id, history.AppointmentId);
+        Assert.Equal((int)AppointmentStatusId.CheckedIn, history.OldStatusId);
+        Assert.Equal((int)AppointmentStatusId.InProgress, history.NewStatusId);
+
+        // Counter A/B của luồng thường không bị thay đổi bởi ca cấp cứu
+        Assert.Equal(1, roomState.ConsecutiveNormalACalls);
+        Assert.Equal(0, roomState.ConsecutiveNormalBCalls);
+        Assert.Equal(5, roomState.TotalCallsCount);
+    }
+
+    [Fact]
+    public async Task GetQueueBoardAsync_EmergencyCheckedInWithoutVitals_AppearsAtFirstPriorityPosition()
+    {
+        var clock = new FakeTimeProvider(BaseTime);
+        var policy = new QueueDispatchPolicy(clock);
+        var options = Microsoft.Extensions.Options.Options.Create(new BookingOptions());
+        var harness = new MockAppDbContextHarness(clock);
+
+        var dept = new Department { Id = 1, Name = "Khoa Nội" };
+        var room = new ClinicRoom { Id = 10, DepartmentId = 1, Department = dept, RoomNumber = "P101", RoomName = "Phòng Nội 1", IsActive = true };
+        var doctor = new Doctor { Id = 5, AccountId = 50, DepartmentId = 1, Department = dept, FullName = "BS. Nam" };
+        var normalPatient = new Patient { Id = 1, FullName = "Nguyễn Văn Thường", DateOfBirth = new DateOnly(1990, 1, 1) };
+        var emergencyPatient = new Patient { Id = 2, FullName = "Trần Văn Cấp Cứu", DateOfBirth = new DateOnly(1988, 5, 10) };
+
+        var normalApp = new Appointment
+        {
+            Id = 201,
+            AppointmentCode = "HIS-NORMAL-02",
+            PatientId = normalPatient.Id,
+            Patient = normalPatient,
+            DoctorId = doctor.Id,
+            Doctor = doctor,
+            DepartmentId = dept.Id,
+            RoomId = room.Id,
+            Room = room,
+            StatusId = (int)AppointmentStatusId.ReadyForDoctor,
+            QueueStage = QueueStage.WaitingNewExam,
+            BookingChannel = BookingChannel.Web,
+            PriorityLevel = 0,
+            QueueNumber = "A001",
+            QueueSequence = 1,
+            Slot = new AppointmentSlot { StartTime = BaseTime },
+            VitalSigns = new VitalSigns { AppointmentId = 201, RecordedAt = BaseTime.AddMinutes(-15) },
+            CheckedInAt = BaseTime.AddMinutes(-20),
+            ReadyAt = BaseTime.AddMinutes(-15),
+            CreatedAt = BaseTime.AddMinutes(-30)
+        };
+
+        var emergencyApp = new Appointment
+        {
+            Id = 202,
+            AppointmentCode = "CC-20261220-02",
+            PatientId = emergencyPatient.Id,
+            Patient = emergencyPatient,
+            DoctorId = doctor.Id,
+            Doctor = doctor,
+            DepartmentId = dept.Id,
+            RoomId = room.Id,
+            Room = room,
+            StatusId = (int)AppointmentStatusId.CheckedIn,
+            QueueStage = QueueStage.WaitingNewExam,
+            BookingChannel = BookingChannel.OnSite,
+            PriorityLevel = 3,
+            QueueNumber = "B001",
+            QueueSequence = 1,
+            VitalSigns = null,
+            CheckedInAt = BaseTime.AddMinutes(-1),
+            ReadyAt = BaseTime.AddMinutes(-1),
+            CreatedAt = BaseTime.AddMinutes(-1)
+        };
+
+        harness.ClinicRooms.Add(room);
+        harness.Appointments.AddRange([normalApp, emergencyApp]);
+
+        var service = new QueueService(harness.Context, clock, policy, options);
+        var boardRes = await service.GetQueueBoardAsync(room.Id, DateOnly.FromDateTime(BaseTime), ExamShift.Morning);
+
+        Assert.True(boardRes.IsSuccess);
+        Assert.NotNull(boardRes.Value);
+        var allWaiting = boardRes.Value!.BranchAItems.Concat(boardRes.Value.BranchBItems).OrderBy(x => x.Order).ToList();
+        Assert.Equal(2, allWaiting.Count);
+        Assert.Equal(emergencyApp.Id, allWaiting[0].AppointmentId);
+        Assert.Equal(1, allWaiting[0].Order);
+        Assert.Equal(normalApp.Id, allWaiting[1].AppointmentId);
+        Assert.Equal(2, allWaiting[1].Order);
+    }
+
+    [Fact]
+    public async Task AdmitEmergencyPatientAsync_And_GetQueuePatientsAsync_PlacesEmergencyInConsultationGroup()
+    {
+        var clock = new FakeTimeProvider(BaseTime);
+        var policy = new QueueDispatchPolicy(clock);
+        var options = Microsoft.Extensions.Options.Options.Create(new BookingOptions());
+        var harness = new MockAppDbContextHarness(clock);
+
+        var dept = new Department { Id = 1, Name = "Khoa Cấp cứu" };
+        var doctor = new Doctor { Id = 5, AccountId = 50, DepartmentId = 1, Department = dept, FullName = "BS. Cấp Cứu" };
+        harness.Doctors.Add(doctor);
+
+        var doctorService = new DoctorService(harness.Context, clock, policy, options);
+
+        var admitRes = await doctorService.AdmitEmergencyPatientAsync(
+            doctor.AccountId,
+            new AdmitEmergencyRequest(null, "Lê Thị Khẩn", new DateOnly(1995, 4, 2), Gender.Female, "0912345678", "Đau ngực cấp"));
+
+        Assert.True(admitRes.IsSuccess);
+        var createdApp = Assert.Single(harness.Appointments);
+        Assert.Equal(admitRes.Value, createdApp.Id);
+        Assert.Equal((int)AppointmentStatusId.InProgress, createdApp.StatusId);
+        Assert.Equal(3, createdApp.PriorityLevel);
+        Assert.Equal(QueueStage.InConsultation, createdApp.QueueStage);
+        Assert.NotNull(createdApp.ReadyAt);
+
+        var queue = await doctorService.GetQueuePatientsAsync(doctor.Id, DateOnly.FromDateTime(BaseTime), ExamShift.Morning);
+        var emergencyItem = Assert.Single(queue);
+        Assert.Equal(createdApp.Id, emergencyItem.AppointmentId);
+        Assert.Equal("Đang khám trong phòng", emergencyItem.TierLabel);
+        Assert.NotEqual("Chờ đo sinh hiệu", emergencyItem.TierLabel);
+    }
+
+    [Fact]
+    public async Task StartConsultationAsync_EmergencyCheckedInWithoutVitals_SucceedsAndSetsInConsultation()
+    {
+        var clock = new FakeTimeProvider(BaseTime);
+        var policy = new QueueDispatchPolicy(clock);
+        var options = Microsoft.Extensions.Options.Options.Create(new BookingOptions());
+        var harness = new MockAppDbContextHarness(clock);
+
+        var dept = new Department { Id = 1, Name = "Khoa Nội" };
+        var doctor = new Doctor { Id = 5, AccountId = 50, DepartmentId = 1, Department = dept, FullName = "BS. Nam" };
+        var emergencyPatient = new Patient { Id = 9, FullName = "Phạm Cấp Cứu", DateOfBirth = new DateOnly(1980, 1, 1) };
+
+        var emergencyApp = new Appointment
+        {
+            Id = 301,
+            AppointmentCode = "CC-20261220-03",
+            PatientId = emergencyPatient.Id,
+            Patient = emergencyPatient,
+            DoctorId = doctor.Id,
+            Doctor = doctor,
+            DepartmentId = dept.Id,
+            StatusId = (int)AppointmentStatusId.CheckedIn,
+            QueueStage = QueueStage.WaitingNewExam,
+            PriorityLevel = 3,
+            VitalSigns = null,
+            CheckedInAt = BaseTime.AddMinutes(-1),
+            CreatedAt = BaseTime.AddMinutes(-1)
+        };
+
+        harness.Doctors.Add(doctor);
+        harness.Appointments.Add(emergencyApp);
+
+        var doctorService = new DoctorService(harness.Context, clock, policy, options);
+        var startRes = await doctorService.StartConsultationAsync(doctor.AccountId, emergencyApp.Id);
+
+        Assert.True(startRes.IsSuccess);
+        Assert.Equal((int)AppointmentStatusId.InProgress, emergencyApp.StatusId);
+        Assert.Equal(QueueStage.InConsultation, emergencyApp.QueueStage);
+        var history = Assert.Single(harness.AppointmentStatusHistories);
+        Assert.Equal((int)AppointmentStatusId.CheckedIn, history.OldStatusId);
+        Assert.Equal((int)AppointmentStatusId.InProgress, history.NewStatusId);
+    }
 }

@@ -154,7 +154,8 @@ public sealed class NurseReceptionPage : UserControl
         }
 
         _shell.ConnectionStatusLabel.Text = "Đang tải danh sách tiếp đón...";
-        var result = await _receptionService.GetDeskAsync(_staffAccountId, _txtSearch.Text);
+        string keyword = _txtSearch.Text.Trim();
+        var result = await _receptionService.GetDeskAsync(_staffAccountId, keyword);
         if (IsDisposed || Disposing) return;
 
         if (!result.IsSuccess || result.Value is null)
@@ -168,6 +169,22 @@ public sealed class NurseReceptionPage : UserControl
         }
 
         _desk = result.Value;
+        // Fallback lọc theo tên BN / khớp gần đúng trong ngày khi BLL không khớp chính xác mã hẹn/SĐT/CCCD
+        if (keyword.Length > 0 && _desk.Visits.Count == 0)
+        {
+            var allRes = await _receptionService.GetDeskAsync(_staffAccountId, null);
+            if (IsDisposed || Disposing) return;
+            if (allRes.IsSuccess && allRes.Value is not null)
+            {
+                var matched = allRes.Value.Visits
+                    .Where(v => v.PatientName.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                             || v.Code.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                             || v.Phone.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                             || (v.QueueNumber?.Contains(keyword, StringComparison.OrdinalIgnoreCase) ?? false))
+                    .ToList();
+                _desk = _desk with { Visits = matched };
+            }
+        }
         BindVisits();
         _shell.ConnectionStatusLabel.Text =
             $"Khoa {_desk.Department} ({_desk.Date:dd/MM/yyyy}) · {_desk.Schedules.Count} ca đang tiếp nhận";
@@ -289,11 +306,14 @@ public sealed class NurseReceptionPage : UserControl
                 "Cảnh báo trễ giờ hẹn",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
+            _shell.ConnectionStatusLabel.Text = $"Đã cấp số {info.QueueNumber} (Trễ giờ → Luồng B).";
         }
-
-        _shell.ConnectionStatusLabel.Text = info.IsLateArrival
-            ? $"Đã cấp số {info.QueueNumber} (Trễ giờ → Luồng B)."
-            : $"Check-in thành công — Đã cấp số thứ tự {info.QueueNumber}.";
+        else
+        {
+            string okMsg = $"Check-in thành công — Đã cấp số thứ tự {info.QueueNumber}.";
+            _shell.ConnectionStatusLabel.Text = okMsg;
+            MessageBox.Show(this, okMsg, "Check-in & Cấp STT thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
         _cboCheckInPriority.SelectedIndex = 0;
         await LoadDataAsync();
     }
@@ -330,7 +350,11 @@ public sealed class NurseReceptionPage : UserControl
             return;
         }
 
-        _shell.ConnectionStatusLabel.Text = $"Đăng ký Walk-in thành công — Đã cấp số {res.Value}.";
+        string okMsg = string.IsNullOrWhiteSpace(res.Value)
+            ? "Đăng ký Walk-in thành công."
+            : $"Đăng ký Walk-in thành công — Đã cấp số {res.Value}.";
+        _shell.ConnectionStatusLabel.Text = okMsg;
+        MessageBox.Show(this, okMsg, "Đăng ký Walk-in & Cấp STT thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
         await LoadDataAsync();
     }
 

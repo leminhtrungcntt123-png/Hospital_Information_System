@@ -31,7 +31,7 @@ public sealed class ConsultationPage : UserControl
     private int _selectedAppointmentId;
     private bool _isInitializing;
     private bool _suppressQueueSelection;
-    private readonly SemaphoreSlim _vitalsLock = new(1, 1);
+    private readonly UiDbGate _dbGate = new();
     private readonly List<CreateLabOrderItemDto> _pendingLabs = [];
     private readonly List<CreatePrescriptionItemDto> _pendingRx = [];
 
@@ -436,7 +436,7 @@ public sealed class ConsultationPage : UserControl
         Load += async (_, _) => await InitializeAsync();
     }
 
-    private async Task InitializeAsync()
+    private Task InitializeAsync() => _dbGate.RunAsync(async () =>
     {
         _isInitializing = true;
         try
@@ -522,9 +522,9 @@ public sealed class ConsultationPage : UserControl
         {
             _isInitializing = false;
         }
-    }
+    });
 
-    private async Task RefreshAllTabsAsync()
+    private Task RefreshAllTabsAsync() => _dbGate.RunAsync(async () =>
     {
         if (_selectedDoctorId <= 0) return;
         try
@@ -604,37 +604,29 @@ public sealed class ConsultationPage : UserControl
             _lblStatus.Text = $"Lỗi tải dữ liệu khám: {ex.Message}";
             _lblStatus.ForeColor = Theme.Red;
         }
-    }
+    });
 
-    private async Task OnQueueSelectedAsync()
+    private Task OnQueueSelectedAsync() => _dbGate.RunAsync(async () =>
     {
         if (_suppressQueueSelection) return;
         if (_gridQueue.CurrentRow?.Tag is not QueuePatientDto q) return;
         _selectedAppointmentId = q.AppointmentId;
         _lblPatientBanner.Text = $"Đang chọn: {q.PatientName} · Mã phiếu: {q.AppointmentCode} · STT: {q.QueueNumber ?? "—"}";
 
-        await _vitalsLock.WaitAsync();
-        try
+        var vitals = await _vitalSignsService.GetDetailAsync(_session.AccountId, q.AppointmentId);
+        if (vitals.IsSuccess && vitals.Value != null)
         {
-            var vitals = await _vitalSignsService.GetDetailAsync(_session.AccountId, q.AppointmentId);
-            if (vitals.IsSuccess && vitals.Value != null)
-            {
-                var v = vitals.Value;
-                _lblVitals.Text = $"SINH HIỆU (ĐD {v.RecordedByNurseName ?? "—"}):\n" +
-                                  $"• Mạch: {v.Pulse?.ToString() ?? "—"} l/p   |   Huyết áp: {v.SystolicBp}/{v.DiastolicBp} mmHg\n" +
-                                  $"• Nhiệt độ: {v.Temperature?.ToString("0.0") ?? "—"} °C   |   SpO2: {v.Spo2?.ToString() ?? "—"}%\n" +
-                                  $"• Cân nặng: {v.Weight?.ToString("0.0") ?? "—"} kg   |   Chiều cao: {v.Height?.ToString("0.0") ?? "—"} cm";
-            }
-            else
-            {
-                _lblVitals.Text = "Chưa ghi nhận sinh hiệu cho lượt khám này.";
-            }
+            var v = vitals.Value;
+            _lblVitals.Text = $"SINH HIỆU (ĐD {v.RecordedByNurseName ?? "—"}):\n" +
+                              $"• Mạch: {v.Pulse?.ToString() ?? "—"} l/p   |   Huyết áp: {v.SystolicBp}/{v.DiastolicBp} mmHg\n" +
+                              $"• Nhiệt độ: {v.Temperature?.ToString("0.0") ?? "—"} °C   |   SpO2: {v.Spo2?.ToString() ?? "—"}%\n" +
+                              $"• Cân nặng: {v.Weight?.ToString("0.0") ?? "—"} kg   |   Chiều cao: {v.Height?.ToString("0.0") ?? "—"} cm";
         }
-        finally
+        else
         {
-            _vitalsLock.Release();
+            _lblVitals.Text = "Chưa ghi nhận sinh hiệu cho lượt khám này.";
         }
-    }
+    });
 
     private async Task OnCallNextAsync()
     {
@@ -704,7 +696,7 @@ public sealed class ConsultationPage : UserControl
         _txtMedDosage.Clear();
     }
 
-    private async Task OnSaveMedicalRecordAsync(bool holdForLabs)
+    private Task OnSaveMedicalRecordAsync(bool holdForLabs) => _dbGate.RunAsync(async () =>
     {
         if (_selectedAppointmentId <= 0 || _selectedDoctorId <= 0)
         {
@@ -785,7 +777,7 @@ public sealed class ConsultationPage : UserControl
         {
             MessageBox.Show(this, ex.Message, "Lỗi lưu bệnh án", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
-    }
+    });
 
     private void OnPrintLabSlip()
     {

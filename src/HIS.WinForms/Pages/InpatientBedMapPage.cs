@@ -60,8 +60,8 @@ public sealed class InpatientBedMapPage : UserControl
             BackColor = ThemeColors.ContentBackground
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 98));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         // 1. Header
@@ -82,6 +82,7 @@ public sealed class InpatientBedMapPage : UserControl
             Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
             ForeColor = ThemeColors.MutedText,
             AutoSize = true,
+            UseMnemonic = false,
             Anchor = AnchorStyles.Top | AnchorStyles.Right
         };
         header.Resize += (_, _) => _lblStatus.Location = new Point(header.ClientSize.Width - _lblStatus.Width - 14, 15);
@@ -109,17 +110,18 @@ public sealed class InpatientBedMapPage : UserControl
         {
             Dock = DockStyle.Fill,
             BackColor = Color.White,
-            Padding = new Padding(10, 7, 10, 6)
+            Padding = new Padding(10, 9, 10, 8),
+            WrapContents = false
         };
         filterBar.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, filterBar.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
 
-        _cboDept = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboDept = new ComboBox { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 3, 8, 0) };
         _cboDept.SelectedIndexChanged += async (_, _) =>
         {
             if (!_suppressReload) await LoadBedsAsync();
         };
 
-        _cboStatus = new ComboBox { Width = 160, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboStatus = new ComboBox { Width = 195, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 3, 10, 0) };
         _cboStatus.Items.AddRange(["Tất cả trạng thái", "Giường trống", "Đang có bệnh nhân", "Đang bảo trì"]);
         _cboStatus.SelectedIndex = 0;
         _cboStatus.SelectedIndexChanged += async (_, _) =>
@@ -130,8 +132,9 @@ public sealed class InpatientBedMapPage : UserControl
         var btnRefresh = new Button
         {
             Text = "Làm mới",
-            Width = 90,
-            Height = 28,
+            Width = 100,
+            Height = 32,
+            Margin = new Padding(0, 1, 8, 0),
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.White,
             ForeColor = ThemeColors.DarkBlue,
@@ -144,8 +147,9 @@ public sealed class InpatientBedMapPage : UserControl
         _btnOpenRecord = new Button
         {
             Text = "Mở hồ sơ điều trị →",
-            Width = 175,
-            Height = 28,
+            Width = 185,
+            Height = 32,
+            Margin = new Padding(0, 1, 0, 0),
             FlatStyle = FlatStyle.Flat,
             BackColor = ThemeColors.PrimaryBlue,
             ForeColor = Color.White,
@@ -273,14 +277,23 @@ public sealed class InpatientBedMapPage : UserControl
     private void UpdateOpenButtonState()
     {
         var admId = _gridBeds.CurrentRow?.Cells["CurrentAdmissionId"]?.Value as int?;
-        _btnOpenRecord.Enabled = admId.HasValue && admId.Value > 0 && _onOpenAdmission != null;
+        _btnOpenRecord.Enabled = admId.HasValue && admId.Value > 0;
     }
 
     private void OpenSelectedBedAdmission()
     {
         if (_gridBeds.CurrentRow?.Cells["CurrentAdmissionId"]?.Value is int admId && admId > 0)
         {
-            _onOpenAdmission?.Invoke(admId);
+            if (_onOpenAdmission != null)
+            {
+                _onOpenAdmission.Invoke(admId);
+                return;
+            }
+
+            if (FindForm() is MainForm mainForm)
+            {
+                mainForm.OpenInpatientTreatmentForAdmission(admId);
+            }
         }
     }
 
@@ -311,7 +324,7 @@ public sealed class InpatientBedMapPage : UserControl
         valueLabel = new Label
         {
             Text = "0",
-            Font = new Font("Segoe UI", 18f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 16f, FontStyle.Bold),
             ForeColor = accent,
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft
