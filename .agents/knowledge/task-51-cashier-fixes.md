@@ -60,6 +60,9 @@ Tài liệu này ghi nhận toàn bộ các lỗi còn tồn đọng và các h�
 
 ### 3.2. Nghiệp vụ & Tính năng bổ sung
 - **Tiền khách đưa / Tiền thừa, VietQR động, In phiếu thu tạm ứng & In bảng kê quyết toán ra viện:** Bổ sung tương tự ngoại trú cho cả Tab 1 (Thu tạm ứng) và Tab 2 (Quyết toán ra viện).
+- **Thay khung hóa đơn T2 (`InpatientCashierPage`) bằng mẫu hóa đơn bệnh viện thật:**
+  - Hiện tại khung phải Tab 2 đang dùng `Label` chữ Consolas (`_lblT2Breakdown`) bị cắt mất dòng 6 (`Đã đóng tạm ứng nội trú`), nút `Xác nhận quyết toán & Hoàn tất` bị mất dấu `&`.
+  - Đã dựng sẵn `BuildInpatientInvoiceSheetControl` & `DrawInpatientHospitalInvoiceDocument` trong `CashierQrAndPrintHelper.cs`; cần gắn thay vào khung phải Tab 2 của `InpatientCashierPage.cs` và bật `UseMnemonic = false` cho `CreateClassicButton`.
 - **Liên kết tiền thuốc từ hồ sơ điều trị nội trú:** Hiện `InpatientRecord.TreatmentPlan` lưu ghi chú tự do nên chưa tự động sinh thành dòng chi phí (`InvoiceItem`) khi quyết toán ra viện trừ khi bác sĩ chỉ định dịch vụ/thuốc riêng. Cần rà soát luồng tính phí thuốc/vật tư nội trú khi quyết toán.
 
 ---
@@ -77,3 +80,47 @@ Tài liệu này ghi nhận toàn bộ các lỗi còn tồn đọng và các h�
 
 - Đã cài đặt xong `FlaUI-MCP` (`flaui` MCP server đã kết nối).
 - **Chờ hoàn tất fix các mục 1–4 ở trên**, sau đó chạy kịch bản test tự động E2E trên giao diện WinForms (từ mở ca → tìm kiếm → tạm ứng → thanh toán tiền mặt/BHYT/QR → quyết toán nội trú → đóng ca) và cập nhật kết quả lên Jira/PR.
+
+---
+
+## 6. Lỗi & Ràng buộc phát hiện khi UAT luồng Khám → Nhập viện (25/12/2026)
+
+- **Chưa hoàn tất khám ngoại trú đã cho chỉ định nhập viện (`DoctorConsultationPage` + `InpatientService.CreateOutpatientAdmissionOrderAsync`):**
+  - Hiện tại bác sĩ bấm `Chỉ định nhập viện` được ngay cả khi chưa lưu bệnh án ngoại trú (`MedicalRecord == null` hoặc `StatusId != Completed`), và `TransferOutpatientToInpatientAsync` vẫn có fallback chuỗi `"Theo dõi điều trị nội trú"`.
+  - **Cần sửa:** Bắt buộc bác sĩ phải nhập đầy đủ bệnh án và lưu hoàn tất khám ngoại trú trước khi chỉ định nhập viện; **không tự động sinh chẩn đoán sơ bộ** (nếu chưa có thì yêu cầu nhập).
+- **Cho phép chỉ định nhập viện nhiều khoa liên tục trên cùng một lượt khám (`InpatientService.CreateOutpatientAdmissionOrderAsync`):**
+  - Hiện tại hàm chỉ kiểm tra bệnh nhân chưa có `InpatientAdmission` trạng thái `Admitted`, nhưng chưa chặn khi `appointment.Reason` đã có `[ADMIT_ORDER]` đang chờ điều dưỡng tiếp nhận (`B1`). Do đó bác sĩ bấm chỉ định vào Khoa A xong vẫn bấm tiếp vào Khoa B được (ghi đè tag).
+  - **Cần sửa:** Nếu lượt khám đang có phiếu chỉ định nhập viện chờ xử lý (`[ADMIT_ORDER]`), chặn không cho tạo thêm chỉ định trùng sang khoa khác (hoặc yêu cầu hủy chỉ định cũ ở Điều dưỡng/Bác sĩ trước).
+- **Walk-in giờ nghỉ trưa (`ReceptionService.cs`, dòng 115–116 & 254–255):**
+  - Khi bệnh nhân đến vào khung giờ chuyển ca/nghỉ trưa (`11:30–13:30`), `Đăng ký Walk-in` báo `0 ca đang tiếp nhận` dù ca chiều cùng ngày đã được duyệt. Cân nhắc nới điều kiện hiển thị/nhận đăng ký cho ca cùng ngày có `EndTime >= Now` nếu PO đồng ý.
+- **Quyền đo Sinh hiệu nội trú & Bảng sinh hiệu (`InpatientTreatmentPage.cs`):**
+  - Bình thường Điều dưỡng thực hiện, nhưng **Bác sĩ vẫn có quyền đo & lưu sinh hiệu** ở Tab `3. Theo dõi Sinh hiệu` (bật `_canRecordVitals = true` cho role Bác sĩ thay vì chỉ xem).
+  - Nới rộng các cột bảng lịch sử sinh hiệu (`Huyết áp`, `SpO2`, `Cân nặng`) để không bị cắt chữ (`Huyết...`, `S...`, `Cân...`).
+  - Nên hiển thị thêm 1 dòng tóm tắt *"Sinh hiệu gần nhất"* ngay ở đầu Tab `1. Ghi Tờ điều trị` để bác sĩ xem nhanh khi kê y lệnh.
+- **Chỉ định Cận lâm sàng (Nội soi, X-quang, Siêu âm, Xét nghiệm) & Chi phí thuốc nội trú (`InpatientTreatmentPage` + `InpatientService` + `ParaclinicalPage`):**
+  - Hiện tại màn hình điều trị nội trú chưa có phần chỉ định dịch vụ CLS (`LabOrder`) và phần thuốc mới chỉ ghi text vào `TreatmentPlan` (chưa tính tiền).
+  - **Cần bổ sung:** Cho phép bác sĩ chỉ định dịch vụ CLS (nội soi, X-quang, xét nghiệm...) và kê thuốc có số lượng trong quá trình nằm viện → đẩy sang `ParaclinicalPage` để KTV thực hiện & trả kết quả về hồ sơ nội trú, đồng thời tự động ghi nhận `InvoiceItem` vào hóa đơn nội trú `DEP-NT-...` để **Tab T2 Quyết toán Ra viện** cộng đủ tiền giường + dịch vụ CLS + thuốc.
+- **Thủ tục & In Giấy chuyển tuyến khi chọn `Hình thức ra viện: Chuyển viện` (`InpatientTreatmentPage` Tab 4):**
+  - Hiện tại chọn `Chuyển viện` mới chỉ gắn nhãn `[Hình thức: Chuyển viện]` vào `DischargeSummary`.
+  - **Cần bổ sung:** Khi chọn `Chuyển viện`, hiển thị thêm các trường: **Cơ sở y tế chuyển đến**, **Lý do chuyển viện**, **Phương tiện vận chuyển / Người hộ tống**, kèm nút **In Giấy chuyển tuyến** (và vẫn qua Thu ngân T2 quyết toán viện phí đến lúc chuyển viện).
+
+---
+
+## 7. Lỗi hiển thị Hóa đơn, Popup Thanh toán & QR Nội trú (từ ảnh UAT 25/12/2026)
+
+1. **Popup `Thanh toán viện phí` (`NurseCashierPage.ShowPaymentDialogAsync`):**
+   - Banner xanh trên cùng bị cắt mất dòng 3 (`SỐ TIỀN CẦN THU: ...`).
+   - Khung QR bị cắt chữ (`VietQR (Chế độ ngoại tuy...`), mép dưới QR bị lẹm, nút **`Xác nhận thanh toán`** bị cắt chữ thành `Xác nhận thanh`.
+   - **Cần sửa:** Tăng kích thước form (hoặc `AutoSize` / co giãn theo chiều cao khi bật QR), dùng `AutoSize = true` cho nút và `infoBanner` đủ chiều cao để không cắt bất kỳ dòng nào.
+
+2. **Mẫu Hóa đơn / Bảng kê (`CashierQrAndPrintHelper.DrawHospitalInvoiceDocument` & `DrawInpatientHospitalInvoiceDocument`):**
+   - Chữ `"BỆNH VIỆN ĐA KHOA TRUNG TÂM"` bị đè lên phần mã vạch; `"Họ tên người bện..."` đè lên tên bệnh nhân; `"Số thẻ BHYT:"` đè lên khung `Không áp dụng`.
+   - Cột `STT` bị rớt 2 dòng (`ST/T`), cột `Loại dịch vụ` bị cắt (`Thuốc kê...`), `Quỹ BHYT trả` và `BN phải trả` bị sát/rớt dòng.
+   - **Cần sửa:** Tăng chiều rộng tờ phiếu (`860px`), đo vị trí bằng `Graphics.MeasureString` trước khi vẽ giá trị/khung để tuyệt đối không đè chữ; nới rộng các cột bảng (`STT`, `Loại dịch vụ`, `Quỹ BHYT trả`, `BN phải trả`) và căn chỉnh lại bố cục chuẩn bệnh viện (cả Ngoại trú và Nội trú).
+
+3. **Thu ngân Nội trú — Hiển thị QR & Giao diện T1/T2 (`InpatientCashierPage.cs`):**
+   - Chọn `Chuyển khoản / VietQR` ở Tab **T1 (Thu tạm ứng)** và Tab **T2 (Quyết toán ra viện)** hiện **chưa show mã QR** giống bên Ngoại trú.
+   - Bảng `Lịch sử phiếu thu tạm ứng (Audit Trail)` và danh sách trái vẫn bị cắt chữ (`23/12/2026...`, `2,000,000...`, `[NT:...] Tạ...`).
+   - **Cần sửa:**
+     - Đồng bộ luồng **Show mã VietQR** (tự điền đúng số tiền & nội dung chuyển khoản) khi chọn `Chuyển khoản / VietQR` ở cả **T1 (Thu tạm ứng)** và **T2 (Quyết toán ra viện)**.
+     - Nới rộng cột bảng Audit Trail & bảng trái, đồng thời đưa mẫu hóa đơn chuẩn bệnh viện vào T2 (kèm in phiếu thu tạm ứng & bảng kê quyết toán).

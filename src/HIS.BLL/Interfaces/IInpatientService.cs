@@ -59,6 +59,9 @@ public interface IInpatientService
     Task<StaffIdentityDto?> ResolveDoctorByAccountAsync(int accountId, CancellationToken ct = default);
     Task<StaffIdentityDto?> ResolveNurseByAccountAsync(int accountId, CancellationToken ct = default);
     Task<IReadOnlyList<MedicationOptionDto>> GetMedicationOptionsAsync(string? keyword = null, CancellationToken ct = default);
+    Task<IReadOnlyList<ServiceOptionDto>> GetServiceOptionsAsync(string? keyword = null, CancellationToken ct = default);
+    Task<Result<int>> RecordInpatientChargeAsync(int actorAccountId, RecordInpatientChargeRequest request, CancellationToken ct = default);
+    Task<IReadOnlyList<InpatientChargeItemDto>> GetInpatientChargesAsync(int admissionId, CancellationToken ct = default);
     Task<IReadOnlyList<InpatientLookupOptionDto>> GetDoctorsForAdmissionAsync(int departmentId, DateOnly date, CancellationToken ct = default);
 
     Task<Result<bool>> CreateOutpatientAdmissionOrderAsync(

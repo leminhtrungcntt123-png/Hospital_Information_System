@@ -54,6 +54,7 @@ public sealed class InpatientTreatmentPage : UserControl
     private int _activeTabIndex;
 
     // A1: Ghi Tờ điều trị
+    private Label _lblA1LatestVital = null!;
     private TextBox _txtExamDoctor = null!;
     private DateTimePicker _dtpExamDate = null!;
     private ComboBox _cboIcdQuick = null!;
@@ -63,8 +64,13 @@ public sealed class InpatientTreatmentPage : UserControl
     private TextBox _txtClinical = null!;
     private TextBox _txtProgressNotes = null!;
     private ComboBox _cboMedication = null!;
+    private NumericUpDown _numMedQty = null!;
     private TextBox _txtMedDosage = null!;
+    private ComboBox _cboService = null!;
+    private NumericUpDown _numServiceQty = null!;
     private TextBox _txtTreatmentPlan = null!;
+    private List<MedicationOptionDto> _medicationOptions = [];
+    private List<ServiceOptionDto> _serviceOptions = [];
     private Button _btnSaveRecord = null!;
     private Button _btnCancelEdit = null!;
     private Label _lblRecordMode = null!;
@@ -95,6 +101,11 @@ public sealed class InpatientTreatmentPage : UserControl
     private DateTimePicker _dtpDischargeDate = null!;
     private TextBox _txtDischargeDiagnosis = null!;
     private TextBox _txtDischargeSummary = null!;
+    private Panel _pnlTransferFields = null!;
+    private TextBox _txtTransferHospital = null!;
+    private TextBox _txtTransferReason = null!;
+    private TextBox _txtTransferTransport = null!;
+    private Button _btnPrintTransfer = null!;
     private Button _btnDischarge = null!;
 
     private List<InpatientAdmissionListItemDto> _admissions = [];
@@ -117,7 +128,7 @@ public sealed class InpatientTreatmentPage : UserControl
 
         var session = UserSession.Current;
         _canWriteClinical = session is null || session.IsDoctor || session.IsDepartmentHead || session.IsAdmin;
-        _canRecordVitals = session is null || session.IsNurse || session.IsAdmin || session.IsDepartmentHead;
+        _canRecordVitals = session is null || session.IsNurse || session.IsDoctor || session.IsAdmin || session.IsDepartmentHead;
 
         Dock = DockStyle.Fill;
         BackColor = ThemeColors.ContentBackground;
@@ -478,6 +489,20 @@ public sealed class InpatientTreatmentPage : UserControl
         form.Controls.Add(CreateFieldLabel("Mã ICD:"), 2, 1);
         form.Controls.Add(_txtDiagnosisCode, 3, 1);
 
+        _lblA1LatestVital = new Label
+        {
+            Dock = DockStyle.Top,
+            Height = 26,
+            Text = "Sinh hiệu gần nhất: Chưa có dữ liệu đo.",
+            Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
+            ForeColor = ThemeColors.DarkBlue,
+            BackColor = ThemeColors.SoftBlueSurface,
+            Padding = new Padding(8, 4, 8, 4),
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+        panel.Controls.Add(_lblA1LatestVital);
+        form.BringToFront();
+
         // Row 2: Chẩn đoán
         _txtDiagnosisDesc = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Nhập chẩn đoán hiện tại..." };
         form.Controls.Add(CreateFieldLabel("Chẩn đoán:"), 0, 2);
@@ -498,36 +523,62 @@ public sealed class InpatientTreatmentPage : UserControl
         form.Controls.Add(_txtProgressNotes, 1, 4);
         form.SetColumnSpan(_txtProgressNotes, 3);
 
-        // Row 5: Medication Quick Picker
-        var medPicker = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Height = 36, Margin = new Padding(0, 4, 0, 2) };
-        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        // Row 5: Medication Quick Picker (with Qty -> bills into DEP-NT invoice)
+        var medPicker = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Height = 36, Margin = new Padding(0, 4, 0, 2) };
+        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48));
+        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
+        medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
         medPicker.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         _cboMedication = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+        _numMedQty = new NumericUpDown { Dock = DockStyle.Fill, Minimum = 1, Maximum = 500, Value = 1 };
         _txtMedDosage = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Liều dùng (VD: 1v x 2/ngày)" };
-        var btnAddMed = CreateClassicButton("+ Thêm vào Y lệnh", false, 200, 30);
+        var btnAddMed = CreateClassicButton("+ Thêm thuốc", false, 145, 30);
         btnAddMed.AutoSize = true;
-        btnAddMed.MinimumSize = new Size(195, 30);
-        btnAddMed.Padding = new Padding(10, 0, 10, 0);
+        btnAddMed.MinimumSize = new Size(140, 30);
+        btnAddMed.Padding = new Padding(8, 0, 8, 0);
         btnAddMed.Dock = DockStyle.Fill;
-        btnAddMed.Click += (_, _) => AppendSelectedMedication();
+        btnAddMed.Click += async (_, _) => await AppendSelectedMedicationAsync();
 
         medPicker.Controls.Add(_cboMedication, 0, 0);
-        medPicker.Controls.Add(_txtMedDosage, 1, 0);
-        medPicker.Controls.Add(btnAddMed, 2, 0);
+        medPicker.Controls.Add(_numMedQty, 1, 0);
+        medPicker.Controls.Add(_txtMedDosage, 2, 0);
+        medPicker.Controls.Add(btnAddMed, 3, 0);
 
-        form.Controls.Add(CreateFieldLabel("Chọn thuốc nhanh:"), 0, 5);
+        form.Controls.Add(CreateFieldLabel("Chọn thuốc (SL):"), 0, 5);
         form.Controls.Add(medPicker, 1, 5);
         form.SetColumnSpan(medPicker, 3);
 
-        // Row 6: Y lệnh / Điều trị
-        _txtTreatmentPlan = new TextBox { Dock = DockStyle.Fill, Multiline = true, Height = 86, ScrollBars = ScrollBars.Vertical, PlaceholderText = "Y lệnh thuốc, dịch truyền, chế độ chăm sóc, xét nghiệm theo dõi..." };
-        form.Controls.Add(CreateFieldLabel("Y lệnh / Điều trị:"), 0, 6);
-        form.Controls.Add(_txtTreatmentPlan, 1, 6);
+        // Row 6: Paraclinical / Service Quick Picker (Nội soi, X-quang, Siêu âm, Xét nghiệm -> bills into DEP-NT invoice)
+        var svcPicker = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Height = 36, Margin = new Padding(0, 2, 0, 2) };
+        svcPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        svcPicker.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
+        svcPicker.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        _cboService = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+        _numServiceQty = new NumericUpDown { Dock = DockStyle.Fill, Minimum = 1, Maximum = 50, Value = 1 };
+        var btnAddSvc = CreateClassicButton("+ Chỉ định CLS / DV", false, 165, 30);
+        btnAddSvc.AutoSize = true;
+        btnAddSvc.MinimumSize = new Size(160, 30);
+        btnAddSvc.Padding = new Padding(8, 0, 8, 0);
+        btnAddSvc.Dock = DockStyle.Fill;
+        btnAddSvc.Click += async (_, _) => await AppendSelectedServiceAsync();
+
+        svcPicker.Controls.Add(_cboService, 0, 0);
+        svcPicker.Controls.Add(_numServiceQty, 1, 0);
+        svcPicker.Controls.Add(btnAddSvc, 2, 0);
+
+        form.Controls.Add(CreateFieldLabel("Chỉ định CLS / DV:"), 0, 6);
+        form.Controls.Add(svcPicker, 1, 6);
+        form.SetColumnSpan(svcPicker, 3);
+
+        // Row 7: Y lệnh / Điều trị
+        _txtTreatmentPlan = new TextBox { Dock = DockStyle.Fill, Multiline = true, Height = 82, ScrollBars = ScrollBars.Vertical, PlaceholderText = "Y lệnh thuốc, dịch truyền, chế độ chăm sóc, xét nghiệm theo dõi..." };
+        form.Controls.Add(CreateFieldLabel("Y lệnh / Điều trị:"), 0, 7);
+        form.Controls.Add(_txtTreatmentPlan, 1, 7);
         form.SetColumnSpan(_txtTreatmentPlan, 3);
 
-        // Row 7: Action bar (chỉ nút Lưu phiếu khám; nút Hủy sửa chỉ hiện khi đang sửa phiếu cũ)
+        // Row 8: Action bar
         var actionBar = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -552,13 +603,14 @@ public sealed class InpatientTreatmentPage : UserControl
         };
 
         actionBar.Controls.AddRange([_btnSaveRecord, _btnCancelEdit, _lblRecordMode]);
-        form.Controls.Add(actionBar, 1, 7);
+        form.Controls.Add(actionBar, 1, 8);
         form.SetColumnSpan(actionBar, 3);
 
         if (!_canWriteClinical)
         {
             _btnSaveRecord.Enabled = false;
             btnAddMed.Enabled = false;
+            btnAddSvc.Enabled = false;
         }
 
         panel.Controls.Add(form);
@@ -726,7 +778,7 @@ public sealed class InpatientTreatmentPage : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             ColumnCount = 2,
-            RowCount = 6,
+            RowCount = 7,
             Padding = new Padding(4)
         };
         form.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -777,19 +829,44 @@ public sealed class InpatientTreatmentPage : UserControl
         {
             Dock = DockStyle.Fill,
             Multiline = true,
-            Height = 110,
+            Height = 95,
             ScrollBars = ScrollBars.Vertical,
             PlaceholderText = "Tóm tắt quá trình điều trị, tình trạng lúc ra viện, lời dặn uống thuốc và hẹn tái khám..."
         };
         form.Controls.Add(CreateFieldLabel("Tóm tắt & Lời dặn:"), 0, 4);
         form.Controls.Add(_txtDischargeSummary, 1, 4);
 
+        // Transfer hospital fields (only visible when Chuyển viện is selected)
+        _pnlTransferFields = new Panel { Dock = DockStyle.Fill, AutoSize = true, Visible = false, BackColor = ThemeColors.SidebarBackground, Padding = new Padding(8), Margin = new Padding(0, 6, 0, 4) };
+        var transferGrid = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 3 };
+        transferGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165));
+        transferGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _txtTransferHospital = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Tên bệnh viện / cơ sở y tế chuyển đến..." };
+        _txtTransferReason = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Lý do chuyển tuyến (vượt khả năng / theo yêu cầu)..." };
+        _txtTransferTransport = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Phương tiện vận chuyển & người hộ tống..." };
+        transferGrid.Controls.Add(CreateFieldLabel("Cơ sở chuyển đến:"), 0, 0);
+        transferGrid.Controls.Add(_txtTransferHospital, 1, 0);
+        transferGrid.Controls.Add(CreateFieldLabel("Lý do chuyển viện:"), 0, 1);
+        transferGrid.Controls.Add(_txtTransferReason, 1, 1);
+        transferGrid.Controls.Add(CreateFieldLabel("Phương tiện / Hộ tống:"), 0, 2);
+        transferGrid.Controls.Add(_txtTransferTransport, 1, 2);
+        _pnlTransferFields.Controls.Add(transferGrid);
+        form.Controls.Add(_pnlTransferFields, 0, 5);
+        form.SetColumnSpan(_pnlTransferFields, 2);
+
+        _cboDischargeType.SelectedIndexChanged += (_, _) =>
+        {
+            bool isTransfer = string.Equals(_cboDischargeType.SelectedItem?.ToString(), "Chuyển viện", StringComparison.Ordinal);
+            _pnlTransferFields.Visible = isTransfer;
+            _btnPrintTransfer.Visible = isTransfer;
+        };
+
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(0, 10, 0, 4) };
         _btnDischarge = new Button
         {
             Text = "Xác nhận chỉ định xuất viện",
             AutoSize = true,
-            MinimumSize = new Size(260, 36),
+            MinimumSize = new Size(240, 36),
             Height = 36,
             Padding = new Padding(14, 0, 14, 0),
             FlatStyle = FlatStyle.Flat,
@@ -802,6 +879,11 @@ public sealed class InpatientTreatmentPage : UserControl
         _btnDischarge.FlatAppearance.BorderColor = ThemeColors.Danger;
         _btnDischarge.Click += async (_, _) => await DischargeSelectedPatientAsync();
 
+        _btnPrintTransfer = CreateClassicButton("In Giấy chuyển tuyến", false, 165, 36);
+        _btnPrintTransfer.Margin = new Padding(8, 0, 0, 0);
+        _btnPrintTransfer.Visible = false;
+        _btnPrintTransfer.Click += (_, _) => PrintTransferPaper();
+
         var lblNote = new Label
         {
             Text = "Sau khi bác sĩ ký chỉ định xuất viện, giường sẽ tự động giải phóng và hồ sơ chuyển sang Thu ngân quyết toán viện phí.",
@@ -810,8 +892,8 @@ public sealed class InpatientTreatmentPage : UserControl
             AutoSize = true,
             Padding = new Padding(10, 10, 0, 0)
         };
-        footer.Controls.AddRange([_btnDischarge, lblNote]);
-        form.Controls.Add(footer, 1, 5);
+        footer.Controls.AddRange([_btnDischarge, _btnPrintTransfer, lblNote]);
+        form.Controls.Add(footer, 1, 6);
 
         panel.Controls.Add(form);
         return panel;
@@ -861,10 +943,10 @@ public sealed class InpatientTreatmentPage : UserControl
                 _suppressFilterReload = false;
 
                 // Load medications for quick picker
-                var meds = await _inpatientService.GetMedicationOptionsAsync();
+                _medicationOptions = (await _inpatientService.GetMedicationOptionsAsync()).ToList();
                 _cboMedication.Items.Clear();
                 _cboMedication.Items.Add(new ComboItem(null, "-- Chọn thuốc trong danh mục --"));
-                foreach (var m in meds)
+                foreach (var m in _medicationOptions)
                 {
                     var label = string.IsNullOrWhiteSpace(m.Strength)
                         ? $"{m.Name} ({m.Unit})"
@@ -872,6 +954,16 @@ public sealed class InpatientTreatmentPage : UserControl
                     _cboMedication.Items.Add(new ComboItem(m.Id, label));
                 }
                 _cboMedication.SelectedIndex = 0;
+
+                // Load paraclinical / services for inpatient ordering
+                _serviceOptions = (await _inpatientService.GetServiceOptionsAsync()).ToList();
+                _cboService.Items.Clear();
+                _cboService.Items.Add(new ComboItem(null, "-- Chọn dịch vụ CLS (Nội soi, X-quang, Xét nghiệm...) --"));
+                foreach (var svc in _serviceOptions)
+                {
+                    _cboService.Items.Add(new ComboItem(svc.Id, $"{svc.Name} [{svc.ServiceTypeName}]"));
+                }
+                _cboService.SelectedIndex = 0;
             }
             finally
             {
@@ -1055,21 +1147,22 @@ public sealed class InpatientTreatmentPage : UserControl
         }).ToList();
 
         DataGridViewHelper.ApplyFixedColumns(_gridVitals,
-            ("ThoiGian", "Thời gian đo", 125, DataGridViewContentAlignment.MiddleCenter),
-            ("DieuDuong", "Điều dưỡng", 140, DataGridViewContentAlignment.MiddleLeft),
+            ("ThoiGian", "Thời gian đo", 135, DataGridViewContentAlignment.MiddleCenter),
+            ("DieuDuong", "Người ghi nhận", 145, DataGridViewContentAlignment.MiddleLeft),
             ("Mach", "Mạch", 65, DataGridViewContentAlignment.MiddleCenter),
-            ("HuyetAp", "Huyết áp", 85, DataGridViewContentAlignment.MiddleCenter),
-            ("NhietDo", "Nhiệt độ", 80, DataGridViewContentAlignment.MiddleCenter),
-            ("NhipTho", "Nhịp thở", 75, DataGridViewContentAlignment.MiddleCenter),
-            ("SpO2", "SpO2", 65, DataGridViewContentAlignment.MiddleCenter),
-            ("CanNang", "Cân nặng", 80, DataGridViewContentAlignment.MiddleCenter),
-            ("GhiChu", "Ghi chú", 220, DataGridViewContentAlignment.MiddleLeft));
+            ("HuyetAp", "Huyết áp", 95, DataGridViewContentAlignment.MiddleCenter),
+            ("NhietDo", "Nhiệt độ", 90, DataGridViewContentAlignment.MiddleCenter),
+            ("NhipTho", "Nhịp thở", 85, DataGridViewContentAlignment.MiddleCenter),
+            ("SpO2", "SpO2", 75, DataGridViewContentAlignment.MiddleCenter),
+            ("CanNang", "Cân nặng", 90, DataGridViewContentAlignment.MiddleCenter),
+            ("GhiChu", "Ghi chú", 240, DataGridViewContentAlignment.MiddleLeft));
 
         // Bind A4 Discharge clinical summary (ZERO money!)
         var latestVital = d.VitalSigns.FirstOrDefault();
         var vitalText = latestVital is null
             ? "Chưa có sinh hiệu"
             : $"Mạch {latestVital.Pulse ?? 0} l/p, HA {latestVital.SystolicBp ?? 0}/{latestVital.DiastolicBp ?? 0}, Nhiệt độ {latestVital.Temperature ?? 0:0.0}°C, SpO2 {latestVital.Spo2 ?? 0}% ({latestVital.RecordedAt:dd/MM HH:mm})";
+        _lblA1LatestVital.Text = $"Sinh hiệu gần nhất: {vitalText}";
         _lblDischargeSummaryStats.Text =
             $"Nhập viện: {d.AdmissionDate:dd/MM/yyyy HH:mm}  |  Số ngày điều trị: {d.DaysStayed} ngày  |  Tổng tờ điều trị đã lưu: {d.Records.Count}\r\n" +
             $"Sinh hiệu gần nhất: {vitalText}";
@@ -1145,19 +1238,70 @@ public sealed class InpatientTreatmentPage : UserControl
         }
     }
 
-    private void AppendSelectedMedication()
+    private async Task AppendSelectedMedicationAsync()
     {
         if (_cboMedication.SelectedIndex <= 0) return;
-        var medText = (_cboMedication.SelectedItem as ComboItem)?.Text ?? string.Empty;
+        var medItem = _cboMedication.SelectedItem as ComboItem;
+        var medText = medItem?.Text ?? string.Empty;
+        int qty = (int)_numMedQty.Value;
         var dose = _txtMedDosage.Text.Trim();
-        var line = string.IsNullOrWhiteSpace(dose) ? $"- {medText}" : $"- {medText}: {dose}";
+        var line = string.IsNullOrWhiteSpace(dose) ? $"- [Thuốc] {medText} x{qty}" : $"- [Thuốc] {medText} x{qty}: {dose}";
 
         if (!string.IsNullOrWhiteSpace(_txtTreatmentPlan.Text))
-        {
             _txtTreatmentPlan.AppendText(Environment.NewLine);
-        }
         _txtTreatmentPlan.AppendText(line);
         _txtMedDosage.Clear();
+        _numMedQty.Value = 1;
+
+        var medOpt = _medicationOptions.FirstOrDefault(m => m.Id == medItem?.Id);
+        if (_inpatientService != null && _selectedDetail != null && _selectedDetail.Status == InpatientAdmissionStatus.Admitted && medOpt != null)
+        {
+            await _dbGate.WaitAsync();
+            try
+            {
+                var res = await _inpatientService.RecordInpatientChargeAsync(_actorAccountId,
+                    new RecordInpatientChargeRequest(_selectedDetail.Id, InvoiceCategory.Medication, medText, qty, medOpt.Price));
+                if (res.IsSuccess)
+                    _lblStatus.Text = $"Đã thêm y lệnh thuốc {medText} (x{qty}) và đồng bộ vào bảng kê quyết toán.";
+            }
+            finally
+            {
+                _dbGate.Release();
+            }
+        }
+    }
+
+    private async Task AppendSelectedServiceAsync()
+    {
+        if (_cboService.SelectedIndex <= 0) return;
+        var svcItem = _cboService.SelectedItem as ComboItem;
+        var svcOpt = _serviceOptions.FirstOrDefault(s => s.Id == svcItem?.Id);
+        if (svcOpt == null) return;
+
+        int qty = (int)_numServiceQty.Value;
+        var line = $"- [CLS / Dịch vụ] {svcOpt.Name} x{qty}";
+        if (!string.IsNullOrWhiteSpace(_txtTreatmentPlan.Text))
+            _txtTreatmentPlan.AppendText(Environment.NewLine);
+        _txtTreatmentPlan.AppendText(line);
+        _numServiceQty.Value = 1;
+
+        if (_inpatientService != null && _selectedDetail != null && _selectedDetail.Status == InpatientAdmissionStatus.Admitted)
+        {
+            await _dbGate.WaitAsync();
+            try
+            {
+                var res = await _inpatientService.RecordInpatientChargeAsync(_actorAccountId,
+                    new RecordInpatientChargeRequest(_selectedDetail.Id, InvoiceCategory.Service, svcOpt.Name, qty, svcOpt.Price));
+                if (res.IsSuccess)
+                    _lblStatus.Text = $"Đã chỉ định dịch vụ {svcOpt.Name} (x{qty}) và đồng bộ vào bảng kê quyết toán.";
+                else
+                    MessageBox.Show(res.Error.Message ?? "Không ghi nhận được dịch vụ.", "Cảnh báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                _dbGate.Release();
+            }
+        }
     }
 
     private async Task SaveInpatientRecordAsync()
@@ -1257,12 +1401,25 @@ public sealed class InpatientTreatmentPage : UserControl
             MessageBoxIcon.Question);
         if (confirm != DialogResult.Yes) return;
 
+        var dischargeType = _cboDischargeType.SelectedItem?.ToString() ?? "Ra viện";
+        var summaryText = _txtDischargeSummary.Text.Trim();
+        if (string.Equals(dischargeType, "Chuyển viện", StringComparison.Ordinal))
+        {
+            if (string.IsNullOrWhiteSpace(_txtTransferHospital.Text))
+            {
+                MessageBox.Show("Vui lòng nhập tên Bệnh viện / Cơ sở y tế chuyển đến.", "Thiếu thông tin chuyển viện", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _txtTransferHospital.Focus();
+                return;
+            }
+            summaryText = $"[Chuyển đến: {_txtTransferHospital.Text.Trim()} | Lý do: {_txtTransferReason.Text.Trim()} | Vận chuyển: {_txtTransferTransport.Text.Trim()}] {summaryText}";
+        }
+
         var req = new DischargeInpatientRequest(
             _selectedDetail.Id,
             _txtDischargeDiagnosis.Text,
-            _txtDischargeSummary.Text,
+            summaryText,
             _dtpDischargeDate.Value,
-            _cboDischargeType.SelectedItem?.ToString() ?? "Ra viện");
+            dischargeType);
 
         await _dbGate.WaitAsync();
         try
@@ -1354,6 +1511,48 @@ public sealed class InpatientTreatmentPage : UserControl
 
         split.HandleCreated += (_, _) => Apply();
         split.SizeChanged += (_, _) => Apply();
+    }
+
+    private void PrintTransferPaper()
+    {
+        if (_selectedDetail is null) return;
+        var d = _selectedDetail;
+        using var doc = new System.Drawing.Printing.PrintDocument();
+        doc.DocumentName = $"GiayChuyenTuyen_{d.AdmissionCode}";
+        doc.PrintPage += (_, e) =>
+        {
+            var g = e.Graphics!;
+            var b = e.MarginBounds;
+            float x = b.Left, y = b.Top, w = b.Width;
+            using var fH = new Font("Times New Roman", 11F, FontStyle.Bold);
+            using var fT = new Font("Times New Roman", 14F, FontStyle.Bold);
+            using var fB = new Font("Times New Roman", 10F, FontStyle.Regular);
+            using var fBold = new Font("Times New Roman", 10F, FontStyle.Bold);
+
+            g.DrawString("BỆNH VIỆN ĐA KHOA TRUNG TÂM", fH, Brushes.Black, x, y);
+            y += 26;
+            g.DrawString("GIẤY CHUYỂN TUYẾN KHÁM BỆNH, CHỮA BỆNH", fT, Brushes.Black,
+                new RectangleF(x, y, w, 26), new StringFormat { Alignment = StringAlignment.Center });
+            y += 34;
+            g.DrawString($"Kính gửi: {_txtTransferHospital.Text.Trim()}", fBold, Brushes.Black, x, y);
+            y += 24;
+            g.DrawString($"Họ tên người bệnh: {d.PatientName}   |   Mã nội trú: {d.AdmissionCode}", fB, Brushes.Black, x, y);
+            y += 20;
+            g.DrawString($"Khoa điều trị: {d.DepartmentName}   |   Nhập viện: {d.AdmissionDate:dd/MM/yyyy HH:mm}   |   Chuyển viện: {_dtpDischargeDate.Value:dd/MM/yyyy HH:mm}", fB, Brushes.Black, x, y);
+            y += 22;
+            g.DrawString($"Chẩn đoán ra viện / chuyển tuyến: {_txtDischargeDiagnosis.Text.Trim()}", fBold, Brushes.Black, x, y);
+            y += 22;
+            g.DrawString($"Lý do chuyển tuyến: {_txtTransferReason.Text.Trim()}", fB, Brushes.Black, x, y);
+            y += 20;
+            g.DrawString($"Phương tiện vận chuyển & Người hộ tống: {_txtTransferTransport.Text.Trim()}", fB, Brushes.Black, x, y);
+            y += 24;
+            g.DrawString($"Tóm tắt quá trình điều trị:\n{_txtDischargeSummary.Text.Trim()}", fB, Brushes.Black, new RectangleF(x, y, w, 140));
+            y += 160;
+            g.DrawString($"Bác sĩ điều trị ({_currentDoctor?.FullName ?? "Bác sĩ"})\n(Ký, ghi rõ họ tên)", fBold, Brushes.Black,
+                new RectangleF(x + w * 0.55f, y, w * 0.45f, 50), new StringFormat { Alignment = StringAlignment.Center });
+        };
+        using var preview = new PrintPreviewDialog { Document = doc, Width = 860, Height = 680 };
+        preview.ShowDialog(this);
     }
 
     private sealed record ComboItem(int? Id, string Text)
