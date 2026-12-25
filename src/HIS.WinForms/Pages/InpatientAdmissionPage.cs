@@ -101,6 +101,7 @@ public sealed class InpatientAdmissionPage : UserControl
             Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
             ForeColor = ThemeColors.DarkBlue,
             AutoSize = true,
+            UseMnemonic = false,
             Location = new Point(12, 10)
         };
         _lblStatus = new Label
@@ -232,6 +233,7 @@ public sealed class InpatientAdmissionPage : UserControl
         _gridPendingOrders.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _gridPendingOrders.ScrollBars = ScrollBars.Both;
         _gridPendingOrders.SelectionChanged += async (_, _) => await OnPendingOrderSelectedAsync();
+        _gridPendingOrders.CellClick += async (_, _) => await OnPendingOrderSelectedAsync();
         leftLayout.Controls.Add(_gridPendingOrders, 0, 2);
 
         leftCard.Controls.Add(leftLayout);
@@ -290,7 +292,7 @@ public sealed class InpatientAdmissionPage : UserControl
         _btnB1CancelOrder = new Button
         {
             Text = "Hủy chờ nhập viện",
-            Width = 140,
+            Width = 160,
             Height = 34,
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.White,
@@ -362,6 +364,7 @@ public sealed class InpatientAdmissionPage : UserControl
         _gridUnadmitted.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _gridUnadmitted.ScrollBars = ScrollBars.Both;
         _gridUnadmitted.SelectionChanged += (_, _) => OnUnadmittedPatientSelected();
+        _gridUnadmitted.CellClick += (_, _) => OnUnadmittedPatientSelected();
         leftLayout.Controls.Add(_gridUnadmitted, 0, 2);
 
         leftCard.Controls.Add(leftLayout);
@@ -476,11 +479,21 @@ public sealed class InpatientAdmissionPage : UserControl
 
     private async Task RefreshAllAsync()
     {
-        await LoadPendingOrdersAsync();
-        await LoadUnadmittedPatientsAsync();
-        await LoadDepartmentBedsAndDoctorsAsync(_cboB1Dept, _cboB1Bed, _cboB1Doctor);
-        await LoadDepartmentBedsAndDoctorsAsync(_cboB2Dept, _cboB2Bed, _cboB2Doctor);
-        _lblStatus.Text = $"Chờ ngoại trú: {_pendingOrders.Count} | BN chưa nằm viện: {_unadmittedPatients.Count} — {DateTime.Now:HH:mm:ss}";
+        try
+        {
+            await LoadPendingOrdersAsync();
+            await LoadDepartmentBedsAndDoctorsAsync(_cboB1Dept, _cboB1Bed, _cboB1Doctor);
+            await LoadDepartmentBedsAndDoctorsAsync(_cboB2Dept, _cboB2Bed, _cboB2Doctor);
+            if (_tabPanels[1].Visible)
+            {
+                await LoadUnadmittedPatientsAsync();
+            }
+            _lblStatus.Text = $"Chờ ngoại trú: {_pendingOrders.Count} | BN chưa nằm viện: {_unadmittedPatients.Count} — {DateTime.Now:HH:mm:ss}";
+        }
+        catch (Exception ex)
+        {
+            _lblStatus.Text = $"Lỗi tải dữ liệu: {ex.Message}";
+        }
     }
 
     private async Task LoadPendingOrdersAsync()
@@ -517,6 +530,12 @@ public sealed class InpatientAdmissionPage : UserControl
                 ("ChanDoan", "Chẩn đoán sơ bộ", 170, DataGridViewContentAlignment.MiddleLeft),
                 ("ThoiGian", "Giờ chỉ định", 95, DataGridViewContentAlignment.MiddleCenter));
             if (_gridPendingOrders.Columns["AppointmentId"] is { } apptCol) apptCol.Visible = false;
+            if (_gridPendingOrders.Rows.Count > 0 && _gridPendingOrders.Columns["MaKham"] != null)
+            {
+                _gridPendingOrders.ClearSelection();
+                _gridPendingOrders.CurrentCell = _gridPendingOrders.Rows[0].Cells["MaKham"];
+                _gridPendingOrders.Rows[0].Selected = true;
+            }
         }
         finally
         {
@@ -595,6 +614,12 @@ public sealed class InpatientAdmissionPage : UserControl
                 ("CCCD", "CCCD", 115, DataGridViewContentAlignment.MiddleCenter),
                 ("BHYT", "Đối tượng", 95, DataGridViewContentAlignment.MiddleCenter));
             if (_gridUnadmitted.Columns["PatientId"] is { } patCol) patCol.Visible = false;
+            if (_gridUnadmitted.Rows.Count > 0 && _gridUnadmitted.Columns["MaBN"] != null)
+            {
+                _gridUnadmitted.ClearSelection();
+                _gridUnadmitted.CurrentCell = _gridUnadmitted.Rows[0].Cells["MaBN"];
+                _gridUnadmitted.Rows[0].Selected = true;
+            }
         }
         finally
         {
@@ -796,6 +821,11 @@ public sealed class InpatientAdmissionPage : UserControl
             _tabButtons[i].BackColor = active ? ThemeColors.PrimaryBlue : Color.White;
             _tabButtons[i].ForeColor = active ? Color.White : ThemeColors.DarkBlue;
             _tabButtons[i].FlatAppearance.BorderColor = active ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;
+        }
+
+        if (idx == 1 && _unadmittedPatients.Count == 0 && IsHandleCreated)
+        {
+            _ = LoadUnadmittedPatientsAsync();
         }
     }
 

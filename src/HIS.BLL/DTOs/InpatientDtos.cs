@@ -262,7 +262,8 @@ public record RecordInpatientDepositRequest(
     PaymentMethod PaymentMethod,
     string? DepositType = "Tạm ứng nhập viện",
     string? ReferenceCode = null,
-    string? Note = null);
+    string? Note = null,
+    Guid? OperationId = null);
 
 public record InpatientDischargeSettlementItemDto(
     int AdmissionId,

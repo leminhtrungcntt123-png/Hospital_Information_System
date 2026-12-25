@@ -19,7 +19,8 @@ public class PaymentConfiguration : IEntityTypeConfiguration<Payment>
         builder.HasKey(e => e.Id);
 
         builder.Property(e => e.Amount).HasPrecision(12, 2).IsRequired();
-        builder.Property(e => e.PaymentType).HasConversion<UpperSnakeCaseEnumConverter<PaymentType>>().HasMaxLength(15).HasDefaultValue(PaymentType.Payment);
+        builder.Property(e => e.PaymentType).HasConversion<UpperSnakeCaseEnumConverter<PaymentType>>().HasMaxLength(15)
+            .HasDefaultValue(PaymentType.Payment).HasSentinel(PaymentType.Payment);
         builder.Property(e => e.PaymentMethod).HasConversion<UpperSnakeCaseEnumConverter<PaymentMethod>>().HasMaxLength(20).IsRequired();
         builder.Property(e => e.ReceiptEmail).HasMaxLength(100);
         builder.Property(e => e.Note).HasMaxLength(255);

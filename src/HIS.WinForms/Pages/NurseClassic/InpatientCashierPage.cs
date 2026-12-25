@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Windows.Forms;
+using HIS.BLL.Common;
 using HIS.BLL.DTOs;
 using HIS.BLL.Interfaces;
 using HIS.BLL.Services;
@@ -27,6 +28,7 @@ public sealed class InpatientCashierPage : UserControl
 
     // T1: Thu tạm ứng
     private TextBox _txtT1Search = null!;
+    private ComboBox _cboT1StatusFilter = null!;
     private DataGridView _gridDeposits = null!;
     private Label _lblT1PatientInfo = null!;
     private ComboBox _cboDepositType = null!;
@@ -51,7 +53,11 @@ public sealed class InpatientCashierPage : UserControl
     private List<InpatientDischargeSettlementItemDto> _settlementList = [];
     private InpatientDepositSummaryDto? _selectedDeposit;
     private InpatientDischargeSettlementItemDto? _selectedSettlement;
+    private RecordInpatientDepositRequest? _pendingDeposit;
+    private bool _collectingDeposit;
+    private bool _settling;
     private CashierShiftDto? _currentShift;
+    private bool _suppressSelection;
 
     public InpatientCashierPage(
         IInpatientService? inpatientService = null,
@@ -94,6 +100,7 @@ public sealed class InpatientCashierPage : UserControl
             Font = new Font("Segoe UI", 12f, FontStyle.Bold),
             ForeColor = ThemeColors.DarkBlue,
             AutoSize = true,
+            UseMnemonic = false,
             Location = new Point(12, 6)
         };
         _lblShiftBanner = new Label
@@ -201,8 +208,9 @@ public sealed class InpatientCashierPage : UserControl
             TextAlign = ContentAlignment.MiddleLeft
         }, 0, 0);
 
-        var searchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var searchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
+        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
         searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
         _txtT1Search = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Tìm mã NT, tên BN, SĐT..." };
         _txtT1Search.KeyDown += async (_, e) =>
@@ -213,11 +221,16 @@ public sealed class InpatientCashierPage : UserControl
                 await LoadDepositsAsync();
             }
         };
+        _cboT1StatusFilter = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboT1StatusFilter.Items.AddRange(["Tất cả đang nằm viện", "Chưa tạm ứng", "Thiếu định mức", "Đã tạm ứng đủ"]);
+        _cboT1StatusFilter.SelectedIndex = 0;
+        _cboT1StatusFilter.SelectedIndexChanged += async (_, _) => await LoadDepositsAsync();
         var btnFind = CreateClassicButton("Tìm", true, 64, 24);
         btnFind.Dock = DockStyle.Fill;
         btnFind.Click += async (_, _) => await LoadDepositsAsync();
         searchRow.Controls.Add(_txtT1Search, 0, 0);
-        searchRow.Controls.Add(btnFind, 1, 0);
+        searchRow.Controls.Add(_cboT1StatusFilter, 1, 0);
+        searchRow.Controls.Add(btnFind, 2, 0);
         leftLayout.Controls.Add(searchRow, 0, 1);
 
         _gridDeposits = new DataGridView { Dock = DockStyle.Fill };
@@ -225,6 +238,7 @@ public sealed class InpatientCashierPage : UserControl
         _gridDeposits.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _gridDeposits.ScrollBars = ScrollBars.Both;
         _gridDeposits.SelectionChanged += async (_, _) => await OnDepositRowSelectedAsync();
+        _gridDeposits.CellClick += async (_, _) => await OnDepositRowSelectedAsync();
         leftLayout.Controls.Add(_gridDeposits, 0, 2);
 
         leftCard.Controls.Add(leftLayout);
@@ -235,12 +249,19 @@ public sealed class InpatientCashierPage : UserControl
         rightCard.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, rightCard.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
 
         var rightLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 278));
+        rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 318));
         rightLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var form = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7 };
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
         var infoBox = new Panel { Dock = DockStyle.Fill, Height = 64, BackColor = ThemeColors.SoftBlueSurface, Padding = new Padding(8) };
         infoBox.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, infoBox.ClientRectangle, ThemeColors.GridBorder, ButtonBorderStyle.Solid);
@@ -355,6 +376,7 @@ public sealed class InpatientCashierPage : UserControl
         _gridSettlements.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _gridSettlements.ScrollBars = ScrollBars.Both;
         _gridSettlements.SelectionChanged += (_, _) => OnSettlementRowSelected();
+        _gridSettlements.CellClick += (_, _) => OnSettlementRowSelected();
         leftLayout.Controls.Add(_gridSettlements, 0, 2);
 
         leftCard.Controls.Add(leftLayout);
@@ -399,15 +421,24 @@ public sealed class InpatientCashierPage : UserControl
 
         _txtSettleNote = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Ghi chú biên lai quyết toán / hoàn trả..." };
 
+        var t2BtnRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false };
         _btnSettle = CreateClassicButton("Xác nhận quyết toán & Hoàn tất", true, 235, 36);
         _btnSettle.Enabled = false;
         _btnSettle.Click += async (_, _) => await ConfirmSettlementAsync();
+        var btnPrintSettle = CreateClassicButton("In bảng kê", false, 115, 36);
+        btnPrintSettle.Margin = new Padding(8, 0, 0, 0);
+        btnPrintSettle.Click += (_, _) =>
+        {
+            if (_selectedSettlement != null)
+                CashierQrAndPrintHelper.PrintInpatientSettlement(this, _selectedSettlement, "Thu ngân");
+        };
+        t2BtnRow.Controls.AddRange([_btnSettle, btnPrintSettle]);
 
         form.Controls.Add(CreateFieldLabel("Phương thức:"), 0, 2);
         form.Controls.Add(_cboSettleMethod, 1, 2);
         form.Controls.Add(CreateFieldLabel("Ghi chú:"), 0, 3);
         form.Controls.Add(_txtSettleNote, 1, 3);
-        form.Controls.Add(_btnSettle, 1, 4);
+        form.Controls.Add(t2BtnRow, 1, 4);
 
         rightCard.Controls.Add(form);
         split.Panel2.Controls.Add(rightCard);
@@ -418,9 +449,19 @@ public sealed class InpatientCashierPage : UserControl
 
     private async Task RefreshAllAsync()
     {
-        await CheckShiftAsync();
-        await LoadDepositsAsync();
-        await LoadSettlementsAsync();
+        try
+        {
+            await CheckShiftAsync();
+            await LoadDepositsAsync();
+            if (_tabPanels[1].Visible)
+            {
+                await LoadSettlementsAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _lblStatus.Text = $"Lỗi tải dữ liệu: {ex.Message}";
+        }
     }
 
     private async Task CheckShiftAsync()
@@ -477,7 +518,15 @@ public sealed class InpatientCashierPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            _depositList = (await _inpatientService.GetInpatientDepositListAsync(_txtT1Search.Text)).ToList();
+            _suppressSelection = true;
+            var allDeposits = (await _inpatientService.GetInpatientDepositListAsync(_txtT1Search.Text)).ToList();
+            _depositList = (_cboT1StatusFilter?.SelectedIndex ?? 0) switch
+            {
+                1 => allDeposits.Where(d => d.TotalDeposited <= 0).ToList(),
+                2 => allDeposits.Where(d => d.TotalDeposited > 0 && d.TotalDeposited < d.SuggestedDeposit).ToList(),
+                3 => allDeposits.Where(d => d.TotalDeposited >= d.SuggestedDeposit).ToList(),
+                _ => allDeposits
+            };
             _gridDeposits.DataSource = _depositList.Select(d => new
             {
                 d.AdmissionId,
@@ -502,9 +551,16 @@ public sealed class InpatientCashierPage : UserControl
                 ("DaTamUng", "Đã tạm ứng", 110, DataGridViewContentAlignment.MiddleRight),
                 ("TrangThai", "Trạng thái", 150, DataGridViewContentAlignment.MiddleCenter));
             if (_gridDeposits.Columns["AdmissionId"] is { } depIdCol) depIdCol.Visible = false;
+            if (_gridDeposits.Rows.Count > 0 && _gridDeposits.Columns["MaNT"] != null)
+            {
+                _gridDeposits.ClearSelection();
+                _gridDeposits.CurrentCell = _gridDeposits.Rows[0].Cells["MaNT"];
+                _gridDeposits.Rows[0].Selected = true;
+            }
         }
         finally
         {
+            _suppressSelection = false;
             _dbGate.Release();
         }
 
@@ -513,10 +569,13 @@ public sealed class InpatientCashierPage : UserControl
 
     private async Task OnDepositRowSelectedAsync()
     {
-        if (_inpatientService is null || _gridDeposits.CurrentRow?.Cells["AdmissionId"]?.Value is not int admId)
+        if (_suppressSelection || _inpatientService is null || _gridDeposits.CurrentRow?.Cells["AdmissionId"]?.Value is not int admId)
         {
-            _selectedDeposit = null;
-            _btnCollectDeposit.Enabled = false;
+            if (!_suppressSelection)
+            {
+                _selectedDeposit = null;
+                _btnCollectDeposit.Enabled = false;
+            }
             return;
         }
 
@@ -529,8 +588,9 @@ public sealed class InpatientCashierPage : UserControl
             $"Định mức gợi ý: {d.SuggestedDeposit:N0} đ  |  Đã tạm ứng: {d.TotalDeposited:N0} đ  |  {d.DepositStatus}";
 
         var remaining = Math.Max(0m, d.SuggestedDeposit - d.TotalDeposited);
-        _numDepositAmount.Value = remaining > 0 ? remaining : d.SuggestedDeposit;
-        _btnCollectDeposit.Enabled = true;
+        var suggested = remaining > 0 ? remaining : d.SuggestedDeposit;
+        _numDepositAmount.Value = Math.Clamp(suggested, _numDepositAmount.Minimum, _numDepositAmount.Maximum);
+        _btnCollectDeposit.Enabled = !_collectingDeposit;
 
         await _dbGate.WaitAsync();
         try
@@ -546,11 +606,11 @@ public sealed class InpatientCashierPage : UserControl
             }).ToList();
 
             DataGridViewHelper.ApplyFixedColumns(_gridDepositHistory,
-                ("ThoiGian", "Thời gian thu", 120, DataGridViewContentAlignment.MiddleCenter),
-                ("SoTien", "Số tiền", 105, DataGridViewContentAlignment.MiddleRight),
-                ("PhuongThuc", "Phương thức", 110, DataGridViewContentAlignment.MiddleCenter),
+                ("ThoiGian", "Thời gian thu", 135, DataGridViewContentAlignment.MiddleCenter),
+                ("SoTien", "Số tiền", 120, DataGridViewContentAlignment.MiddleRight),
+                ("PhuongThuc", "Phương thức", 115, DataGridViewContentAlignment.MiddleCenter),
                 ("ThuNgan", "Thu ngân", 110, DataGridViewContentAlignment.MiddleLeft),
-                ("GhiChu", "Nội dung phiếu thu", 220, DataGridViewContentAlignment.MiddleLeft));
+                ("GhiChu", "Nội dung phiếu thu", 260, DataGridViewContentAlignment.MiddleLeft));
         }
         finally
         {
@@ -560,8 +620,9 @@ public sealed class InpatientCashierPage : UserControl
 
     private async Task CollectDepositAsync()
     {
-        if (_inpatientService is null || _selectedDeposit is null) return;
+        if (_inpatientService is null || _selectedDeposit is null || _collectingDeposit) return;
 
+        var patientName = _selectedDeposit.PatientName;
         var req = new RecordInpatientDepositRequest(
             _selectedDeposit.AdmissionId,
             _numDepositAmount.Value,
@@ -569,27 +630,47 @@ public sealed class InpatientCashierPage : UserControl
             _cboDepositType.SelectedItem?.ToString(),
             _txtDepositRef.Text,
             _txtDepositNote.Text);
-
-        await _dbGate.WaitAsync();
+        var pending = _pendingDeposit;
+        req = req with { OperationId = pending is not null && (pending with { OperationId = null }) == req
+            ? pending.OperationId : Guid.NewGuid() };
+        _pendingDeposit = req;
+        _collectingDeposit = true;
+        _btnCollectDeposit.Enabled = false;
         try
         {
-            var res = await _inpatientService.RecordInpatientDepositAsync(_cashierAccountId, req);
+            await _dbGate.WaitAsync();
+            Result<int> res;
+            try
+            {
+                res = await _inpatientService.RecordInpatientDepositAsync(_cashierAccountId, req);
+            }
+            finally
+            {
+                _dbGate.Release();
+            }
+
+            _pendingDeposit = null;
             if (!res.IsSuccess)
             {
                 MessageBox.Show(res.Error.Message ?? "Không thể thu tạm ứng.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+
+            _txtDepositRef.Clear();
+            _txtDepositNote.Clear();
+            MessageBox.Show($"Đã thu tạm ứng {req.Amount:N0} đ cho bệnh nhân {patientName}.",
+                "Thu tạm ứng thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            await LoadDepositsAsync();
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing) _lblStatus.Text = $"Không tải được kết quả thu tạm ứng: {ex.Message}";
         }
         finally
         {
-            _dbGate.Release();
+            _collectingDeposit = false;
+            if (!IsDisposed && !Disposing) _btnCollectDeposit.Enabled = _selectedDeposit is not null;
         }
-
-        _txtDepositRef.Clear();
-        _txtDepositNote.Clear();
-        MessageBox.Show($"Đã thu tạm ứng {_numDepositAmount.Value:N0} đ cho bệnh nhân {_selectedDeposit.PatientName}.",
-            "Thu tạm ứng thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        await LoadDepositsAsync();
     }
 
     private async Task LoadSettlementsAsync()
@@ -623,6 +704,12 @@ public sealed class InpatientCashierPage : UserControl
                 ("ConLai", "Quyết toán", 145, DataGridViewContentAlignment.MiddleRight),
                 ("TrangThai", "Trạng thái", 110, DataGridViewContentAlignment.MiddleCenter));
             if (_gridSettlements.Columns["AdmissionId"] is { } setIdCol) setIdCol.Visible = false;
+            if (_gridSettlements.Rows.Count > 0 && _gridSettlements.Columns["MaNT"] != null)
+            {
+                _gridSettlements.ClearSelection();
+                _gridSettlements.CurrentCell = _gridSettlements.Rows[0].Cells["MaNT"];
+                _gridSettlements.Rows[0].Selected = true;
+            }
         }
         finally
         {
@@ -674,22 +761,33 @@ public sealed class InpatientCashierPage : UserControl
             _lblT2NetDelta.ForeColor = ThemeColors.PrimaryBlue;
         }
 
-        _btnSettle.Enabled = !s.IsSettled;
+        _btnSettle.Enabled = !s.IsSettled && !_settling;
     }
 
     private async Task ConfirmSettlementAsync()
     {
-        if (_inpatientService is null || _selectedSettlement is null) return;
+        if (_inpatientService is null || _selectedSettlement is not { IsSettled: false } selected || _settling) return;
 
         var req = new SettleInpatientDischargeRequest(
-            _selectedSettlement.AdmissionId,
+            selected.AdmissionId,
             ParseMethod(_cboSettleMethod.SelectedIndex),
             _txtSettleNote.Text);
 
-        await _dbGate.WaitAsync();
+        _settling = true;
+        _btnSettle.Enabled = false;
+        var settled = false;
         try
         {
-            var res = await _inpatientService.SettleInpatientDischargeAsync(_cashierAccountId, req);
+            await _dbGate.WaitAsync();
+            Result<SettleInpatientDischargeResultDto> res;
+            try
+            {
+                res = await _inpatientService.SettleInpatientDischargeAsync(_cashierAccountId, req);
+            }
+            finally
+            {
+                _dbGate.Release();
+            }
             if (!res.IsSuccess || res.Value is null)
             {
                 MessageBox.Show(res.Error.Message ?? "Không thể quyết toán.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -697,18 +795,27 @@ public sealed class InpatientCashierPage : UserControl
             }
 
             var r = res.Value;
+            settled = true;
             var msg = r.IsRefund
-                ? $"Quyết toán thành công! Đã ghi nhận hoàn trả {r.SettledDelta:N0} đ cho bệnh nhân {_selectedSettlement.PatientName}."
-                : $"Quyết toán thành công! Đã thu thêm {r.SettledDelta:N0} đ cho bệnh nhân {_selectedSettlement.PatientName}.";
+                ? $"Quyết toán thành công! Đã ghi nhận hoàn trả {r.SettledDelta:N0} đ cho bệnh nhân {selected.PatientName}."
+                : r.SettledDelta == 0
+                    ? $"Đã quyết toán đủ viện phí cho bệnh nhân {selected.PatientName}."
+                    : $"Quyết toán thành công! Đã thu thêm {r.SettledDelta:N0} đ cho bệnh nhân {selected.PatientName}.";
             MessageBox.Show(msg, "Hoàn tất quyết toán ra viện", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            _txtSettleNote.Clear();
+            await LoadSettlementsAsync();
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing) _lblStatus.Text = $"Không tải được kết quả quyết toán: {ex.Message}";
         }
         finally
         {
-            _dbGate.Release();
+            _settling = false;
+            if (!IsDisposed && !Disposing)
+                _btnSettle.Enabled = _selectedSettlement is { IsSettled: false } current &&
+                    (!settled || current.AdmissionId != selected.AdmissionId);
         }
-
-        _txtSettleNote.Clear();
-        await LoadSettlementsAsync();
     }
 
     private void SwitchTab(int idx)
@@ -720,6 +827,11 @@ public sealed class InpatientCashierPage : UserControl
             _tabButtons[i].BackColor = active ? ThemeColors.PrimaryBlue : Color.White;
             _tabButtons[i].ForeColor = active ? Color.White : ThemeColors.DarkBlue;
             _tabButtons[i].FlatAppearance.BorderColor = active ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;
+        }
+
+        if (idx == 1 && IsHandleCreated)
+        {
+            _ = LoadSettlementsAsync();
         }
     }
 
