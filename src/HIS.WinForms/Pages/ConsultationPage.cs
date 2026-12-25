@@ -112,10 +112,11 @@ public sealed class ConsultationPage : UserControl
         var topBar = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 42,
+            AutoSize = true,
+            MinimumSize = new Size(0, 42),
             BackColor = Theme.Canvas,
             Padding = new Padding(0, 4, 0, 4),
-            WrapContents = false
+            WrapContents = true
         };
 
         _cboDoctor = new ComboBox
@@ -144,18 +145,21 @@ public sealed class ConsultationPage : UserControl
         _cboShift.SelectedIndex = 0;
 
         var btnRefresh = UiHelpers.CreateButton("Làm mới", Theme.Surface, Theme.Navy, 88, 30);
-        var btnCallNext = UiHelpers.CreateButton("Gọi BN tiếp theo", Theme.Blue, Color.White, 130, 30);
-        var btnStartExam = UiHelpers.CreateButton("Bắt đầu khám", Theme.Green, Color.White, 115, 30);
+        var btnCallNext = UiHelpers.CreateButton("Gọi BN tiếp theo", Theme.Blue, Color.White, 145, 30);
+        var btnStartExam = UiHelpers.CreateButton("Bắt đầu khám", Theme.Green, Color.White, 120, 30);
+        var btnPatientHistory = UiHelpers.CreateButton("Lịch sử khám & nội trú", Theme.Surface, Theme.Navy, 195, 30);
+        btnPatientHistory.UseMnemonic = false;
 
         btnRefresh.Click += async (_, _) => await RefreshAllTabsAsync();
         btnCallNext.Click += async (_, _) => await OnCallNextAsync();
         btnStartExam.Click += async (_, _) => await OnStartExamAsync();
+        btnPatientHistory.Click += async (_, _) => await OnOpenPatientHistoryAsync();
 
         topBar.Controls.AddRange([
             new Label { Text = "BS:", AutoSize = true, Margin = new Padding(0, 7, 4, 0), Font = new Font("Segoe UI", 9F, FontStyle.Bold) },
             _cboDoctor,
             new Label { Text = "Phòng:", AutoSize = true, Margin = new Padding(0, 7, 4, 0), Font = new Font("Segoe UI", 9F, FontStyle.Bold) },
-            _cboRoom, _dtpDate, _cboShift, btnRefresh, btnCallNext, btnStartExam
+            _cboRoom, _dtpDate, _cboShift, btnRefresh, btnCallNext, btnStartExam, btnPatientHistory
         ]);
 
         _tabs = new TabControl { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 9.5F), Padding = new Point(12, 5) };
@@ -1141,4 +1145,46 @@ public sealed class ConsultationPage : UserControl
         MessageBox.Show(this, "Đã hoàn tất chẩn đoán cuối cùng và chốt ca khám! Hồ sơ đã chuyển sang mục 'Hồ sơ đã hoàn tất'.", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
         await RefreshAllTabsAsync();
     });
+
+    private async Task OnOpenPatientHistoryAsync()
+    {
+        var appointmentId = _selectedAppointmentId;
+        if (appointmentId <= 0 && _gridQueue.CurrentRow?.Tag is QueuePatientDto q)
+            appointmentId = q.AppointmentId;
+
+        if (appointmentId <= 0)
+        {
+            MessageBox.Show(
+                this,
+                "Vui lòng chọn một bệnh nhân trong hàng đợi để xem lịch sử khám & điều trị nội trú.",
+                "Chưa chọn bệnh nhân",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
+        PatientClinicalHistoryDto? history = null;
+        string? errorMsg = null;
+        await _dbGate.RunAsync(async () =>
+        {
+            var res = await _doctorService.GetPatientClinicalHistoryByAppointmentAsync(appointmentId);
+            if (!res.IsSuccess || res.Value == null)
+                errorMsg = res.Error.Message ?? "Không thể tải lịch sử khám của bệnh nhân.";
+            else
+                history = res.Value;
+        });
+        if (errorMsg != null || history == null)
+        {
+            MessageBox.Show(
+                this,
+                errorMsg ?? "Không thể tải lịch sử khám của bệnh nhân.",
+                "Lỗi tải hồ sơ",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+
+        using var dlg = new PatientClinicalHistoryDialog(history);
+        dlg.ShowDialog(this);
+    }
 }

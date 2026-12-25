@@ -230,9 +230,14 @@ public sealed class PatientPortalService(
                 ExamDate = r.Appointment.Slot != null ? r.Appointment.Slot.StartTime : r.CreatedAt,
                 PatientId = r.Appointment.PatientId,
                 PatientName = r.Appointment.Patient.FullName,
+                PatientDateOfBirth = r.Appointment.Patient.DateOfBirth,
+                PatientGender = r.Appointment.Patient.Gender,
+                PatientAllergies = r.Appointment.Patient.Allergies,
+                RecordUpdatedAt = r.CreatedAt,
                 DepartmentName = r.Appointment.Department != null ? r.Appointment.Department.Name : "—",
                 DoctorName = r.Doctor.FullName,
                 RoomNumber = r.Appointment.Room != null ? r.Appointment.Room.RoomNumber : "—",
+                VisitReason = r.Appointment.Reason,
                 r.Symptoms,
                 r.ClinicalExamination,
                 r.PrimaryDiagnosisCode,
@@ -284,68 +289,384 @@ public sealed class PatientPortalService(
                         o.Note,
                         o.Status,
                         Result = o.LabResult != null ? o.LabResult.Result : null,
-                        RecordedAt = o.LabResult != null ? (DateTime?)o.LabResult.RecordedAt : null
+                        RecordedAt = o.LabResult != null ? (DateTime?)o.LabResult.RecordedAt : null,
+                        ResultItems = o.LabResult != null
+                            ? o.LabResult.Items
+                                .OrderBy(it => it.Id)
+                                .Select(it => new
+                                {
+                                    it.ParameterName,
+                                    it.Value,
+                                    it.Unit,
+                                    it.ReferenceRange,
+                                    it.IsAbnormal
+                                })
+                                .ToList()
+                            : null
+                    })
+                    .ToList(),
+                Invoice = r.Appointment.Invoice == null
+                    ? null
+                    : new
+                    {
+                        r.Appointment.Invoice.Id,
+                        r.Appointment.Invoice.Status,
+                        r.Appointment.Invoice.TotalAmount,
+                        r.Appointment.Invoice.CoveragePctApplied,
+                        r.Appointment.Invoice.InsuranceCoveredAmount,
+                        r.Appointment.Invoice.PatientAmount,
+                        Items = r.Appointment.Invoice.InvoiceItems
+                            .OrderBy(it => it.Id)
+                            .Select(it => new
+                            {
+                                it.Category,
+                                it.Description,
+                                it.Amount
+                            })
+                            .ToList(),
+                        Payments = r.Appointment.Invoice.Payments
+                            .OrderByDescending(p => p.PaidAt)
+                            .Select(p => new
+                            {
+                                p.Amount,
+                                p.PaymentMethod,
+                                p.PaidAt
+                            })
+                            .ToList()
+                    }
+            })
+            .ToListAsync(ct);
+
+        var profileRelationMap = profiles.ToDictionary(p => p.PatientId, p => p.RelationshipLabel);
+        static string FormatGenderLabel(Gender? g) => g switch
+        {
+            Gender.Male => "Nam",
+            Gender.Female => "Nữ",
+            _ => "Khác"
+        };
+
+        var items = records.Select(r =>
+        {
+            PatientOutpatientBillingSummaryDto? billing = null;
+            if (r.Invoice != null)
+            {
+                var latestPayment = r.Invoice.Payments.FirstOrDefault(p => p.Amount > 0);
+                var totalPaid = r.Invoice.Payments.Where(p => p.Amount > 0).Sum(p => p.Amount);
+                var methodLabel = latestPayment?.PaymentMethod switch
+                {
+                    PaymentMethod.Cash => "Tiền mặt",
+                    PaymentMethod.BankTransfer => "Chuyển khoản / VietQR",
+                    _ => null
+                };
+                var statusLabel = r.Invoice.Status switch
+                {
+                    InvoiceStatus.Paid => "Đã thanh toán",
+                    InvoiceStatus.PartiallyPaid => "Thanh toán một phần",
+                    _ => "Chưa thanh toán"
+                };
+                var billingItems = r.Invoice.Items.Select(it => new PatientOutpatientBillingItemDto(
+                    it.Category switch
+                    {
+                        InvoiceCategory.Examination => "Công khám",
+                        InvoiceCategory.Service => "Cận lâm sàng / Dịch vụ",
+                        InvoiceCategory.Medication => "Thuốc kê đơn",
+                        _ => "Dịch vụ khác"
+                    },
+                    it.Description,
+                    it.Amount)).ToList();
+
+                billing = new PatientOutpatientBillingSummaryDto(
+                    $"HD-{r.Invoice.Id:D6}",
+                    statusLabel,
+                    methodLabel,
+                    AsWallTime(latestPayment?.PaidAt),
+                    r.Invoice.TotalAmount,
+                    r.Invoice.CoveragePctApplied,
+                    r.Invoice.InsuranceCoveredAmount,
+                    r.Invoice.PatientAmount,
+                    totalPaid,
+                    billingItems);
+            }
+
+            return new PatientMedicalRecordItemDto(
+                r.Id,
+                r.AppointmentId,
+                r.AppointmentCode,
+                AsWallTime(r.ExamDate),
+                r.PatientId,
+                r.PatientName,
+                r.DepartmentName,
+                r.DoctorName,
+                r.RoomNumber,
+                r.Symptoms,
+                r.ClinicalExamination,
+                r.PrimaryDiagnosisCode,
+                r.PrimaryDiagnosisDesc,
+                r.SecondaryDiagnosis,
+                r.Conclusion,
+                r.FollowUpDate,
+                r.VitalSigns == null
+                    ? null
+                    : new PatientVitalSignsDto(
+                        r.VitalSigns.Pulse,
+                        r.VitalSigns.SystolicBp,
+                        r.VitalSigns.DiastolicBp,
+                        r.VitalSigns.Temperature,
+                        r.VitalSigns.RespiratoryRate,
+                        r.VitalSigns.Spo2,
+                        r.VitalSigns.Weight,
+                        r.VitalSigns.Height),
+                r.Prescriptions
+                    .Select(p => new PatientPrescriptionDto(
+                        p.Id,
+                        p.PrescribedDate,
+                        p.Note,
+                        p.Items
+                            .Select(i => new PatientPrescriptionItemDto(
+                                i.MedicationName,
+                                i.ActiveIngredient,
+                                i.Strength,
+                                i.Unit,
+                                i.Dosage,
+                                i.Quantity,
+                                i.DurationDays,
+                                i.UsageInstructions))
+                            .ToList()))
+                    .ToList(),
+                r.LabOrders
+                    .Select(o => new PatientLabOrderDto(
+                        o.ServiceName,
+                        o.Note,
+                        LabOrderStatusLabel(o.Status),
+                        o.Result,
+                        AsWallTime(o.RecordedAt),
+                        o.ResultItems?
+                            .Select(it => new PatientLabResultParameterDto(
+                                it.ParameterName,
+                                it.Value,
+                                it.Unit,
+                                it.ReferenceRange,
+                                it.IsAbnormal))
+                            .ToList()))
+                    .ToList(),
+                r.VisitReason,
+                billing,
+                $"BN-{r.PatientId:D6}",
+                r.PatientDateOfBirth,
+                FormatGenderLabel(r.PatientGender),
+                profileRelationMap.TryGetValue(r.PatientId, out var rel) ? rel : "Bản thân",
+                r.PatientAllergies,
+                AsWallTime(r.RecordUpdatedAt));
+        }).ToList();
+
+        var admissions = await db.InpatientAdmissions
+            .AsNoTracking()
+            .Where(a => allowedPatientIds.Contains(a.PatientId) && a.Status != InpatientAdmissionStatus.Admitted)
+            .OrderByDescending(a => a.DischargeDate ?? a.AdmissionDate)
+            .Take(50)
+            .Select(a => new
+            {
+                a.Id,
+                a.AdmissionCode,
+                a.PatientId,
+                PatientName = a.Patient.FullName,
+                PatientDateOfBirth = a.Patient.DateOfBirth,
+                PatientGender = a.Patient.Gender,
+                PatientAllergies = a.Patient.Allergies,
+                a.UpdatedAt,
+                DepartmentName = a.Department.Name,
+                RoomBed = $"{a.Bed.RoomNumber}/{a.Bed.BedCode}",
+                DailyRate = a.Bed.DailyRate,
+                AttendingDoctorName = a.AttendingDoctor.FullName,
+                a.AdmissionDate,
+                a.DischargeDate,
+                a.InitialDiagnosis,
+                a.DischargeDiagnosis,
+                a.DischargeSummary,
+                a.Status,
+                Records = a.Records
+                    .OrderByDescending(r => r.ExamDateTime)
+                    .Select(r => new
+                    {
+                        r.ExamDateTime,
+                        DoctorName = r.Doctor.FullName,
+                        Diagnosis = !string.IsNullOrWhiteSpace(r.PrimaryDiagnosisCode)
+                            ? $"[{r.PrimaryDiagnosisCode}] {r.PrimaryDiagnosisDesc}"
+                            : r.PrimaryDiagnosisDesc,
+                        r.Symptoms,
+                        r.ClinicalExamination,
+                        r.ProgressNotes,
+                        r.TreatmentPlan
+                    })
+                    .ToList(),
+                VitalSigns = a.VitalSigns
+                    .OrderByDescending(v => v.RecordedAt)
+                    .Take(50)
+                    .Select(v => new
+                    {
+                        v.RecordedAt,
+                        RecordedBy = v.RecordedByNurse != null ? v.RecordedByNurse.FullName : "Nhân viên y tế",
+                        v.Pulse,
+                        v.SystolicBp,
+                        v.DiastolicBp,
+                        v.Temperature,
+                        v.RespiratoryRate,
+                        v.Spo2,
+                        v.Weight,
+                        v.Notes
                     })
                     .ToList()
             })
             .ToListAsync(ct);
 
-        var items = records.Select(r => new PatientMedicalRecordItemDto(
-            r.Id,
-            r.AppointmentId,
-            r.AppointmentCode,
-            AsWallTime(r.ExamDate),
-            r.PatientId,
-            r.PatientName,
-            r.DepartmentName,
-            r.DoctorName,
-            r.RoomNumber,
-            r.Symptoms,
-            r.ClinicalExamination,
-            r.PrimaryDiagnosisCode,
-            r.PrimaryDiagnosisDesc,
-            r.SecondaryDiagnosis,
-            r.Conclusion,
-            r.FollowUpDate,
-            r.VitalSigns == null
-                ? null
-                : new PatientVitalSignsDto(
-                    r.VitalSigns.Pulse,
-                    r.VitalSigns.SystolicBp,
-                    r.VitalSigns.DiastolicBp,
-                    r.VitalSigns.Temperature,
-                    r.VitalSigns.RespiratoryRate,
-                    r.VitalSigns.Spo2,
-                    r.VitalSigns.Weight,
-                    r.VitalSigns.Height),
-            r.Prescriptions
-                .Select(p => new PatientPrescriptionDto(
-                    p.Id,
-                    p.PrescribedDate,
-                    p.Note,
-                    p.Items
-                        .Select(i => new PatientPrescriptionItemDto(
-                            i.MedicationName,
-                            i.ActiveIngredient,
-                            i.Strength,
-                            i.Unit,
-                            i.Dosage,
-                            i.Quantity,
-                            i.DurationDays,
-                            i.UsageInstructions))
-                        .ToList()))
-                .ToList(),
-            r.LabOrders
-                .Select(o => new PatientLabOrderDto(
-                    o.ServiceName,
-                    o.Note,
-                    LabOrderStatusLabel(o.Status),
-                    o.Result,
-                    AsWallTime(o.RecordedAt)))
-                .ToList()))
-            .ToList();
+        var inpatientInvoices = admissions.Count == 0
+            ? new List<Invoice>()
+            : await db.Invoices
+                .AsNoTracking()
+                .Include(i => i.Appointment)
+                .Include(i => i.InvoiceItems)
+                .Include(i => i.Payments)
+                .Where(i => allowedPatientIds.Contains(i.PatientId))
+                .ToListAsync(ct);
 
-        return Result.Success(new PatientMedicalRecordsResultDto(profiles, items));
+        var todayDate = DateOnly.FromDateTime(Now);
+        var activeInsuranceCards = admissions.Count == 0
+            ? new List<InsuranceCard>()
+            : await db.InsuranceCards
+                .AsNoTracking()
+                .Include(c => c.InsurancePlan)
+                .Where(c => allowedPatientIds.Contains(c.PatientId) && c.IsActive && c.ValidFrom <= todayDate && c.ValidTo >= todayDate)
+                .ToListAsync(ct);
+
+        var inpatientItems = admissions.Select(a =>
+        {
+            var depApptCode = $"DEP-{a.AdmissionCode}";
+            var admTag = $"[NT:{a.AdmissionCode}]";
+            var endRef = a.DischargeDate ?? Now;
+            var stayDays = Math.Max(1, (int)Math.Ceiling(Math.Max(0.1, (endRef - a.AdmissionDate).TotalDays)));
+            var bedFee = stayDays * a.DailyRate;
+
+            Invoice? relatedInvoice = inpatientInvoices.FirstOrDefault(i =>
+                i.Appointment != null && i.Appointment.AppointmentCode == depApptCode);
+            Invoice? settledInvoice = relatedInvoice?.Status == InvoiceStatus.Paid
+                ? relatedInvoice
+                : inpatientInvoices.FirstOrDefault(i =>
+                    i.PatientId == a.PatientId &&
+                    i.Payments.Any(p => (p.Note ?? string.Empty).Contains(admTag, StringComparison.OrdinalIgnoreCase) &&
+                                        (p.Note ?? string.Empty).Contains("Quyết toán", StringComparison.OrdinalIgnoreCase)));
+            relatedInvoice ??= settledInvoice;
+
+            var chargeLines = new List<PatientInpatientChargeLineDto>();
+            bool hasBedLineInInvoice = false;
+            decimal otherFee = 0m;
+
+            if (relatedInvoice != null)
+            {
+                foreach (var it in relatedInvoice.InvoiceItems.OrderBy(x => x.Id))
+                {
+                    var desc = it.Description ?? string.Empty;
+                    bool isBed = desc.Contains("Tiền giường", StringComparison.OrdinalIgnoreCase);
+                    if (isBed) hasBedLineInInvoice = true;
+                    else otherFee += it.Amount;
+
+                    string category = isBed
+                        ? "Tiền giường"
+                        : desc.StartsWith("[Thuốc nội trú]", StringComparison.OrdinalIgnoreCase) || it.Category == InvoiceCategory.Medication
+                            ? "Thuốc nội trú"
+                            : "Dịch vụ / CLS";
+                    chargeLines.Add(new PatientInpatientChargeLineDto(category, desc, 1, it.Amount, it.Amount));
+                }
+            }
+
+            if (!hasBedLineInInvoice)
+            {
+                chargeLines.Insert(0, new PatientInpatientChargeLineDto(
+                    "Tiền giường",
+                    $"Tiền giường nội trú ({a.RoomBed}, {stayDays} ngày)",
+                    stayDays,
+                    a.DailyRate,
+                    bedFee));
+            }
+
+            decimal grossTotal = settledInvoice?.TotalAmount ?? (bedFee + otherFee);
+            var card = activeInsuranceCards.FirstOrDefault(c => c.PatientId == a.PatientId);
+            decimal coverage = settledInvoice?.CoveragePctApplied ?? card?.InsurancePlan?.CoveragePct ?? 0m;
+            decimal insuranceCovered = settledInvoice?.InsuranceCoveredAmount
+                ?? Math.Round(grossTotal * (coverage / 100m), 0, MidpointRounding.AwayFromZero);
+            decimal patientPayable = settledInvoice?.PatientAmount ?? Math.Max(0m, grossTotal - insuranceCovered);
+
+            decimal totalDeposited = inpatientInvoices
+                .Where(i => i.PatientId == a.PatientId)
+                .SelectMany(i => i.Payments)
+                .Where(p => p.Amount > 0 &&
+                            (p.Note ?? string.Empty).Contains(admTag, StringComparison.OrdinalIgnoreCase) &&
+                            (p.Note ?? string.Empty).Contains("Tạm ứng", StringComparison.OrdinalIgnoreCase))
+                .Sum(p => p.Amount);
+
+            string paymentStatus = settledInvoice != null
+                ? "Đã quyết toán"
+                : a.Status == InpatientAdmissionStatus.Admitted
+                    ? "Đang điều trị"
+                    : "Chờ quyết toán";
+
+            var invoiceForCode = settledInvoice ?? relatedInvoice;
+            var billingSummary = new PatientInpatientBillingSummaryDto(
+                invoiceForCode != null ? $"HD-{invoiceForCode.Id:D6}" : null,
+                paymentStatus,
+                stayDays,
+                a.DailyRate,
+                bedFee,
+                otherFee,
+                grossTotal,
+                insuranceCovered,
+                patientPayable,
+                totalDeposited,
+                patientPayable - totalDeposited,
+                chargeLines);
+
+            return new PatientInpatientHistoryItemDto(
+                a.Id,
+                a.AdmissionCode,
+                a.PatientId,
+                a.PatientName,
+                a.DepartmentName,
+                a.RoomBed,
+                a.AttendingDoctorName,
+                AsWallTime(a.AdmissionDate),
+                AsWallTime(a.DischargeDate),
+                a.InitialDiagnosis,
+                a.DischargeDiagnosis,
+                a.DischargeSummary,
+                a.Status == InpatientAdmissionStatus.Admitted ? "Đang điều trị" : "Đã xuất viện",
+                a.Records.Select(r => new PatientInpatientHistoryRecordDto(
+                    AsWallTime(r.ExamDateTime),
+                    r.DoctorName,
+                    r.Diagnosis,
+                    r.ProgressNotes,
+                    r.TreatmentPlan,
+                    r.Symptoms,
+                    r.ClinicalExamination)).ToList(),
+                a.VitalSigns.Select(v => new PatientInpatientVitalSignDto(
+                    AsWallTime(v.RecordedAt),
+                    v.RecordedBy,
+                    v.Pulse,
+                    v.SystolicBp,
+                    v.DiastolicBp,
+                    v.Temperature,
+                    v.RespiratoryRate,
+                    v.Spo2,
+                    v.Weight,
+                    v.Notes)).ToList(),
+                billingSummary,
+                $"BN-{a.PatientId:D6}",
+                a.PatientDateOfBirth,
+                FormatGenderLabel(a.PatientGender),
+                profileRelationMap.TryGetValue(a.PatientId, out var ipRel) ? ipRel : "Bản thân",
+                a.PatientAllergies,
+                AsWallTime(a.UpdatedAt));
+        }).ToList();
+
+        return Result.Success(new PatientMedicalRecordsResultDto(profiles, items, inpatientItems));
     }
 
     public async Task<Result<PatientNotificationsDto>> GetNotificationsAsync(int accountId, CancellationToken ct = default)

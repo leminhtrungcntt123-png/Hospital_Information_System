@@ -49,10 +49,33 @@ public class MedicalRecordsController : Controller
                 : BadRequest(new { message = result.Error.Message });
         }
 
+        try
+        {
+            _context.AccessLogs.Add(new Domain.AccessLog
+            {
+                AccountId = CurrentAccountId,
+                PatientId = patientId,
+                Action = "VIEW_MEDICAL_RECORDS",
+                EntityName = "MedicalRecord",
+                IsSuccess = true,
+                Severity = "INFO",
+                OccurredAt = DateTime.Now,
+                IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString(),
+                UserAgent = Request.Headers.UserAgent.ToString(),
+                Details = $"Xem danh sách hồ sơ sức khỏe ({result.Value!.Items.Count} ngoại trú, {result.Value.InpatientAdmissions?.Count ?? 0} nội trú)"
+            });
+            await _context.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            // Không chặn người dùng xem hồ sơ nếu ghi nhật ký truy cập gặp lỗi tạm thời
+        }
+
         return Json(new
         {
             profiles = result.Value!.Profiles,
-            items = result.Value.Items
+            items = result.Value.Items,
+            inpatientAdmissions = result.Value.InpatientAdmissions ?? Array.Empty<HIS.BLL.DTOs.PatientInpatientHistoryItemDto>()
         });
     }
 

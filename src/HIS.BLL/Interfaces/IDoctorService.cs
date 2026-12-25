@@ -66,4 +66,9 @@ public interface IDoctorService
     /// Tạo mới hoặc cập nhật hồ sơ phẫu thuật và trạng thái hồi phục hậu phẫu.
     /// </summary>
     Task<Result<int>> SaveSurgeryRecordAsync(int actorAccountId, SaveSurgeryRecordRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Tra cứu tổng hợp lịch sử khám ngoại trú và điều trị nội trú của bệnh nhân (chỉ đọc) từ một lượt khám.
+    /// </summary>
+    Task<Result<PatientClinicalHistoryDto>> GetPatientClinicalHistoryByAppointmentAsync(int appointmentId, CancellationToken cancellationToken = default);
 }
