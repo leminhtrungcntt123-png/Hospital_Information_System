@@ -101,7 +101,7 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
 
         builder.HasIndex(e => new { e.PatientId, e.SlotId })
             .IsUnique()
-            .HasFilter("slot_id IS NOT NULL AND status_id IN (1,2,3,4,5)")
+            .HasFilter("slot_id IS NOT NULL AND status_id IN (1,2,3,4,5,11)")
             .HasDatabaseName("uq_patient_slot_active");
 
         builder.HasIndex(e => new { e.RoomId, e.StatusId, e.QueueStage, e.PriorityLevel })

@@ -1,5 +1,6 @@
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.DAL;
 using HIS.Domain;
@@ -14,14 +15,17 @@ public class DoctorService : IDoctorService
     private readonly TimeProvider _timeProvider;
     private readonly QueueDispatchPolicy _dispatchPolicy;
     private readonly IOptions<BookingOptions> _bookingOptions;
+    private readonly ISystemConfigurationService? _configService;
 
     public DoctorService(
         AppDbContext context,
         TimeProvider timeProvider,
         QueueDispatchPolicy? dispatchPolicy = null,
-        IOptions<BookingOptions>? bookingOptions = null)
+        IOptions<BookingOptions>? bookingOptions = null,
+        ISystemConfigurationService? configService = null)
     {
         _context = context;
+        _configService = configService;
         _timeProvider = timeProvider;
         _dispatchPolicy = dispatchPolicy ?? new QueueDispatchPolicy(timeProvider);
         _bookingOptions = bookingOptions ?? Microsoft.Extensions.Options.Options.Create(new BookingOptions());
@@ -91,7 +95,8 @@ public class DoctorService : IDoctorService
                          (a.Slot == null &&
                           a.CreatedAt >= startDateTime &&
                           a.CreatedAt < endDateTime)) &&
-                        (a.StatusId == (int)AppointmentStatusId.CheckedIn ||
+                        (a.StatusId == (int)AppointmentStatusId.Skipped ||
+                         a.StatusId == (int)AppointmentStatusId.CheckedIn ||
                          a.StatusId == (int)AppointmentStatusId.ReadyForDoctor ||
                          a.StatusId == (int)AppointmentStatusId.InProgress))
             .ToListAsync(cancellationToken);
@@ -110,6 +115,7 @@ public class DoctorService : IDoctorService
                 .ToDictionaryAsync(r => r.RoomId, cancellationToken)
             : new Dictionary<int, RoomQueueState>();
 
+        var booking = _configService == null ? _bookingOptions.Value : await _configService.GetBookingOptionsAsync(cancellationToken);
         var result = new List<QueuePatientDto>(appointments.Count);
 
         // 1. Ca đang khám trực tiếp trong phòng (InProgress, trừ các ca đang chờ/đọc KQ CLS)
@@ -139,7 +145,7 @@ public class DoctorService : IDoctorService
             var simulated = _dispatchPolicy.SimulateOrderAt(
                 candidates,
                 QueueDispatchState.FromEntity(stateEntity),
-                _bookingOptions.Value,
+                booking,
                 now);
 
             foreach (var entry in simulated)
@@ -167,9 +173,9 @@ public class DoctorService : IDoctorService
             result.Add(ToQueuePatientDto(a, 0, "Chờ kết quả CLS", now, false, false));
         }
 
-        // 4. Ca gọi nhỡ chưa chèn lại (ReadyForDoctor + Skipped)
+        // 4. Ca gọi nhỡ chưa chèn lại
         var skipped = appointments
-            .Where(a => a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.QueueStage == QueueStage.Skipped && !a.IsReinserted)
+            .Where(a => QueueService.IsSkipped(a))
             .OrderBy(a => a.SkippedAt ?? a.UpdatedAt)
             .ToList();
 
@@ -216,7 +222,7 @@ public class DoctorService : IDoctorService
             a.CheckedInAt,
             a.StatusId,
             a.BookingChannel,
-            a.QueueStage,
+            QueueService.IsSkipped(a) ? QueueStage.Skipped : a.QueueStage,
             a.IsLateArrival,
             a.PriorityReason,
             readyAt,
@@ -846,18 +852,31 @@ public class DoctorService : IDoctorService
                 o.LabResult != null ? o.LabResult.RecordedAt : null,
                 o.MedicalRecord.PrimaryDiagnosisCode,
                 o.MedicalRecord.PrimaryDiagnosisDesc,
-                o.MedicalRecord.Conclusion))
+                o.MedicalRecord.Conclusion,
+                o.MedicalRecord.Appointment.StatusId))
             .ToListAsync(cancellationToken);
     }
 
-    // Lấy danh sách hồ sơ bệnh án đã hoàn tất của bác sĩ
+    // Lấy danh sách hồ sơ bệnh án đã hoàn tất của bác sĩ (hoặc cả khoa nếu doctorId = 0 và có departmentId)
     public async Task<IReadOnlyList<DoctorCompletedRecordDto>> GetCompletedMedicalRecordsAsync(
         int doctorId,
+        int? departmentId = null,
         CancellationToken cancellationToken = default)
     {
-        return await _context.MedicalRecords
+        var query = _context.MedicalRecords
             .AsNoTracking()
-            .Where(r => r.DoctorId == doctorId && r.Appointment.StatusId == (int)AppointmentStatusId.Completed)
+            .Where(r => r.Appointment.StatusId == (int)AppointmentStatusId.Completed);
+
+        if (doctorId > 0)
+        {
+            query = query.Where(r => r.DoctorId == doctorId);
+        }
+        else if (departmentId.HasValue && departmentId.Value > 0)
+        {
+            query = query.Where(r => r.Doctor.DepartmentId == departmentId.Value);
+        }
+
+        return await query
             .OrderByDescending(r => r.UpdatedAt)
             .Select(r => new DoctorCompletedRecordDto(
                 r.Id,
@@ -873,6 +892,76 @@ public class DoctorService : IDoctorService
                 r.CreatedAt,
                 r.UpdatedAt))
             .ToListAsync(cancellationToken);
+    }
+
+    public async Task<DoctorMedicalRecordDetailDto?> GetMedicalRecordDetailAsync(
+        int medicalRecordId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.MedicalRecords
+            .AsNoTracking()
+            .Where(r => r.Id == medicalRecordId)
+            .Select(r => new DoctorMedicalRecordDetailDto(
+                r.Id,
+                r.AppointmentId,
+                r.Appointment.AppointmentCode,
+                r.Appointment.StatusId,
+                r.Appointment.Patient.FullName,
+                r.Appointment.Patient.DateOfBirth,
+                r.Appointment.Patient.Gender.HasValue ? r.Appointment.Patient.Gender.Value.ToString() : null,
+                r.Doctor.FullName,
+                r.Symptoms,
+                r.ClinicalExamination,
+                r.PrimaryDiagnosisCode,
+                r.PrimaryDiagnosisDesc,
+                r.SecondaryDiagnosis,
+                r.Conclusion,
+                r.Prescriptions.OrderByDescending(p => p.Id).Select(p => p.Note).FirstOrDefault(),
+                r.CreatedAt,
+                r.UpdatedAt,
+                r.LabOrders
+                    .OrderBy(o => o.Id)
+                    .Select(o => new DoctorRecordLabDetailDto(
+                        o.Id,
+                        o.Service.Name,
+                        o.Service.Price,
+                        o.Note,
+                        o.Status,
+                        o.LabResult != null ? o.LabResult.Result : null,
+                        o.LabResult != null ? o.LabResult.ResultFilePath : null,
+                        o.LabResult != null && o.LabResult.PerformedByAccount != null
+                            ? o.LabResult.PerformedByAccount.Username
+                            : null,
+                        o.CreatedAt,
+                        o.LabResult != null ? o.LabResult.RecordedAt : null,
+                        o.LabResult != null
+                            ? o.LabResult.Items
+                                .OrderBy(i => i.Id)
+                                .Select(i => new LabResultItemDto(
+                                    i.Id,
+                                    i.ParameterId,
+                                    i.ParameterName,
+                                    i.Unit,
+                                    i.ReferenceRange,
+                                    i.Value,
+                                    i.IsAbnormal))
+                                .ToList()
+                            : new List<LabResultItemDto>()))
+                    .ToList(),
+                r.Prescriptions
+                    .OrderByDescending(p => p.Id)
+                    .Take(1)
+                    .SelectMany(p => p.PrescriptionItems)
+                    .OrderBy(pi => pi.Id)
+                    .Select(pi => new DoctorRecordPrescriptionItemDto(
+                        pi.MedicationId,
+                        pi.Medication.Name,
+                        pi.Medication.Unit,
+                        pi.Quantity,
+                        pi.Dosage,
+                        pi.UsageInstructions))
+                    .ToList()))
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     private async Task<bool> CanManageLabParametersAsync(int actorAccountId, CancellationToken cancellationToken)
@@ -1058,9 +1147,9 @@ public class DoctorService : IDoctorService
             return Result.Failure("Forbidden", "Chỉ định này thuộc khoa khác.");
         }
 
-        if (labOrder.Status == LabOrderStatus.Completed || labOrder.LabResult != null)
+        if (labOrder.Status == LabOrderStatus.Completed || labOrder.Status == LabOrderStatus.NotPerformed || labOrder.LabResult != null)
         {
-            return Result.Failure("Conflict", "Phiếu xét nghiệm đã có kết quả, không thể chỉnh sửa để đảm bảo tính pháp lý.");
+            return Result.Failure("Conflict", "Phiếu xét nghiệm đã hoàn tất hoặc đã đóng (Không thực hiện), không thể chỉnh sửa.");
         }
 
         var invoice = labOrder.MedicalRecord.Appointment.Invoice;
@@ -1070,6 +1159,12 @@ public class DoctorService : IDoctorService
         }
 
         var now = _timeProvider.GetLocalNow().DateTime;
+        var nowUtc = _timeProvider.GetUtcNow();
+        if (!labOrder.AcceptedAt.HasValue)
+        {
+            labOrder.AcceptedAt = nowUtc;
+            labOrder.AcceptedBy = request.PerformerAccountId;
+        }
         var cleanResult = string.IsNullOrWhiteSpace(request.ResultText) ? string.Empty : request.ResultText.Trim();
         var cleanFilePath = TruncateText(request.ResultFilePath, 500);
 
@@ -1133,6 +1228,85 @@ public class DoctorService : IDoctorService
             state.RecallCount = 0;
             state.UpdatedAt = now;
         }
+    }
+
+    public async Task<Result> AcceptLabOrderAsync(int orderId, int performerAccountId, CancellationToken cancellationToken = default)
+    {
+        var labOrder = await _context.LabOrders
+            .Include(o => o.MedicalRecord).ThenInclude(m => m.Appointment).ThenInclude(a => a.Invoice)
+            .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+
+        if (labOrder == null)
+            return Result.Failure("NotFound", "Không tìm thấy phiếu chỉ định cận lâm sàng.");
+
+        if (labOrder.Status != LabOrderStatus.Pending)
+            return Result.Failure("Conflict", $"Phiếu đang ở trạng thái '{labOrder.Status}', không thể tiếp nhận lại.");
+
+        var invoice = labOrder.MedicalRecord.Appointment.Invoice;
+        if (invoice == null || invoice.Status != InvoiceStatus.Paid)
+            return Result.Failure("PaymentRequired", "Bệnh nhân chưa thanh toán dịch vụ tại quầy Thu ngân nên chưa thể tiếp nhận thực hiện.");
+
+        var nowUtc = _timeProvider.GetUtcNow();
+        labOrder.Status = LabOrderStatus.InProgress;
+        labOrder.AcceptedAt = nowUtc;
+        labOrder.AcceptedBy = performerAccountId;
+
+        _context.AccessLogs.Add(new AccessLog
+        {
+            AccountId = performerAccountId,
+            PatientId = labOrder.MedicalRecord.Appointment.PatientId,
+            MedicalRecordId = labOrder.MedicalRecordId,
+            Action = "ACCEPT_LAB_ORDER",
+            EntityName = nameof(LabOrder),
+            EntityId = labOrder.Id,
+            IsSuccess = true,
+            Severity = "INFO",
+            OccurredAt = DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Unspecified),
+            Details = $"Pending -> InProgress | Người tiếp nhận: #{performerAccountId}"
+        });
+
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result.Success();
+    }
+
+    public async Task<Result> MarkLabOrderNotPerformedAsync(int orderId, int actorAccountId, string reason, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            return Result.Failure("Validation", "Vui lòng nhập lý do không thực hiện dịch vụ cận lâm sàng.");
+
+        var labOrder = await _context.LabOrders
+            .Include(o => o.MedicalRecord).ThenInclude(m => m.Appointment)
+            .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+
+        if (labOrder == null)
+            return Result.Failure("NotFound", "Không tìm thấy phiếu chỉ định cận lâm sàng.");
+
+        if (labOrder.Status is LabOrderStatus.Completed or LabOrderStatus.NotPerformed)
+            return Result.Failure("Conflict", $"Phiếu đã ở trạng thái '{labOrder.Status}', không thể chuyển sang Không thực hiện.");
+
+        var oldStatus = labOrder.Status;
+        var nowUtc = _timeProvider.GetUtcNow();
+        labOrder.Status = LabOrderStatus.NotPerformed;
+        labOrder.NotPerformedReason = TruncateText(reason.Trim(), 500);
+        labOrder.NotPerformedBy = actorAccountId;
+        labOrder.NotPerformedAt = nowUtc;
+
+        _context.AccessLogs.Add(new AccessLog
+        {
+            AccountId = actorAccountId,
+            PatientId = labOrder.MedicalRecord.Appointment.PatientId,
+            MedicalRecordId = labOrder.MedicalRecordId,
+            Action = "LAB_ORDER_NOT_PERFORMED",
+            EntityName = nameof(LabOrder),
+            EntityId = labOrder.Id,
+            IsSuccess = true,
+            Severity = "INFO",
+            OccurredAt = DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Unspecified),
+            Details = $"{oldStatus} -> NotPerformed | Lý do: {labOrder.NotPerformedReason}"
+        });
+
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result.Success();
     }
 
     public async Task<IReadOnlyList<LabTestParameterDto>> GetLabTestParametersAsync(
@@ -1444,5 +1618,421 @@ public class DoctorService : IDoctorService
 
         await _context.SaveChangesAsync(cancellationToken);
         return Result.Success(entity.Id);
+    }
+
+    public async Task<Result<PatientClinicalHistoryDto>> GetPatientClinicalHistoryByAppointmentAsync(
+        int appointmentId,
+        CancellationToken cancellationToken = default)
+    {
+        var patient = await _context.Appointments
+            .AsNoTracking()
+            .Where(a => a.Id == appointmentId)
+            .Select(a => a.Patient)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (patient is null)
+        {
+            return Result.Failure<PatientClinicalHistoryDto>("NOT_FOUND", "Không tìm thấy bệnh nhân của lượt khám.");
+        }
+
+        var outpatientRaw = await _context.MedicalRecords
+            .AsNoTracking()
+            .Where(r => r.Appointment.PatientId == patient.Id)
+            .OrderByDescending(r => r.CreatedAt)
+            .Take(100)
+            .Select(r => new
+            {
+                r.Id,
+                r.AppointmentId,
+                AppointmentCode = r.Appointment.AppointmentCode,
+                ExamDate = r.Appointment.Slot != null ? r.Appointment.Slot.StartTime : r.CreatedAt,
+                DepartmentName = r.Appointment.Department != null ? r.Appointment.Department.Name : "—",
+                DoctorName = r.Doctor.FullName,
+                RoomNumber = r.Appointment.Room != null ? r.Appointment.Room.RoomNumber : "—",
+                r.Symptoms,
+                r.ClinicalExamination,
+                r.PrimaryDiagnosisCode,
+                r.PrimaryDiagnosisDesc,
+                r.SecondaryDiagnosis,
+                r.Conclusion,
+                r.FollowUpDate,
+                VitalSigns = r.Appointment.VitalSigns == null
+                    ? null
+                    : new
+                    {
+                        r.Appointment.VitalSigns.Pulse,
+                        r.Appointment.VitalSigns.SystolicBp,
+                        r.Appointment.VitalSigns.DiastolicBp,
+                        r.Appointment.VitalSigns.Temperature,
+                        r.Appointment.VitalSigns.RespiratoryRate,
+                        r.Appointment.VitalSigns.Spo2,
+                        r.Appointment.VitalSigns.Weight,
+                        r.Appointment.VitalSigns.Height
+                    },
+                Prescriptions = r.Prescriptions
+                    .OrderByDescending(p => p.PrescribedDate)
+                    .Select(p => new
+                    {
+                        p.Id,
+                        p.PrescribedDate,
+                        p.Note,
+                        Items = p.PrescriptionItems
+                            .OrderBy(i => i.Id)
+                            .Select(i => new
+                            {
+                                MedicationName = i.Medication.Name,
+                                i.Medication.ActiveIngredient,
+                                i.Medication.Strength,
+                                i.Medication.Unit,
+                                i.Dosage,
+                                i.Quantity,
+                                i.DurationDays,
+                                i.UsageInstructions
+                            })
+                            .ToList()
+                    })
+                    .ToList(),
+                LabOrders = r.LabOrders
+                    .OrderBy(o => o.CreatedAt)
+                    .Select(o => new
+                    {
+                        ServiceName = o.Service.Name,
+                        o.Note,
+                        o.Status,
+                        Result = o.LabResult != null ? o.LabResult.Result : null,
+                        RecordedAt = o.LabResult != null ? (DateTime?)o.LabResult.RecordedAt : null,
+                        ResultItems = o.LabResult != null
+                            ? o.LabResult.Items
+                                .OrderBy(it => it.Id)
+                                .Select(it => new
+                                {
+                                    it.ParameterName,
+                                    it.Value,
+                                    it.Unit,
+                                    it.ReferenceRange,
+                                    it.IsAbnormal
+                                })
+                                .ToList()
+                            : null
+                    })
+                    .ToList(),
+                VisitReason = r.Appointment.Reason,
+                Invoice = r.Appointment.Invoice == null
+                    ? null
+                    : new
+                    {
+                        r.Appointment.Invoice.Id,
+                        r.Appointment.Invoice.Status,
+                        r.Appointment.Invoice.TotalAmount,
+                        r.Appointment.Invoice.CoveragePctApplied,
+                        r.Appointment.Invoice.InsuranceCoveredAmount,
+                        r.Appointment.Invoice.PatientAmount,
+                        Items = r.Appointment.Invoice.InvoiceItems
+                            .OrderBy(it => it.Id)
+                            .Select(it => new { it.Category, it.Description, it.Amount })
+                            .ToList(),
+                        Payments = r.Appointment.Invoice.Payments
+                            .OrderByDescending(p => p.PaidAt)
+                            .Select(p => new { p.Amount, p.PaymentMethod, p.PaidAt })
+                            .ToList()
+                    }
+            })
+            .ToListAsync(cancellationToken);
+
+        var outpatientItems = outpatientRaw.Select(r =>
+        {
+            PatientOutpatientBillingSummaryDto? billing = null;
+            if (r.Invoice != null)
+            {
+                var latestPayment = r.Invoice.Payments.FirstOrDefault(p => p.Amount > 0);
+                var totalPaid = r.Invoice.Payments.Where(p => p.Amount > 0).Sum(p => p.Amount);
+                var methodLabel = latestPayment?.PaymentMethod switch
+                {
+                    PaymentMethod.Cash => "Tiền mặt",
+                    PaymentMethod.BankTransfer => "Chuyển khoản / VietQR",
+                    _ => null
+                };
+                var statusLabel = r.Invoice.Status switch
+                {
+                    InvoiceStatus.Paid => "Đã thanh toán",
+                    InvoiceStatus.PartiallyPaid => "Thanh toán một phần",
+                    _ => "Chưa thanh toán"
+                };
+                var billingItems = r.Invoice.Items.Select(it => new PatientOutpatientBillingItemDto(
+                    it.Category switch
+                    {
+                        InvoiceCategory.Examination => "Công khám",
+                        InvoiceCategory.Service => "Cận lâm sàng / Dịch vụ",
+                        InvoiceCategory.Medication => "Thuốc kê đơn",
+                        _ => "Dịch vụ khác"
+                    },
+                    it.Description,
+                    it.Amount)).ToList();
+
+                billing = new PatientOutpatientBillingSummaryDto(
+                    $"HD-{r.Invoice.Id:D6}",
+                    statusLabel,
+                    methodLabel,
+                    latestPayment?.PaidAt,
+                    r.Invoice.TotalAmount,
+                    r.Invoice.CoveragePctApplied,
+                    r.Invoice.InsuranceCoveredAmount,
+                    r.Invoice.PatientAmount,
+                    totalPaid,
+                    billingItems);
+            }
+
+            return new PatientMedicalRecordItemDto(
+                r.Id,
+                r.AppointmentId,
+                r.AppointmentCode,
+                r.ExamDate,
+                patient.Id,
+                patient.FullName,
+                r.DepartmentName,
+                r.DoctorName,
+                r.RoomNumber,
+                r.Symptoms,
+                r.ClinicalExamination,
+                r.PrimaryDiagnosisCode,
+                r.PrimaryDiagnosisDesc,
+                r.SecondaryDiagnosis,
+                r.Conclusion,
+                r.FollowUpDate,
+                r.VitalSigns == null
+                    ? null
+                    : new PatientVitalSignsDto(
+                        r.VitalSigns.Pulse,
+                        r.VitalSigns.SystolicBp,
+                        r.VitalSigns.DiastolicBp,
+                        r.VitalSigns.Temperature,
+                        r.VitalSigns.RespiratoryRate,
+                        r.VitalSigns.Spo2,
+                        r.VitalSigns.Weight,
+                        r.VitalSigns.Height),
+                r.Prescriptions
+                    .Select(p => new PatientPrescriptionDto(
+                        p.Id,
+                        p.PrescribedDate,
+                        p.Note,
+                        p.Items.Select(i => new PatientPrescriptionItemDto(
+                            i.MedicationName,
+                            i.ActiveIngredient,
+                            i.Strength,
+                            i.Unit,
+                            i.Dosage,
+                            i.Quantity,
+                            i.DurationDays,
+                            i.UsageInstructions)).ToList()))
+                    .ToList(),
+                r.LabOrders
+                    .Select(o => new PatientLabOrderDto(
+                        o.ServiceName,
+                        o.Note,
+                        o.Status == LabOrderStatus.Completed ? "Đã có kết quả" : "Chờ thực hiện",
+                        o.Result,
+                        o.RecordedAt,
+                        o.ResultItems?
+                            .Select(it => new PatientLabResultParameterDto(
+                                it.ParameterName,
+                                it.Value,
+                                it.Unit,
+                                it.ReferenceRange,
+                                it.IsAbnormal))
+                            .ToList()))
+                    .ToList(),
+                r.VisitReason,
+                billing);
+        }).ToList();
+
+        var inpatientRaw = await _context.InpatientAdmissions
+            .AsNoTracking()
+            .Where(a => a.PatientId == patient.Id)
+            .OrderByDescending(a => a.AdmissionDate)
+            .Take(50)
+            .Select(a => new
+            {
+                a.Id,
+                a.AdmissionCode,
+                DepartmentName = a.Department.Name,
+                RoomBed = $"{a.Bed.RoomNumber}/{a.Bed.BedCode}",
+                DailyRate = a.Bed.DailyRate,
+                AttendingDoctorName = a.AttendingDoctor.FullName,
+                a.AdmissionDate,
+                a.DischargeDate,
+                a.InitialDiagnosis,
+                a.DischargeDiagnosis,
+                a.DischargeSummary,
+                a.Status,
+                Records = a.Records
+                    .OrderByDescending(r => r.ExamDateTime)
+                    .Select(r => new
+                    {
+                        r.ExamDateTime,
+                        DoctorName = r.Doctor.FullName,
+                        Diagnosis = !string.IsNullOrWhiteSpace(r.PrimaryDiagnosisCode)
+                            ? $"[{r.PrimaryDiagnosisCode}] {r.PrimaryDiagnosisDesc}"
+                            : r.PrimaryDiagnosisDesc,
+                        r.Symptoms,
+                        r.ClinicalExamination,
+                        r.ProgressNotes,
+                        r.TreatmentPlan
+                    })
+                    .ToList(),
+                VitalSigns = a.VitalSigns
+                    .OrderByDescending(v => v.RecordedAt)
+                    .Take(50)
+                    .Select(v => new
+                    {
+                        v.RecordedAt,
+                        RecordedBy = v.RecordedByNurse != null ? v.RecordedByNurse.FullName : "Nhân viên y tế",
+                        v.Pulse,
+                        v.SystolicBp,
+                        v.DiastolicBp,
+                        v.Temperature,
+                        v.RespiratoryRate,
+                        v.Spo2,
+                        v.Weight,
+                        v.Notes
+                    })
+                    .ToList()
+            })
+            .ToListAsync(cancellationToken);
+
+        var inpatientInvoices = inpatientRaw.Count == 0
+            ? new List<Invoice>()
+            : await _context.Invoices
+                .AsNoTracking()
+                .Include(i => i.Appointment)
+                .Include(i => i.InvoiceItems)
+                .Include(i => i.Payments)
+                .Where(i => i.PatientId == patient.Id)
+                .ToListAsync(cancellationToken);
+
+        var nowLocal = _timeProvider.GetLocalNow().DateTime;
+        var inpatientItems = inpatientRaw.Select(a =>
+        {
+            var depApptCode = $"DEP-{a.AdmissionCode}";
+            var admTag = $"[NT:{a.AdmissionCode}]";
+            var endRef = a.DischargeDate ?? nowLocal;
+            var stayDays = Math.Max(1, (int)Math.Ceiling(Math.Max(0.1, (endRef - a.AdmissionDate).TotalDays)));
+            var bedFee = stayDays * a.DailyRate;
+
+            Invoice? relatedInvoice = inpatientInvoices.FirstOrDefault(i =>
+                i.Appointment != null && i.Appointment.AppointmentCode == depApptCode);
+            Invoice? settledInvoice = relatedInvoice?.Status == InvoiceStatus.Paid
+                ? relatedInvoice
+                : inpatientInvoices.FirstOrDefault(i =>
+                    i.Payments.Any(p => (p.Note ?? string.Empty).Contains(admTag, StringComparison.OrdinalIgnoreCase) &&
+                                        (p.Note ?? string.Empty).Contains("Quyết toán", StringComparison.OrdinalIgnoreCase)));
+            relatedInvoice ??= settledInvoice;
+
+            var chargeLines = new List<PatientInpatientChargeLineDto>();
+            bool hasBedLineInInvoice = false;
+            decimal otherFee = 0m;
+            if (relatedInvoice != null)
+            {
+                foreach (var it in relatedInvoice.InvoiceItems.OrderBy(x => x.Id))
+                {
+                    var desc = it.Description ?? string.Empty;
+                    bool isBed = desc.Contains("Tiền giường", StringComparison.OrdinalIgnoreCase);
+                    if (isBed) hasBedLineInInvoice = true;
+                    else otherFee += it.Amount;
+                    string category = isBed
+                        ? "Tiền giường"
+                        : desc.StartsWith("[Thuốc nội trú]", StringComparison.OrdinalIgnoreCase) || it.Category == InvoiceCategory.Medication
+                            ? "Thuốc nội trú"
+                            : "Dịch vụ / CLS";
+                    chargeLines.Add(new PatientInpatientChargeLineDto(category, desc, 1, it.Amount, it.Amount));
+                }
+            }
+            if (!hasBedLineInInvoice)
+            {
+                chargeLines.Insert(0, new PatientInpatientChargeLineDto(
+                    "Tiền giường",
+                    $"Tiền giường nội trú ({a.RoomBed}, {stayDays} ngày)",
+                    stayDays,
+                    a.DailyRate,
+                    bedFee));
+            }
+
+            decimal grossTotal = settledInvoice?.TotalAmount ?? (bedFee + otherFee);
+            decimal insuranceCovered = settledInvoice?.InsuranceCoveredAmount ?? 0m;
+            decimal patientPayable = settledInvoice?.PatientAmount ?? Math.Max(0m, grossTotal - insuranceCovered);
+            decimal totalDeposited = inpatientInvoices
+                .SelectMany(i => i.Payments)
+                .Where(p => p.Amount > 0 &&
+                            (p.Note ?? string.Empty).Contains(admTag, StringComparison.OrdinalIgnoreCase) &&
+                            (p.Note ?? string.Empty).Contains("Tạm ứng", StringComparison.OrdinalIgnoreCase))
+                .Sum(p => p.Amount);
+
+            var invoiceForCode = settledInvoice ?? relatedInvoice;
+            var billingSummary = new PatientInpatientBillingSummaryDto(
+                invoiceForCode != null ? $"HD-{invoiceForCode.Id:D6}" : null,
+                settledInvoice != null ? "Đã quyết toán" : (a.Status == InpatientAdmissionStatus.Admitted ? "Đang điều trị" : "Chờ quyết toán"),
+                stayDays,
+                a.DailyRate,
+                bedFee,
+                otherFee,
+                grossTotal,
+                insuranceCovered,
+                patientPayable,
+                totalDeposited,
+                patientPayable - totalDeposited,
+                chargeLines);
+
+            return new PatientInpatientHistoryItemDto(
+                a.Id,
+                a.AdmissionCode,
+                patient.Id,
+                patient.FullName,
+                a.DepartmentName,
+                a.RoomBed,
+                a.AttendingDoctorName,
+                a.AdmissionDate,
+                a.DischargeDate,
+                a.InitialDiagnosis,
+                a.DischargeDiagnosis,
+                a.DischargeSummary,
+                a.Status == InpatientAdmissionStatus.Admitted ? "Đang điều trị" : "Đã xuất viện",
+                a.Records.Select(r => new PatientInpatientHistoryRecordDto(
+                    r.ExamDateTime,
+                    r.DoctorName,
+                    r.Diagnosis,
+                    r.ProgressNotes,
+                    r.TreatmentPlan,
+                    r.Symptoms,
+                    r.ClinicalExamination)).ToList(),
+                a.VitalSigns.Select(v => new PatientInpatientVitalSignDto(
+                    v.RecordedAt,
+                    v.RecordedBy,
+                    v.Pulse,
+                    v.SystolicBp,
+                    v.DiastolicBp,
+                    v.Temperature,
+                    v.RespiratoryRate,
+                    v.Spo2,
+                    v.Weight,
+                    v.Notes)).ToList(),
+                billingSummary);
+        }).ToList();
+
+        string genderStr = patient.Gender switch
+        {
+            Gender.Male => "Nam",
+            Gender.Female => "Nữ",
+            _ => "Khác"
+        };
+
+        return Result.Success(new PatientClinicalHistoryDto(
+            patient.Id,
+            $"BN-{patient.Id:D6}",
+            patient.FullName,
+            patient.DateOfBirth,
+            genderStr,
+            patient.PhoneNumber,
+            outpatientItems,
+            inpatientItems,
+            patient.Allergies));
     }
 }

@@ -3,6 +3,7 @@ using System.Data;
 using System.Security.Cryptography;
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.DAL;
 using HIS.Domain;
@@ -15,7 +16,8 @@ namespace HIS.BLL.Services;
 public sealed class GuestBookingService(
     AppDbContext db,
     TimeProvider clock,
-    IOptions<BookingOptions> options) : IGuestBookingService
+    IOptions<BookingOptions> options,
+    ISystemConfigurationService? configService = null) : IGuestBookingService
 {
     private DateTime Now => DateTime.SpecifyKind(clock.GetLocalNow().DateTime, DateTimeKind.Unspecified);
     private DateOnly Today => DateOnly.FromDateTime(Now);
@@ -30,7 +32,9 @@ public sealed class GuestBookingService(
             return Result.Failure<IReadOnlyList<DateOnly>>("InvalidDoctor", "Vui lòng chọn bác sĩ hợp lệ.");
         }
 
-        var maxDaysAhead = Math.Max(1, options.Value.SlotGenerationDaysAhead);
+        var booking = configService == null ? options.Value : await configService.GetBookingOptionsAsync(ct);
+        var daysAhead = booking.SlotGenerationDaysAhead;
+        var maxDaysAhead = Math.Max(1, daysAhead);
         var windowDays = Math.Clamp(days, 1, maxDaysAhead + 1);
         var startDate = Today;
         var endDate = Today.AddDays(Math.Min(windowDays - 1, maxDaysAhead));
@@ -73,7 +77,7 @@ public sealed class GuestBookingService(
         var activeWebCounts = await db.Appointments
             .AsNoTracking()
             .Where(a => a.BookingChannel == BookingChannel.Web
-                && a.StatusId >= 1 && a.StatusId <= 5
+                && AppointmentStateMachine.ActiveBookingStatusIds.Contains(a.StatusId)
                 && a.Slot != null
                 && a.Slot.ScheduleId.HasValue
                 && scheduleIds.Contains(a.Slot.ScheduleId.Value))
@@ -85,7 +89,7 @@ public sealed class GuestBookingService(
             .GroupBy(s => DateOnly.FromDateTime(s.StartTime))
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        int defaultCap = Math.Max(1, options.Value.DefaultSlotCapacity);
+        int defaultCap = Math.Max(1, booking.DefaultSlotCapacity);
         var availableDates = new List<DateOnly>();
 
         foreach (var group in schedules.GroupBy(s => s.WorkDate).OrderBy(g => g.Key))
@@ -111,7 +115,7 @@ public sealed class GuestBookingService(
                 }
 
                 var (_, shiftOnlineRemaining) = ComputeScheduleOnlineQuota(
-                    schedule, count, daySlots, activeWebCounts.GetValueOrDefault(schedule.Id), defaultCap);
+                    schedule, count, daySlots, activeWebCounts.GetValueOrDefault(schedule.Id), defaultCap, booking.OnlineQuotaPercent);
                 if (shiftOnlineRemaining <= 0)
                 {
                     continue;
@@ -161,7 +165,9 @@ public sealed class GuestBookingService(
         DateOnly date,
         CancellationToken ct = default)
     {
-        if (doctorId <= 0 || date < Today || date > Today.AddDays(options.Value.SlotGenerationDaysAhead))
+        var booking = configService == null ? options.Value : await configService.GetBookingOptionsAsync(ct);
+        var daysAhead = booking.SlotGenerationDaysAhead;
+        if (doctorId <= 0 || date < Today || date > Today.AddDays(daysAhead))
         {
             return Result.Failure<IReadOnlyList<GuestBookingSlot>>("InvalidDate", "Chọn bác sĩ và ngày khám trong thời gian bệnh viện đang nhận lịch.");
         }
@@ -196,7 +202,7 @@ public sealed class GuestBookingService(
             ? await db.Appointments
                 .AsNoTracking()
                 .Where(a => a.BookingChannel == BookingChannel.Web
-                    && a.StatusId >= 1 && a.StatusId <= 5
+                    && AppointmentStateMachine.ActiveBookingStatusIds.Contains(a.StatusId)
                     && a.Slot != null
                     && a.Slot.ScheduleId.HasValue
                     && scheduleIds.Contains(a.Slot.ScheduleId.Value))
@@ -205,7 +211,7 @@ public sealed class GuestBookingService(
                 .ToDictionaryAsync(x => x.ScheduleId, x => x.Count, ct)
             : new Dictionary<int, int>();
 
-        int defaultCap = Math.Max(1, options.Value.DefaultSlotCapacity);
+        int defaultCap = Math.Max(1, booking.DefaultSlotCapacity);
         var result = new List<GuestBookingSlot>();
 
         foreach (var schedule in schedules)
@@ -223,7 +229,7 @@ public sealed class GuestBookingService(
             }
 
             var (onlineQuota, shiftOnlineRemaining) = ComputeScheduleOnlineQuota(
-                schedule, count, slots, activeWebCounts.GetValueOrDefault(schedule.Id), defaultCap);
+                schedule, count, slots, activeWebCounts.GetValueOrDefault(schedule.Id), defaultCap, booking.OnlineQuotaPercent);
             if (shiftOnlineRemaining <= 0)
             {
                 continue;
@@ -309,6 +315,7 @@ public sealed class GuestBookingService(
             return Result.Failure<GuestBookingReceipt>("InvalidInput", "Kiểm tra họ tên, ngày sinh, số điện thoại và giờ khám.");
         }
 
+        var booking = configService == null ? options.Value : await configService.GetBookingOptionsAsync(ct);
         var phone = request.PhoneNumber.StartsWith("+84", StringComparison.Ordinal) ? "0" + request.PhoneNumber[3..] : request.PhoneNumber;
         var strategy = db.Database.CreateExecutionStrategy();
         return await strategy.ExecuteAsync(async () =>
@@ -358,7 +365,7 @@ public sealed class GuestBookingService(
                     : (int?)null;
 
                 // Kiểm tra chặn đặt lịch trực tuyến do No-show lặp lại trong cửa sổ NoShowWindowDays (90 ngày)
-                var noShowWindowStart = Now.AddDays(-options.Value.NoShowWindowDays);
+                var noShowWindowStart = Now.AddDays(-booking.NoShowWindowDays);
                 var recentNoShows = await db.Appointments.CountAsync(a =>
                     a.StatusId == (int)AppointmentStatusId.NoShow
                     && a.CreatedAt >= noShowWindowStart
@@ -367,24 +374,25 @@ public sealed class GuestBookingService(
                             && a.Patient.FullName == fullName
                             && a.Patient.DateOfBirth == request.DateOfBirth)), ct);
 
-                if (recentNoShows >= options.Value.MaxNoShowsBeforeBlock)
+                if (recentNoShows >= booking.MaxNoShowsBeforeBlock)
                 {
                     return Result.Failure<GuestBookingReceipt>(
                         "NoShowBlocked",
-                        $"Người khám đã vắng mặt (No-show) {recentNoShows} lần trong {options.Value.NoShowWindowDays} ngày qua nên tạm hạn chế đặt lịch trực tuyến. Vui lòng đăng ký khám trực tiếp tại quầy tiếp nhận (nhánh B).");
+                        $"Người khám đã vắng mặt (No-show) {recentNoShows} lần trong {booking.NoShowWindowDays} ngày qua nên tạm hạn chế đặt lịch trực tuyến. Vui lòng đăng ký khám trực tiếp tại quầy tiếp nhận (nhánh B).");
                 }
 
                 var activeByPhone = db.Appointments.Where(a => a.Patient.PhoneNumber == phone
-                    && a.StatusId >= 1 && a.StatusId <= 5
+                    && AppointmentStateMachine.ActiveBookingStatusIds.Contains(a.StatusId)
                     && a.Slot != null && a.Slot.StartTime > Now);
 
-                if (await activeByPhone.CountAsync(ct) >= options.Value.MaxActiveAppointmentsPerAccount)
+                var maxActive = booking.MaxActiveAppointmentsPerAccount;
+                if (await activeByPhone.CountAsync(ct) >= maxActive)
                 {
                     return Result.Failure<GuestBookingReceipt>("DuplicateBooking", "Số điện thoại này đã đạt giới hạn lịch khám đang hiệu lực. Vui lòng kiểm tra mã lịch đã lưu hoặc liên hệ quầy tiếp nhận.");
                 }
 
                 var samePatientActive = db.Appointments.Where(a =>
-                    a.StatusId >= 1 && a.StatusId <= 5
+                    AppointmentStateMachine.ActiveBookingStatusIds.Contains(a.StatusId)
                     && a.Slot != null && a.Slot.StartTime > Now
                     && ((requestedPatientId.HasValue && a.PatientId == requestedPatientId.Value)
                         || (a.Patient.PhoneNumber == phone
@@ -417,7 +425,7 @@ public sealed class GuestBookingService(
                         RoomId = schedule.RoomId ?? 0,
                         StartTime = choice.StartTime,
                         EndTime = choice.EndTime,
-                        Capacity = Math.Max(1, options.Value.DefaultSlotCapacity)
+                        Capacity = Math.Max(1, booking.DefaultSlotCapacity)
                     };
                     db.AppointmentSlots.Add(slot);
                     await db.SaveChangesAsync(ct);
@@ -540,12 +548,13 @@ public sealed class GuestBookingService(
         });
     }
 
-    private (int OnlineQuota, int ShiftOnlineRemaining) ComputeScheduleOnlineQuota(
+    private static (int OnlineQuota, int ShiftOnlineRemaining) ComputeScheduleOnlineQuota(
         DoctorSchedule schedule,
         int slotCount,
         IReadOnlyList<AppointmentSlot> daySlots,
         int activeWebCount,
-        int defaultCap)
+        int defaultCap,
+        int onlineQuotaPercent)
     {
         int shiftCapacity = 0;
         var start = schedule.WorkDate.ToDateTime(schedule.StartTime);
@@ -561,7 +570,7 @@ public sealed class GuestBookingService(
             shiftCapacity += existing?.Capacity ?? defaultCap;
         }
 
-        int onlineQuota = QueuePriorityRules.CalculateOnlineShiftQuota(shiftCapacity, options.Value.OnlineQuotaPercent);
+        int onlineQuota = QueuePriorityRules.CalculateOnlineShiftQuota(shiftCapacity, onlineQuotaPercent);
         int remaining = Math.Max(0, onlineQuota - activeWebCount);
         return (onlineQuota, remaining);
     }

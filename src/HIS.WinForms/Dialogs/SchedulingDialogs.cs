@@ -364,7 +364,7 @@ internal sealed class ShiftDecisionDetailDialog : Form
 
         var sub = new Label
         {
-            Text = $"Ngày {workDate:dd/MM/yyyy} · {(shift == ExamShift.Morning ? "Ca Sáng" : "Ca Chiều")} · Trạng thái: {candidate.Status} · Loại HĐ: {candidate.EmploymentType}",
+            Text = $"Ngày {workDate:dd/MM/yyyy} · {(shift == ExamShift.Morning ? "Ca Sáng" : "Ca Chiều")} · Trạng thái: {candidate.Status}",
             Location = new Point(22, y),
             AutoSize = true,
             Font = new Font("Segoe UI", 9F),

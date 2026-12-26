@@ -14,6 +14,26 @@ SET client_encoding = 'UTF8';
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
+-- 0. Tương thích schema cũ từ full_schema.sql (chạy an toàn trên cả DB mới lẫn DB cũ)
+ALTER TABLE appointments ADD COLUMN IF NOT EXISTS contact_email VARCHAR(100);
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'doctor_schedules' AND column_name = 'day_of_week'
+    ) THEN
+        ALTER TABLE doctor_schedules ALTER COLUMN day_of_week DROP NOT NULL;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'doctor_schedules' AND column_name = 'effective_from'
+    ) THEN
+        ALTER TABLE doctor_schedules ALTER COLUMN effective_from DROP NOT NULL;
+    END IF;
+END $$;
+
 -- 1. Khoa điều trị
 INSERT INTO departments (name, description)
 SELECT v.name, v.description

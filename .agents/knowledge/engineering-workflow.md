@@ -19,3 +19,10 @@
 6. **PR & Knowledge Update (GitHub):**
    - Open PR with sections: **Summary**, **Domain & DB Changes**, **BLL & UI Changes**, **Verification**.
    - Record any new business rule, edge case, or UI lesson into `.agents/knowledge/` (Continuous Learning Loop).
+
+## PostgreSQL checks for queue and booking changes
+
+- Keep migration IDs already recorded in `__EFMigrationsHistory`. Check both upgrade paths on a restored database and run `dotnet ef migrations has-pending-model-changes` against the merged model.
+- A skipped visit still occupies its slot. Keep `ActiveBookingStatusIds` and the partial unique index `uq_patient_slot_active` aligned. Verify that both the doctor queue and display board show the missed call, then reinsert it once into B with the original ticket number.
+- With Npgsql retries enabled, run explicit transactions inside `CreateExecutionStrategy().ExecuteAsync(...)`. Select `xmin` explicitly when locking configuration rows via raw SQL. Exercise an actual configuration change and reload the value on PostgreSQL.
+- A database built solely from the first 12 migrations lacks 24 model columns across `scheduling_periods`, `doctor_schedules`, `schedule_exceptions`, `duty_shifts` and `clinic_rooms`. Compare the deployed schema with `dotnet ef dbcontext script` before using a fresh database.

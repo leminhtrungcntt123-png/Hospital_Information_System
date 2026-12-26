@@ -121,14 +121,9 @@ public sealed class VitalSignsPage : UserControl
         _chkIncludeRecorded.CheckedChanged += async (_, _) => await RefreshAsync();
 
         _btnReload.Text = "Làm mới";
-        _btnReload.Size = new Size(96, 32);
-        _btnReload.FlatStyle = FlatStyle.Flat;
-        _btnReload.BackColor = Theme.Surface;
-        _btnReload.ForeColor = Theme.Navy;
-        _btnReload.FlatAppearance.BorderColor = Theme.LineDark;
-        _btnReload.Cursor = Cursors.Hand;
+        UiHelper.ApplyButtonStyle(_btnReload, ClassicButtonVariant.Default, AppIcons.Act_Refresh, 32, 110);
         _btnReload.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        _btnReload.Location = new Point(header.Width - 100, 6);
+        _btnReload.Location = new Point(header.Width - _btnReload.Width - 6, 6);
         _btnReload.Click += async (_, _) => await RefreshAsync();
 
         header.Controls.AddRange([title, _chkIncludeRecorded, _btnReload]);
@@ -208,15 +203,9 @@ public sealed class VitalSignsPage : UserControl
         AddField(formLayout, 6, 1, "SpO2 (%)", _txtSpo2, "50 – 100");
 
         _btnSave.Text = "Lưu chỉ số sinh hiệu";
-        _btnSave.Height = 38;
+        UiHelper.ApplyButtonStyle(_btnSave, ClassicButtonVariant.Primary, AppIcons.Act_Save, 38, 190);
         _btnSave.Dock = DockStyle.Top;
         _btnSave.Margin = new Padding(0, 14, 0, 0);
-        _btnSave.FlatStyle = FlatStyle.Flat;
-        _btnSave.FlatAppearance.BorderSize = 0;
-        _btnSave.BackColor = Theme.Blue;
-        _btnSave.ForeColor = Color.White;
-        _btnSave.Font = new Font("Segoe UI Semibold", 10F);
-        _btnSave.Cursor = Cursors.Hand;
         _btnSave.Enabled = false;
         _btnSave.Click += async (_, _) => await SaveAsync();
 

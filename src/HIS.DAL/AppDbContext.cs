@@ -87,6 +87,8 @@ public class AppDbContext : DbContext
     public virtual DbSet<InpatientAdmission> InpatientAdmissions => Set<InpatientAdmission>();
     public virtual DbSet<InpatientRecord> InpatientRecords => Set<InpatientRecord>();
     public virtual DbSet<InpatientVitalSign> InpatientVitalSigns => Set<InpatientVitalSign>();
+    public virtual DbSet<SystemConfiguration> SystemConfigurations => Set<SystemConfiguration>();
+    public virtual DbSet<SystemConfigurationHistory> SystemConfigurationHistories => Set<SystemConfigurationHistory>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

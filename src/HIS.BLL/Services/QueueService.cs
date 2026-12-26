@@ -1,5 +1,6 @@
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.DAL;
 using HIS.Domain;
@@ -16,18 +17,31 @@ public class QueueService : IQueueService
     private readonly TimeProvider _timeProvider;
     private readonly QueueDispatchPolicy _policy;
     private readonly IOptions<BookingOptions> _options;
+    private readonly ISystemConfigurationService? _configService;
+
+    public QueueService(AppDbContext context, TimeProvider timeProvider, ISystemConfigurationService? configService = null)
+        : this(context, timeProvider, new QueueDispatchPolicy(timeProvider),
+            Microsoft.Extensions.Options.Options.Create(new BookingOptions()), configService) { }
+
+    public QueueService(AppDbContext context, TimeProvider timeProvider, QueueDispatchPolicy policy, IOptions<BookingOptions> options)
+        : this(context, timeProvider, policy, options, null) { }
 
     public QueueService(
         AppDbContext context,
         TimeProvider timeProvider,
         QueueDispatchPolicy policy,
-        IOptions<BookingOptions> options)
+        IOptions<BookingOptions> options,
+        ISystemConfigurationService? configService)
     {
         _context = context;
         _timeProvider = timeProvider;
         _policy = policy;
         _options = options;
+        _configService = configService;
     }
+
+    private Task<BookingOptions> GetBookingOptionsAsync(CancellationToken ct) =>
+        _configService?.GetBookingOptionsAsync(ct) ?? Task.FromResult(_options.Value);
 
     private DateTime LocalNow => DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Unspecified);
 
@@ -137,7 +151,7 @@ public class QueueService : IQueueService
             }
 
             var candidates = appointments.Select(ToCandidate).ToList();
-            var selection = _policy.SelectNextAt(candidates, dispatchState, _options.Value, callNow);
+            var selection = _policy.SelectNextAt(candidates, dispatchState, await GetBookingOptionsAsync(ct), callNow);
 
             if (selection.Selected == null)
             {
@@ -292,67 +306,47 @@ public class QueueService : IQueueService
         });
     }
 
-    public async Task<Result> SkipPatientAsync(int appointmentId, int doctorAccountId, CancellationToken ct = default)
-    {
-        var actorDeptId = await ResolveStaffDepartmentIdAsync(doctorAccountId, ct);
-        if (actorDeptId == -1)
-        {
-            return Result.Failure("Forbidden", "Tài khoản không có quyền thao tác hàng đợi.");
-        }
+    // Accept rows written before status 11 existed, as well as rows from the single-queue workflow.
+    internal static bool IsSkipped(Appointment app) =>
+        app.StatusId == (int)AppointmentStatusId.Skipped ||
+        (app.StatusId == (int)AppointmentStatusId.ReadyForDoctor && app.QueueStage == QueueStage.Skipped && !app.IsReinserted);
 
+    public Task<Result> SkipPatientAsync(int appointmentId, int doctorAccountId, CancellationToken ct = default) =>
+        SkipAsync(appointmentId, doctorAccountId, ct: ct);
+
+    public async Task<Result> ReinsertSkippedPatientAsync(int appointmentId, int actorAccountId, CancellationToken ct = default) =>
+        await RequeueSkippedAsync(appointmentId, actorAccountId, ct);
+
+    public async Task<Result> SkipAsync(int appointmentId, int actorAccountId, string? reason = null, CancellationToken ct = default)
+    {
+        if (appointmentId <= 0 || actorAccountId <= 0)
+            return Result.Failure("VALIDATION", "Thông tin lượt khám hoặc nhân viên không hợp lệ.");
+
+        var actorDeptId = await ResolveStaffDepartmentIdAsync(actorAccountId, ct);
+        if (actorDeptId == -1)
+            return Result.Failure("Forbidden", "Tài khoản không có quyền thao tác hàng đợi.");
+
+        int waitMinutes = _configService == null ? 0 : await _configService.GetIntAsync("QUEUE_SKIP_WAIT_MINUTES", 0, ct);
         return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
             _context.ChangeTracker.Clear();
             await using var tx = await _context.Database.BeginTransactionAsync(ct);
-
-            if (_context.Database.IsNpgsql())
-            {
-                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({appointmentId})", ct);
-            }
-
-            var app = await _context.Appointments
-                .Include(a => a.MedicalRecord)
-                .Include(a => a.Slot)
-                .FirstOrDefaultAsync(a => a.Id == appointmentId, ct);
-
+            var app = await LoadQueueAppointmentForUpdateAsync(appointmentId, ct);
             if (app == null)
-            {
                 return Result.Failure("NotFound", "Không tìm thấy lượt khám.");
-            }
-
             if (actorDeptId.HasValue && app.DepartmentId.HasValue && app.DepartmentId != actorDeptId)
-            {
                 return Result.Failure("Forbidden", "Lượt khám thuộc khoa khác.");
-            }
 
             var now = LocalNow;
-            if (app.StatusId == (int)AppointmentStatusId.InProgress)
-            {
-                if (app.MedicalRecord != null)
-                {
-                    return Result.Failure("HAS_RECORD", "Ca khám đã lập bệnh án, không thể bỏ qua lượt (Skip).");
-                }
+            var previous = (AppointmentStatusId)app.StatusId;
+            if (IsSkipped(app) || !AppointmentStateMachine.CanTransition(previous, AppointmentStatusId.Skipped))
+                return Result.Failure("InvalidState", "Không thể bỏ qua lượt khám ở trạng thái hiện tại.");
+            if (app.MedicalRecord != null)
+                return Result.Failure("HAS_RECORD", "Ca khám đã lập bệnh án, không thể bỏ qua lượt.");
+            if (waitMinutes > 0 && (!app.CalledAt.HasValue || (now - app.CalledAt.Value).TotalMinutes < waitMinutes))
+                return Result.Failure("WAIT_REQUIRED", $"Cần chờ tối thiểu {waitMinutes} phút sau khi gọi số mới được phép bỏ qua lượt.");
 
-                if (!AppointmentStateMachine.CanTransition(AppointmentStatusId.InProgress, AppointmentStatusId.ReadyForDoctor))
-                {
-                    return Result.Failure("InvalidTransition", "Không thể đưa lượt khám quay lại hàng chờ.");
-                }
-
-                app.StatusId = (int)AppointmentStatusId.ReadyForDoctor;
-                _context.AppointmentStatusHistories.Add(new AppointmentStatusHistory
-                {
-                    AppointmentId = app.Id,
-                    OldStatusId = (int)AppointmentStatusId.InProgress,
-                    NewStatusId = (int)AppointmentStatusId.ReadyForDoctor,
-                    PerformedBy = doctorAccountId,
-                    ChangedAt = now
-                });
-            }
-            else if (app.StatusId != (int)AppointmentStatusId.ReadyForDoctor)
-            {
-                return Result.Failure("InvalidState", "Chỉ có thể bỏ qua lượt cho ca đang gọi hoặc đang chờ bác sĩ.");
-            }
-
+            RecordQueueTransition(app, AppointmentStatusId.Skipped, actorAccountId, now);
             app.QueueStage = QueueStage.Skipped;
             app.SkipCount++;
             app.SkippedAt = now;
@@ -364,16 +358,9 @@ public class QueueService : IQueueService
             {
                 var date = DateOnly.FromDateTime(app.Slot?.StartTime ?? app.CheckedInAt ?? app.CreatedAt);
                 var shift = ResolveAppointmentShift(app);
-                if (_context.Database.IsNpgsql())
-                {
-                    var lockKey = BuildRoomShiftLockKey(date, app.RoomId.Value, shift);
-                    await _context.Database.ExecuteSqlInterpolatedAsync(
-                        $"SELECT pg_advisory_xact_lock({RoomQueueLockNamespace}, {lockKey})", ct);
-                }
-
                 var roomState = await _context.RoomQueueStates
                     .FirstOrDefaultAsync(r => r.QueueDate == date && r.RoomId == app.RoomId.Value && r.Shift == shift, ct);
-                if (roomState != null && roomState.CurrentAppointmentId == app.Id)
+                if (roomState?.CurrentAppointmentId == app.Id)
                 {
                     roomState.CurrentAppointmentId = null;
                     roomState.RecallCount = 0;
@@ -383,9 +370,13 @@ public class QueueService : IQueueService
 
             _context.AccessLogs.Add(new AccessLog
             {
-                AccountId = doctorAccountId,
+                AccountId = actorAccountId,
                 PatientId = app.PatientId,
                 Action = "SKIP_QUEUE_PATIENT",
+                EntityName = nameof(Appointment),
+                EntityId = app.Id,
+                IsSuccess = true,
+                Details = $"Số {app.QueueNumber}: {previous} -> Skipped | Lý do: {(string.IsNullOrWhiteSpace(reason) ? "Vắng mặt khi gọi số" : reason.Trim())}",
                 OccurredAt = now
             });
 
@@ -395,59 +386,43 @@ public class QueueService : IQueueService
         });
     }
 
-    public async Task<Result> ReinsertSkippedPatientAsync(int appointmentId, int actorAccountId, CancellationToken ct = default)
+    public async Task<Result<string>> RequeueSkippedAsync(int appointmentId, int actorAccountId, CancellationToken ct = default)
     {
+        if (appointmentId <= 0 || actorAccountId <= 0)
+            return Result.Failure<string>("VALIDATION", "Thông tin lượt khám hoặc nhân viên không hợp lệ.");
+
         var actorDeptId = await ResolveStaffDepartmentIdAsync(actorAccountId, ct);
         if (actorDeptId == -1)
-        {
-            return Result.Failure("Forbidden", "Tài khoản không có quyền chèn lại lượt gọi nhỡ.");
-        }
+            return Result.Failure<string>("Forbidden", "Tài khoản không có quyền chèn lại lượt gọi nhỡ.");
 
+        var options = await GetBookingOptionsAsync(ct);
         return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
             _context.ChangeTracker.Clear();
             await using var tx = await _context.Database.BeginTransactionAsync(ct);
-
-            var app = await _context.Appointments
-                .Include(a => a.Slot)
-                .FirstOrDefaultAsync(a => a.Id == appointmentId, ct);
-
+            var app = await LoadQueueAppointmentForUpdateAsync(appointmentId, ct);
             if (app == null)
-            {
-                return Result.Failure("NotFound", "Không tìm thấy lượt khám.");
-            }
-
+                return Result.Failure<string>("NotFound", "Không tìm thấy lượt khám.");
             if (actorDeptId.HasValue && app.DepartmentId.HasValue && app.DepartmentId != actorDeptId)
-            {
-                return Result.Failure("Forbidden", "Lượt khám thuộc khoa khác.");
-            }
-
-            if (app.StatusId != (int)AppointmentStatusId.ReadyForDoctor || app.QueueStage != QueueStage.Skipped)
-            {
-                return Result.Failure("InvalidState", "Chỉ có thể chèn lại ca đang nằm trong danh sách Gọi nhỡ (Skipped).");
-            }
+                return Result.Failure<string>("Forbidden", "Lượt khám thuộc khoa khác.");
+            if (!IsSkipped(app))
+                return Result.Failure<string>("CONCURRENCY", "Lượt khám không còn trong danh sách gọi nhỡ.");
+            if (app.RoomId is not > 0 || string.IsNullOrWhiteSpace(app.QueueNumber))
+                return Result.Failure<string>("INVALID_STATE", "Lượt khám chưa có phòng hoặc số thứ tự.");
 
             var now = LocalNow;
-            var date = DateOnly.FromDateTime(now);
-            var shift = ResolveShift(now);
-            int totalCalls = 0;
+            var date = DateOnly.FromDateTime(app.Slot?.StartTime ?? app.CheckedInAt ?? app.CreatedAt);
+            var shift = ResolveAppointmentShift(app);
+            var roomState = await GetOrCreateRoomStateAsync(date, app.RoomId.Value, shift, now, ct);
 
-            if (app.RoomId.HasValue)
-            {
-                if (_context.Database.IsNpgsql())
-                {
-                    var lockKey = BuildRoomShiftLockKey(date, app.RoomId.Value, shift);
-                    await _context.Database.ExecuteSqlInterpolatedAsync(
-                        $"SELECT pg_advisory_xact_lock({RoomQueueLockNamespace}, {lockKey})", ct);
-                }
-
-                var roomState = await GetOrCreateRoomStateAsync(date, app.RoomId.Value, shift, now, ct);
-                totalCalls = roomState.TotalCallsCount;
-            }
-
+            // A patient skipped before triage must still be able to have vital signs recorded.
+            var next = app.VitalSigns == null && app.PriorityLevel < 3
+                ? AppointmentStatusId.CheckedIn : AppointmentStatusId.ReadyForDoctor;
+            RecordQueueTransition(app, next, actorAccountId, now);
+            app.CalledAt = null;
             app.QueueStage = QueueStage.WaitingNewExam;
             app.IsReinserted = true;
-            app.ReinsertAtCallSeq = totalCalls + Math.Max(0, _options.Value.ReinsertAfterTurns);
+            app.ReinsertAtCallSeq = roomState.TotalCallsCount + Math.Max(0, options.ReinsertAfterTurns);
             app.ReadyAt = now;
             app.UpdatedAt = now;
 
@@ -456,13 +431,57 @@ public class QueueService : IQueueService
                 AccountId = actorAccountId,
                 PatientId = app.PatientId,
                 Action = "REINSERT_QUEUE_PATIENT",
+                EntityName = nameof(Appointment),
+                EntityId = app.Id,
+                IsSuccess = true,
+                Details = $"Số {app.QueueNumber}: Skipped -> {next}",
                 OccurredAt = now
             });
 
             await _context.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
-            return Result.Success();
+            return Result.Success(app.QueueNumber);
         });
+    }
+
+    private void RecordQueueTransition(Appointment app, AppointmentStatusId next, int actorAccountId, DateTime now)
+    {
+        if (app.StatusId == (int)next) return;
+        _context.AppointmentStatusHistories.Add(new AppointmentStatusHistory
+        {
+            AppointmentId = app.Id,
+            OldStatusId = app.StatusId,
+            NewStatusId = (int)next,
+            PerformedBy = actorAccountId,
+            ChangedAt = now
+        });
+        app.StatusId = (int)next;
+    }
+
+    private async Task<Appointment?> LoadQueueAppointmentForUpdateAsync(int appointmentId, CancellationToken ct)
+    {
+        if (_context.Database.IsNpgsql())
+        {
+            // Match CallNextPatientDetailAsync: lock the room before locking the appointment.
+            var location = await _context.Appointments.AsNoTracking()
+                .Where(a => a.Id == appointmentId)
+                .Select(a => new { a.RoomId, Start = a.Slot != null ? a.Slot.StartTime : a.CheckedInAt ?? a.CreatedAt })
+                .SingleOrDefaultAsync(ct);
+            if (location?.RoomId is int roomId)
+            {
+                var key = BuildRoomShiftLockKey(DateOnly.FromDateTime(location.Start), roomId, ResolveShift(location.Start));
+                await _context.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT pg_advisory_xact_lock({RoomQueueLockNamespace}, {key})", ct);
+            }
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({appointmentId})", ct);
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT id FROM appointments WHERE id = {appointmentId} FOR UPDATE", ct);
+        }
+
+        return await _context.Appointments
+            .Include(a => a.MedicalRecord)
+            .Include(a => a.VitalSigns)
+            .Include(a => a.Slot)
+            .FirstOrDefaultAsync(a => a.Id == appointmentId, ct);
     }
 
     public async Task<Result> MarkReadyForResultReviewAsync(int appointmentId, int actorAccountId, CancellationToken ct = default)
@@ -577,6 +596,7 @@ public class QueueService : IQueueService
             .Where(a => a.RoomId == roomId)
             .Where(a => (a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && (a.VitalSigns != null || a.PriorityLevel >= 3))
                      || (a.StatusId == (int)AppointmentStatusId.CheckedIn && a.PriorityLevel >= 3)
+                     || a.StatusId == (int)AppointmentStatusId.Skipped
                      || a.StatusId == (int)AppointmentStatusId.InProgress)
             .Where(a => (a.Slot != null && a.Slot.StartTime >= dayStart && a.Slot.StartTime < dayEnd)
                      || (a.Slot == null && a.CreatedAt >= dayStart && a.CreatedAt < dayEnd))
@@ -615,7 +635,8 @@ public class QueueService : IQueueService
 
         var appMap = waitingApps.ToDictionary(a => a.Id);
         var candidates = waitingApps.Select(ToCandidate).ToList();
-        var simulated = _policy.SimulateOrderAt(candidates, QueueDispatchState.FromEntity(roomState), _options.Value, now);
+        var opts = await GetBookingOptionsAsync(ct);
+        var simulated = _policy.SimulateOrderAt(candidates, QueueDispatchState.FromEntity(roomState), opts, now);
 
         var branchA = new List<QueueBoardItemDto>();
         var branchB = new List<QueueBoardItemDto>();
@@ -657,7 +678,7 @@ public class QueueService : IQueueService
         }
 
         var skippedItems = shiftAppointments
-            .Where(a => a.StatusId == (int)AppointmentStatusId.ReadyForDoctor && a.QueueStage == QueueStage.Skipped && !a.IsReinserted)
+            .Where(IsSkipped)
             .OrderBy(a => a.SkippedAt ?? a.UpdatedAt)
             .Select((app, idx) => new QueueBoardItemDto(
                 idx + 1,
@@ -670,7 +691,7 @@ public class QueueService : IQueueService
                 app.IsReinserted,
                 app.PriorityLevel,
                 app.PriorityReason,
-                app.QueueStage,
+                QueueStage.Skipped,
                 app.Slot?.StartTime,
                 Math.Max(0, (int)Math.Floor((now - (app.SkippedAt ?? app.UpdatedAt)).TotalMinutes)),
                 false,
@@ -683,7 +704,6 @@ public class QueueService : IQueueService
             ?? shiftAppointments.Select(a => a.Doctor?.FullName).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n))
             ?? "Bác sĩ phụ trách phòng";
 
-        var opts = _options.Value;
         var ruleSummary =
             $"QUY TẮC: Cấp cứu -> Ưu tiên Luật KBCB 2023 (Trẻ <6T, ≥75T, Thai phụ, Khuyết tật, Người có công) -> {opts.InterleaveA} Đặt trước (A) : {opts.InterleaveB} Trực tiếp (B) -> Chờ ≥{opts.AgingThresholdMinutes}p -> {opts.NewExamPerResultReview} Khám mới : 1 Đọc KQ CLS";
 

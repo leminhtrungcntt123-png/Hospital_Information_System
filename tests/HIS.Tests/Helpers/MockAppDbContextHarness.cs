@@ -15,6 +15,8 @@ namespace HIS.Tests.Helpers;
 /// </summary>
 internal sealed class MockAppDbContextHarness
 {
+    public List<Account> Accounts { get; } = [];
+    public List<AccessLog> AccessLogs { get; } = [];
     public List<Doctor> Doctors { get; } = [];
     public List<DepartmentHead> DepartmentHeads { get; } = [];
     public List<ClinicRoom> ClinicRooms { get; } = [];
@@ -45,6 +47,8 @@ internal sealed class MockAppDbContextHarness
             .ReturnsAsync(Mock.Of<IDbContextTransaction>());
         ContextMock.SetupGet(c => c.Database).Returns(dbFacadeMock.Object);
 
+        ContextMock.Setup(c => c.Accounts).Returns(CreateMockDbSet(Accounts).Object);
+        ContextMock.Setup(c => c.AccessLogs).Returns(CreateMockDbSet(AccessLogs).Object);
         ContextMock.Setup(c => c.Doctors).Returns(CreateMockDbSet(Doctors).Object);
         ContextMock.Setup(c => c.DepartmentHeads).Returns(CreateMockDbSet(DepartmentHeads).Object);
         ContextMock.Setup(c => c.ClinicRooms).Returns(CreateMockDbSet(ClinicRooms).Object);

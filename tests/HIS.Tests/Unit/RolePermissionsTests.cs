@@ -45,9 +45,7 @@ public class RolePermissionsTests
         Assert.False(RolePermissions.IsCashierAccount("NURSE", "ketoan"));
 
         var cashierPerms = RolePermissions.For("CASHIER", "ketoan");
-        Assert.Contains(RolePermissions.Cashier, cashierPerms);
-        Assert.DoesNotContain(RolePermissions.Nurse, cashierPerms);
-        Assert.DoesNotContain(RolePermissions.Reception, cashierPerms);
+        Assert.Equal(RolePermissions.Cashier, Assert.Single(cashierPerms));
         Assert.True(RolePermissions.IsCashierAccount("CASHIER", "ketoan"));
         Assert.True(RolePermissions.IsCashierAccount("CASHIER", "thungan_moi"));
         Assert.Equal("Thu ngân / Kế toán", RolePermissions.GetRoleDisplayName("CASHIER", "thungan_moi"));

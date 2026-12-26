@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.DAL;
 using HIS.Domain;
@@ -16,7 +17,8 @@ public sealed class ReceptionService(
     AppDbContext db,
     TimeProvider clock,
     IOptions<BookingOptions> options,
-    ISlotGenerationService slotGenerationService) : IReceptionService
+    ISlotGenerationService slotGenerationService,
+    ISystemConfigurationService? configService = null) : IReceptionService
 {
     private DateTime Now => DateTime.SpecifyKind(clock.GetLocalNow().DateTime, DateTimeKind.Unspecified);
 
@@ -69,7 +71,8 @@ public sealed class ReceptionService(
         }
         else
         {
-            visits = visits.Where(a => a.StatusId >= 1 && a.StatusId <= 6);
+            visits = visits.Where(a => AppointmentStateMachine.ActiveBookingStatusIds.Contains(a.StatusId)
+                || a.StatusId == (int)AppointmentStatusId.Completed);
         }
 
         var rows = await visits
@@ -178,7 +181,8 @@ public sealed class ReceptionService(
                     && a.DepartmentId == nurse.DepartmentId, ct);
             Require(a != null, "Không tìm thấy lịch trong khoa phụ trách.");
 
-            if (a!.StatusId is >= 3 and <= 6
+            var booking = configService == null ? options.Value : await configService.GetBookingOptionsAsync(ct);
+            if ((a!.StatusId is >= 3 and <= 6 || a.StatusId == (int)AppointmentStatusId.Skipped)
                     && a.CheckedInAt != null
                     && a.QueueNumber != null)
             {
@@ -190,7 +194,7 @@ public sealed class ReceptionService(
                     a.PriorityLevel,
                     a.PriorityReason,
                     a.IsLateArrival
-                        ? $"Khách trễ quá {options.Value.LateGraceMinutes} phút — đã tự động xếp vào luồng B."
+                        ? $"Khách trễ quá {booking.LateGraceMinutes} phút — đã tự động xếp vào luồng B."
                         : null);
             }
 
@@ -213,9 +217,10 @@ public sealed class ReceptionService(
                     && s.Status == DoctorScheduleStatus.Approved
                     && s.Shift == (a.Slot.StartTime.Hour < 12 ? ExamShift.Morning : ExamShift.Afternoon))
                 .FirstOrDefaultAsync(ct);
+            var checkInEarlyMinutes = booking.CheckInEarlyMinutes;
             Require(
                 schedule != null
-                    && CanCheckIn(Now, a.Slot.StartTime, Today.ToDateTime(schedule.EndTime), options.Value.CheckInEarlyMinutes),
+                    && CanCheckIn(Now, a.Slot.StartTime, Today.ToDateTime(schedule.EndTime), checkInEarlyMinutes),
                 "Chỉ tiếp nhận lịch khám thuộc ngày hôm nay và bác sĩ có lịch trực hợp lệ.");
             Require(
                 !await db.ScheduleExceptions
@@ -243,7 +248,7 @@ public sealed class ReceptionService(
             }
 
             var (queueNumber, queueSeq) = await IssueNumberAsync(a.RoomId!.Value, schedule!.Shift, BookingChannel.Web, ct);
-            bool isLate = Now > a.Slot.StartTime.AddMinutes(options.Value.LateGraceMinutes);
+            bool isLate = Now > a.Slot.StartTime.AddMinutes(booking.LateGraceMinutes);
 
             if (priorityLevel.HasValue)
             {
@@ -279,7 +284,7 @@ public sealed class ReceptionService(
             Audit(staffAccountId, a.PatientId, isLate ? "CHECK_IN_WEB_LATE" : "CHECK_IN_WEB");
 
             string? warning = isLate
-                ? $"Khách trễ quá {options.Value.LateGraceMinutes} phút so với giờ hẹn ({a.Slot.StartTime:HH:mm}) — đã tự động xếp vào luồng B."
+                ? $"Khách trễ quá {booking.LateGraceMinutes} phút so với giờ hẹn ({a.Slot.StartTime:HH:mm}) — đã tự động xếp vào luồng B."
                 : null;
 
             return new CheckInResultDto(queueNumber, queueSeq, isLate, a.PriorityLevel, a.PriorityReason, warning);
@@ -391,8 +396,7 @@ public sealed class ReceptionService(
                     a => a.PatientId == patient.Id
                         && a.DepartmentId == nurse.DepartmentId
                         && !a.AppointmentCode.StartsWith("DEP-")
-                        && a.StatusId >= 1
-                        && a.StatusId <= 5
+                        && AppointmentStateMachine.ActiveBookingStatusIds.Contains(a.StatusId)
                         && ((a.Slot != null
                                 && a.Slot.StartTime >= dayStart
                                 && a.Slot.StartTime < dayEnd)

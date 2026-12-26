@@ -1,5 +1,6 @@
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.DAL;
 using HIS.Domain;
@@ -13,15 +14,18 @@ public class SlotGenerationService : ISlotGenerationService
     private readonly AppDbContext _context;
     private readonly TimeProvider _timeProvider;
     private readonly IOptions<BookingOptions> _bookingOptions;
+    private readonly ISystemConfigurationService? _configService;
 
     public SlotGenerationService(
         AppDbContext context,
         TimeProvider timeProvider,
-        IOptions<BookingOptions> bookingOptions)
+        IOptions<BookingOptions>? bookingOptions = null,
+        ISystemConfigurationService? configService = null)
     {
         _context = context;
         _timeProvider = timeProvider;
-        _bookingOptions = bookingOptions;
+        _bookingOptions = bookingOptions ?? Microsoft.Extensions.Options.Options.Create(new BookingOptions());
+        _configService = configService;
     }
 
     public async Task<Result<SlotGenerationResultDto>> GenerateSlotsAsync(
@@ -33,6 +37,17 @@ public class SlotGenerationService : ISlotGenerationService
         if (endDate < startDate)
         {
             return Result.Failure<SlotGenerationResultDto>("INVALID_DATE_RANGE", "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.");
+        }
+
+        var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+        if (endDate < today)
+        {
+            return Result.Failure<SlotGenerationResultDto>("PAST_DATE", "Không thể sinh slot cho khoảng ngày trong quá khứ.");
+        }
+
+        if (startDate < today)
+        {
+            startDate = today;
         }
 
         var query = _context.DoctorSchedules
@@ -76,6 +91,7 @@ public class SlotGenerationService : ISlotGenerationService
         int existingCount = 0;
         int exceptionSkippedCount = 0;
 
+        var booking = _configService == null ? _bookingOptions.Value : await _configService.GetBookingOptionsAsync(ct);
         foreach (var s in schedules)
         {
             bool isSkipped = approvedExceptions.Any(e => e.DoctorId == s.DoctorId
@@ -106,7 +122,7 @@ public class SlotGenerationService : ISlotGenerationService
                         RoomId = s.RoomId!.Value,
                         StartTime = cur,
                         EndTime = cur.AddMinutes(duration),
-                        Capacity = Math.Max(1, _bookingOptions.Value.DefaultSlotCapacity),
+                        Capacity = Math.Max(1, booking.DefaultSlotCapacity),
                         BookedCount = 0,
                         Status = SlotStatus.Available,
                         Version = 0

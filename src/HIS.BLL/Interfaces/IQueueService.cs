@@ -19,4 +19,6 @@ public interface IQueueService
     Task<Result> MarkReadyForResultReviewAsync(int appointmentId, int actorAccountId, CancellationToken ct = default);
     Task<Result<QueueBoardDto>> GetQueueBoardAsync(int roomId, DateOnly? date = null, ExamShift? shift = null, bool codeOnlyPrivacy = false, CancellationToken ct = default);
     Task<IReadOnlyList<QueueRoomOptionDto>> GetActiveQueueRoomsAsync(int? departmentId = null, CancellationToken ct = default);
+    Task<Result> SkipAsync(int appointmentId, int actorAccountId, string? reason = null, CancellationToken ct = default);
+    Task<Result<string>> RequeueSkippedAsync(int appointmentId, int actorAccountId, CancellationToken ct = default);
 }

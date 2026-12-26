@@ -4,6 +4,7 @@ using HIS.BLL.DTOs;
 using HIS.BLL.Interfaces;
 using HIS.BLL.Services;
 using HIS.Domain;
+using HIS.WinForms.Pages.AdminClassic;
 
 namespace HIS.WinForms.Pages;
 
@@ -27,6 +28,7 @@ public sealed class InpatientBedMapPage : UserControl
     private ComboBox _cboStatus = null!;
     private DataGridView _gridBeds = null!;
     private Button _btnOpenRecord = null!;
+    private Label _lblCount = null!;
     private Label _lblStatus = null!;
 
     private List<InpatientBedDto> _beds = [];
@@ -51,77 +53,20 @@ public sealed class InpatientBedMapPage : UserControl
 
     private void BuildLayout()
     {
-        var root = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 4,
-            Padding = new Padding(10),
-            BackColor = ThemeColors.ContentBackground
-        };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 98));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 110, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
+        btnRefresh.Click += async (_, _) => await LoadBedsAsync();
 
-        // 1. Header
-        var header = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(12, 8, 12, 8) };
-        header.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, header.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
+        _btnOpenRecord = ClassicPageShell.CreateClassicButton("Mở hồ sơ điều trị", 170, ClassicButtonVariant.Success, AppIcons.Act_View);
+        _btnOpenRecord.Enabled = false;
+        _btnOpenRecord.Click += (_, _) => OpenSelectedBedAdmission();
 
-        var lblTitle = new Label
-        {
-            Text = "Sơ đồ giường bệnh nội trú (Chỉ xem)",
-            Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
-            ForeColor = ThemeColors.DarkBlue,
-            AutoSize = true,
-            Location = new Point(12, 10)
-        };
-        _lblStatus = new Label
-        {
-            Text = "Chế độ tra cứu lâm sàng — Quản lý danh mục & đơn giá giường thuộc quyền Quản trị viên (Admin).",
-            Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
-            ForeColor = ThemeColors.MutedText,
-            AutoSize = true,
-            UseMnemonic = false,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right
-        };
-        header.Resize += (_, _) => _lblStatus.Location = new Point(header.ClientSize.Width - _lblStatus.Width - 14, 15);
-        header.Controls.AddRange([lblTitle, _lblStatus]);
-        root.Controls.Add(header, 0, 0);
-
-        // 2. 4 KPI Cards
-        var kpiPanel = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 4,
-            RowCount = 1,
-            Margin = new Padding(0, 8, 0, 8)
-        };
-        for (int i = 0; i < 4; i++) kpiPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-
-        kpiPanel.Controls.Add(CreateKpiCard("TỔNG GIƯỜNG HOẠT ĐỘNG", ThemeColors.PrimaryBlue, out _lblTotalBeds), 0, 0);
-        kpiPanel.Controls.Add(CreateKpiCard("ĐANG CÓ BỆNH NHÂN", ThemeColors.Danger, out _lblOccupiedBeds), 1, 0);
-        kpiPanel.Controls.Add(CreateKpiCard("GIƯỜNG TRỐNG SẴN SÀNG", ThemeColors.Success, out _lblAvailableBeds), 2, 0);
-        kpiPanel.Controls.Add(CreateKpiCard("CÔNG SUẤT SỬ DỤNG", ThemeColors.Warning, out _lblOccupancyRate), 3, 0);
-        root.Controls.Add(kpiPanel, 0, 1);
-
-        // 3. Filter & Action Bar
-        var filterBar = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.White,
-            Padding = new Padding(10, 9, 10, 8),
-            WrapContents = false
-        };
-        filterBar.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, filterBar.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
-
-        _cboDept = new ComboBox { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 3, 8, 0) };
+        _cboDept = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList, Font = UiHelper.BodyFont };
         _cboDept.SelectedIndexChanged += async (_, _) =>
         {
             if (!_suppressReload) await LoadBedsAsync();
         };
 
-        _cboStatus = new ComboBox { Width = 195, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 3, 10, 0) };
+        _cboStatus = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList, Font = UiHelper.BodyFont };
         _cboStatus.Items.AddRange(["Tất cả trạng thái", "Giường trống", "Đang có bệnh nhân", "Đang bảo trì"]);
         _cboStatus.SelectedIndex = 0;
         _cboStatus.SelectedIndexChanged += async (_, _) =>
@@ -129,62 +74,51 @@ public sealed class InpatientBedMapPage : UserControl
             if (!_suppressReload) await LoadBedsAsync();
         };
 
-        var btnRefresh = new Button
+        var kpiPanel = new TableLayoutPanel
         {
-            Text = "Làm mới",
-            Width = 100,
-            Height = 32,
-            Margin = new Padding(0, 1, 8, 0),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.White,
-            ForeColor = ThemeColors.DarkBlue,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            Cursor = Cursors.Hand
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            ColumnCount = 4,
+            RowCount = 1,
+            Padding = new Padding(12, 10, 12, 10),
+            Margin = new Padding(0),
+            BackColor = ThemeColors.PanelBackground
         };
-        btnRefresh.FlatAppearance.BorderColor = ThemeColors.GridBorder;
-        btnRefresh.Click += async (_, _) => await LoadBedsAsync();
+        for (int i = 0; i < 4; i++) kpiPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+        kpiPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        _btnOpenRecord = new Button
+        kpiPanel.Controls.Add(CreateKpiCard("Tổng giường hoạt động", AppIcons.Side_Rooms, ThemeColors.PrimaryBlue, out _lblTotalBeds), 0, 0);
+        kpiPanel.Controls.Add(CreateKpiCard("Đang có bệnh nhân", AppIcons.Kpi_Patients, ThemeColors.Danger, out _lblOccupiedBeds), 1, 0);
+        kpiPanel.Controls.Add(CreateKpiCard("Giường trống sẵn sàng", AppIcons.Status_Success, ThemeColors.Success, out _lblAvailableBeds), 2, 0);
+        kpiPanel.Controls.Add(CreateKpiCard("Công suất sử dụng", AppIcons.Nav_Reports, ThemeColors.Warning, out _lblOccupancyRate), 3, 0);
+
+        var shell = new ClassicPageShell(
+            "Sơ đồ giường bệnh nội trú (Chỉ xem)",
+            "Tra cứu công suất giường bệnh theo khoa — Quản lý danh mục & đơn giá giường thuộc quyền Admin.")
         {
-            Text = "Mở hồ sơ điều trị →",
-            Width = 185,
-            Height = 32,
-            Margin = new Padding(0, 1, 0, 0),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = ThemeColors.PrimaryBlue,
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            Cursor = Cursors.Hand,
-            Enabled = false
+            Dock = DockStyle.Fill
         };
-        _btnOpenRecord.FlatAppearance.BorderColor = ThemeColors.PrimaryBlue;
-        _btnOpenRecord.Click += (_, _) => OpenSelectedBedAdmission();
-
-        filterBar.Controls.AddRange(
-        [
-            new Label { Text = "Khoa:", AutoSize = true, Padding = new Padding(0, 6, 4, 0), Font = new Font("Segoe UI", 9f, FontStyle.Bold) },
+        shell.SetSectionTitles("Thao tác", "Bộ lọc giường bệnh", "Danh sách giường bệnh nội trú");
+        shell.ToolbarPanel.Controls.AddRange(new Control[] { btnRefresh, _btnOpenRecord });
+        shell.SetInlineEditor("Tổng quan công suất giường bệnh (Chỉ xem)", kpiPanel);
+        shell.FilterPanel.Controls.AddRange(new Control[]
+        {
+            ClassicPageShell.CreateFilterLabel("Khoa:"),
             _cboDept,
-            new Label { Text = "Trạng thái:", AutoSize = true, Padding = new Padding(12, 6, 4, 0), Font = new Font("Segoe UI", 9f, FontStyle.Bold) },
-            _cboStatus,
-            btnRefresh,
-            _btnOpenRecord
-        ]);
-        root.Controls.Add(filterBar, 0, 2);
+            ClassicPageShell.CreateFilterLabel("Trạng thái:"),
+            _cboStatus
+        });
 
-        // 4. Bed Grid (NO DailyRate column!)
-        var gridCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(8), Margin = new Padding(0, 8, 0, 0) };
-        gridCard.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, gridCard.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
-
-        _gridBeds = new DataGridView { Dock = DockStyle.Fill };
-        DataGridViewHelper.ConfigureGrid(_gridBeds);
+        _gridBeds = shell.Grid;
         _gridBeds.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
         _gridBeds.SelectionChanged += (_, _) => UpdateOpenButtonState();
         _gridBeds.CellDoubleClick += (_, _) => OpenSelectedBedAdmission();
 
-        gridCard.Controls.Add(_gridBeds);
-        root.Controls.Add(gridCard, 0, 3);
+        _lblCount = shell.RecordCountLabel;
+        _lblStatus = shell.ConnectionStatusLabel;
+        _lblStatus.Text = "Chế độ tra cứu lâm sàng — Quản lý danh mục & đơn giá giường thuộc quyền Admin.";
 
-        Controls.Add(root);
+        Controls.Add(shell);
     }
 
     private async Task InitializeAsync()
@@ -266,6 +200,7 @@ public sealed class InpatientBedMapPage : UserControl
             if (_gridBeds.Columns["Id"] is { } idCol) idCol.Visible = false;
             if (_gridBeds.Columns["CurrentAdmissionId"] is { } admCol) admCol.Visible = false;
 
+            _lblCount.Text = $"Tổng số: {_beds.Count} giường";
             UpdateOpenButtonState();
         }
         finally
@@ -297,41 +232,62 @@ public sealed class InpatientBedMapPage : UserControl
         }
     }
 
-    private static Panel CreateKpiCard(string title, Color accent, out Label valueLabel)
+    private static Panel CreateKpiCard(string title, Image? icon, Color accent, out Label valueLabel)
     {
         var card = new Panel
         {
             Dock = DockStyle.Fill,
-            BackColor = Color.White,
-            Margin = new Padding(0, 0, 8, 0),
+            Height = 76,
+            BackColor = ThemeColors.PanelBackground,
+            Margin = new Padding(4),
             Padding = new Padding(12, 8, 12, 8)
         };
-        card.Paint += (_, e) =>
+        ClassicThemeHelper.AttachPanelBorder(card, accent, 2);
+
+        var layout = new TableLayoutPanel
         {
-            ControlPaint.DrawBorder(e.Graphics, card.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
-            using var brush = new SolidBrush(accent);
-            e.Graphics.FillRectangle(brush, 0, 0, 5, card.Height);
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 2,
+            BackColor = Color.Transparent
         };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48F));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22F));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+        var pic = new PictureBox
+        {
+            Image = icon != null ? UiHelper.ResizeIcon(icon, 36) : null,
+            SizeMode = PictureBoxSizeMode.CenterImage,
+            Dock = DockStyle.Fill,
+            BackColor = Color.Transparent
+        };
+        layout.Controls.Add(pic, 0, 0);
+        layout.SetRowSpan(pic, 2);
 
         var lblTitle = new Label
         {
             Text = title,
-            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
             ForeColor = ThemeColors.MutedText,
-            Dock = DockStyle.Top,
-            Height = 20
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.BottomLeft,
+            UseMnemonic = false
         };
         valueLabel = new Label
         {
             Text = "0",
-            Font = new Font("Segoe UI", 16f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 16F, FontStyle.Bold),
             ForeColor = accent,
             Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft
+            TextAlign = ContentAlignment.TopLeft,
+            UseMnemonic = false
         };
 
-        card.Controls.Add(valueLabel);
-        card.Controls.Add(lblTitle);
+        layout.Controls.Add(lblTitle, 1, 0);
+        layout.Controls.Add(valueLabel, 1, 1);
+        card.Controls.Add(layout);
         return card;
     }
 

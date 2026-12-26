@@ -1,6 +1,7 @@
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
 using HIS.BLL.Options;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Services;
 using HIS.DAL;
 using HIS.Domain;
@@ -409,6 +410,88 @@ public class QueueDispatchPolicyTests
         Assert.True(result.IsSuccess);
         Assert.Equal(44, result.Value);
         Assert.NotEqual(calledDetail.QueueSequence, result.Value);
+    }
+
+    [Fact]
+    public async Task SkipAndRequeue_ShareWaitPolicy_HistoryAndBranchB_WithDoctorAndBoard()
+    {
+        var clock = new FakeTimeProvider(BaseTime);
+        var db = new MockAppDbContextHarness(clock);
+        var config = new Mock<ISystemConfigurationService>();
+        config.Setup(c => c.GetIntAsync("QUEUE_SKIP_WAIT_MINUTES", 0, default)).ReturnsAsync(3);
+        config.Setup(c => c.GetBookingOptionsAsync(default)).ReturnsAsync(new BookingOptions { ReinsertAfterTurns = 4 });
+        var queue = new QueueService(db.Context, clock, config.Object);
+        db.Accounts.Add(new Account { Id = 1, Role = new Role { Code = "ADMIN" } });
+        db.ClinicRooms.Add(new ClinicRoom { Id = 10, Department = new Department(), IsActive = true });
+        var app = new Appointment
+        {
+            Id = 11, RoomId = 10, DoctorId = 2, CreatedAt = BaseTime, CalledAt = BaseTime,
+            StatusId = (int)AppointmentStatusId.InProgress, QueueStage = QueueStage.InConsultation,
+            QueueNumber = "A002", QueueSequence = 2, BookingChannel = BookingChannel.Web,
+            Patient = new Patient { FullName = "Test", DateOfBirth = new DateOnly(1990, 1, 1) },
+            VitalSigns = new VitalSigns { AppointmentId = 11, RecordedAt = BaseTime }
+        };
+        db.Appointments.Add(app);
+        var state = new RoomQueueState
+        {
+            RoomId = 10, CurrentAppointmentId = 11, QueueDate = DateOnly.FromDateTime(BaseTime),
+            Shift = ExamShift.Morning, TotalCallsCount = 6, RecallCount = 1
+        };
+        db.RoomQueueStates.Add(state);
+
+        Assert.Equal("WAIT_REQUIRED", (await queue.SkipPatientAsync(11, 1)).Error.Code);
+        Assert.Empty(db.AppointmentStatusHistories);
+        clock.Advance(TimeSpan.FromMinutes(3));
+        Assert.True((await queue.SkipAsync(11, 1, "test reason")).IsSuccess);
+        Assert.Contains("test reason", Assert.Single(db.AccessLogs).Details);
+        Assert.Null(state.CurrentAppointmentId);
+        Assert.Equal(0, state.RecallCount);
+        Assert.Equal((int)AppointmentStatusId.Skipped, app.StatusId);
+        Assert.Equal(QueueStage.Skipped, app.QueueStage);
+        Assert.False((await queue.SkipPatientAsync(11, 1)).IsSuccess);
+        Assert.Equal(1, app.SkipCount);
+        var doctor = new DoctorService(db.Context, clock);
+        var rows = await doctor.GetQueuePatientsAsync(2, state.QueueDate, state.Shift);
+        Assert.Equal(QueueStage.Skipped, Assert.Single(rows).QueueStage);
+        var board = (await queue.GetQueueBoardAsync(10)).Value!;
+        Assert.Single(board.SkippedItems);
+        Assert.Empty(board.BranchAItems);
+
+        Assert.Equal("A002", (await queue.RequeueSkippedAsync(11, 1)).Value);
+        Assert.Equal((int)AppointmentStatusId.ReadyForDoctor, app.StatusId);
+        Assert.Equal(10, app.ReinsertAtCallSeq);
+        Assert.Null(app.CalledAt);
+        Assert.False((await queue.ReinsertSkippedPatientAsync(11, 1)).IsSuccess);
+        Assert.Equal(2, db.AppointmentStatusHistories.Count);
+        Assert.Equal(2, db.AccessLogs.Count);
+        board = (await queue.GetQueueBoardAsync(10)).Value!;
+        Assert.Empty(board.SkippedItems);
+        Assert.Single(board.BranchBItems);
+    }
+
+    [Theory]
+    [InlineData(AppointmentStatusId.CheckedIn, QueueStage.WaitingNewExam, 0, AppointmentStatusId.CheckedIn)]
+    [InlineData(AppointmentStatusId.ReadyForDoctor, QueueStage.Skipped, 3, AppointmentStatusId.ReadyForDoctor)]
+    [InlineData(AppointmentStatusId.Skipped, QueueStage.WaitingNewExam, 3, AppointmentStatusId.ReadyForDoctor)]
+    public async Task Reinsert_HandlesBothLegacyFormats_AndPreservesTriage(
+        AppointmentStatusId status, QueueStage stage, int priority, AppointmentStatusId expected)
+    {
+        var clock = new FakeTimeProvider(BaseTime);
+        var db = new MockAppDbContextHarness(clock);
+        var queue = new QueueService(db.Context, clock);
+        db.Accounts.Add(new Account { Id = 1, Role = new Role { Code = "ADMIN" } });
+        var app = new Appointment
+        {
+            Id = 11, RoomId = 10, CreatedAt = BaseTime, StatusId = (int)status, QueueStage = stage,
+            QueueNumber = "B001", PriorityLevel = priority
+        };
+        db.Appointments.Add(app);
+        if (status == AppointmentStatusId.CheckedIn)
+            Assert.True((await queue.SkipPatientAsync(11, 1)).IsSuccess);
+        Assert.True((await queue.ReinsertSkippedPatientAsync(11, 1)).IsSuccess);
+        Assert.Equal((int)expected, app.StatusId);
+        Assert.True(app.IsReinserted);
+        Assert.Equal(QueueStage.WaitingNewExam, app.QueueStage);
     }
 
     [Fact]

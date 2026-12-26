@@ -1,6 +1,7 @@
 using System.Text.Json;
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Security;
 using HIS.DAL;
 using HIS.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -45,7 +46,8 @@ public class CashierShiftService : ICashierShiftService
         if (log == null) return null;
 
         var username = await GetCashierUsernameAsync(cashierAccountId, ct);
-        return MapToDto(log, username);
+        var shift = MapToDto(log, username);
+        return shift with { ExpectedCash = await CalculateExpectedCashAsync(shift.CashierId, shift.OpenedAt, Now, shift.OpeningCash, ct) };
     }
 
     public async Task<Result<CashierShiftDto>> OpenShiftAsync(OpenShiftRequest request, CancellationToken ct = default)
@@ -69,6 +71,9 @@ public class CashierShiftService : ICashierShiftService
                     .Select(a => a.Id)
                     .FirstOrDefaultAsync(ct);
             }
+
+            if (!await CashierAccess.CanCollectAsync(_context, request.CashierAccountId, ct))
+                return CashierAccess.Denied<CashierShiftDto>();
 
             var hasOpen = await _context.AccessLogs
                 .AnyAsync(l => l.EntityName == ShiftEntityName && l.AccountId == request.CashierAccountId && l.Action == ActionOpen, ct);
@@ -113,6 +118,9 @@ public class CashierShiftService : ICashierShiftService
 
     public async Task<Result<CashierShiftDto>> CloseShiftAsync(CloseShiftRequest request, CancellationToken ct = default)
     {
+        if (!await CashierAccess.CanCollectAsync(_context, request.CashierAccountId, ct))
+            return CashierAccess.Denied<CashierShiftDto>();
+
         if (request.CountedCash < 0)
         {
             return Result.Failure<CashierShiftDto>("INVALID_COUNTED_CASH", "Số tiền kiểm đếm thực tế không được âm.");
@@ -157,21 +165,8 @@ public class CashierShiftService : ICashierShiftService
             var payload = DeserializePayload(log.Details);
             var closedAt = Now;
 
-            var payments = await _context.Payments
-                .Where(p => p.CashierId == log.AccountId
-                    && p.PaymentMethod == PaymentMethod.Cash
-                    && p.PaidAt >= log.OccurredAt
-                    && p.PaidAt <= closedAt)
-                .ToListAsync(ct);
-
-            decimal cashIn = payments
-                .Where(p => p.PaymentType == PaymentType.Payment || p.PaymentType == PaymentType.Deposit)
-                .Sum(p => p.Amount);
-            decimal cashOut = payments
-                .Where(p => p.PaymentType == PaymentType.Refund)
-                .Sum(p => p.Amount);
-
-            decimal expectedCash = payload.OpeningCash + cashIn - cashOut;
+            var expectedCash = await CalculateExpectedCashAsync(request.CashierAccountId,
+                log.OccurredAt, closedAt, payload.OpeningCash, ct);
 
             payload.ExpectedCash = expectedCash;
             payload.CountedCash = request.CountedCash;
@@ -234,6 +229,16 @@ public class CashierShiftService : ICashierShiftService
             string name = usernames.TryGetValue(cid, out var u) ? u : $"User #{cid}";
             return MapToDto(l, name);
         }).ToList();
+    }
+
+    private async Task<decimal> CalculateExpectedCashAsync(
+        int cashierId, DateTime openedAt, DateTime through, decimal openingCash, CancellationToken ct)
+    {
+        var netCash = await _context.Payments.AsNoTracking()
+            .Where(p => p.CashierId == cashierId && p.PaymentMethod == PaymentMethod.Cash &&
+                p.PaidAt >= openedAt && p.PaidAt <= through)
+            .SumAsync(p => p.PaymentType == PaymentType.Refund ? -p.Amount : p.Amount, ct);
+        return openingCash + netCash;
     }
 
     private async Task<string> GetCashierUsernameAsync(int cashierAccountId, CancellationToken ct)

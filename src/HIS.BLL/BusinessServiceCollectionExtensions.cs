@@ -14,6 +14,7 @@ public static class BusinessServiceCollectionExtensions
     {
         services.AddSingleton<TimeProvider, VietnamTimeProvider>();
         services.AddSingleton<QueueDispatchPolicy>();
+        services.AddMemoryCache();
 
         services.AddOptions<BookingOptions>()
             .Bind(configuration.GetSection(BookingOptions.SectionName))
@@ -55,6 +56,8 @@ public static class BusinessServiceCollectionExtensions
         services.AddScoped<INurseDashboardService, NurseDashboardService>();
         services.AddScoped<IHospitalCatalogService, HospitalCatalogService>();
         services.AddScoped<IInpatientService, InpatientService>();
+        services.AddScoped<ISystemConfigurationService, SystemConfigurationService>();
+        services.AddScoped<IOverdueMaintenanceService, OverdueMaintenanceService>();
 
         return services;
     }

@@ -1,187 +1,343 @@
-using System.Drawing;
 using System.Windows.Forms;
+using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
+using HIS.Domain;
+using HIS.WinForms.Controls;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
+/// <summary>
+/// Trang quản lý cấu hình nghiệp vụ tập trung (SystemConfigurations &amp; SystemConfigurationHistories).
+/// Hỗ trợ lọc theo Category, xem mô tả/đơn vị, chỉnh sửa key IsEditable = true kèm lý do và xem lịch sử.
+/// </summary>
 public sealed class BookingConfigPage : UserControl
 {
-    private readonly BookingOptions _defaults;
-    private Label _lblStatus = null!;
+    private readonly ISystemConfigurationService? _configService;
+    private readonly int _actorId;
+    private readonly BookingOptions _fallbackDefaults;
+    private readonly UiDbGate _dbGate = new();
+
+    private ClassicPageShell _shell = null!;
+    private ComboBox _cboCategory = null!;
+    private TextBox _txtSearch = null!;
+    private Label _lblSelectedKey = null!;
+    private Label _lblSelectedMeta = null!;
+    private TextBox _txtValue = null!;
+    private TextBox _txtReason = null!;
+    private Button _btnSave = null!;
+    private DataGridView _gridHistory = null!;
+
+    private IReadOnlyList<SystemConfigItemDto> _items = Array.Empty<SystemConfigItemDto>();
+    private SystemConfigItemDto? _selected;
+
+    private sealed record CategoryOption(ConfigCategory? Value, string Label);
+
+    public BookingConfigPage(
+        ISystemConfigurationService? configService,
+        int actorId,
+        BookingOptions? fallbackDefaults = null)
+    {
+        _configService = configService;
+        _actorId = actorId;
+        _fallbackDefaults = fallbackDefaults ?? new BookingOptions();
+
+        BuildLayout();
+        Load += async (_, _) => await _dbGate.RunAsync(LoadConfigsAsync);
+    }
 
     public BookingConfigPage(BookingOptions defaults)
+        : this(null, 0, defaults)
     {
-        _defaults = defaults;
-        BuildLayout();
     }
 
     private void BuildLayout()
     {
         Dock = DockStyle.Fill;
-        BackColor = ThemeColors.ContentBackground;
-        ForeColor = ThemeColors.Text;
-        Font = ClassicThemeHelper.BodyFont;
-        Padding = new Padding(0);
-        AutoScroll = false;
+        _shell = new ClassicPageShell(
+            "Cấu hình nghiệp vụ hệ thống",
+            "Quản lý tập trung tham số Đặt lịch, Thanh toán, Lịch trực, Hàng đợi và Hồ sơ khám trong PostgreSQL.");
 
-        var scrollHost = new Panel
+        _shell.ToolbarPanel.Visible = false;
+
+        _cboCategory = new ComboBox
+        {
+            Width = 150,
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Margin = new Padding(4),
+            Font = UiHelper.BodyFont,
+            DisplayMember = nameof(CategoryOption.Label),
+            ValueMember = nameof(CategoryOption.Value),
+            DataSource = new CategoryOption[]
+            {
+                new(null, "Tất cả nhóm"),
+                new(ConfigCategory.Booking, "Đặt lịch (Booking)"),
+                new(ConfigCategory.Billing, "Thanh toán (Billing)"),
+                new(ConfigCategory.Scheduling, "Lịch trực (Scheduling)"),
+                new(ConfigCategory.Queue, "Hàng đợi (Queue)"),
+                new(ConfigCategory.Medical, "Khám bệnh (Medical)")
+            }
+        };
+        _cboCategory.SelectedIndexChanged += (_, _) => BindFilteredGrid();
+
+        _txtSearch = new TextBox
+        {
+            Width = 200,
+            Margin = new Padding(4),
+            Font = UiHelper.BodyFont,
+            PlaceholderText = "Tìm mã hoặc mô tả..."
+        };
+        _txtSearch.TextChanged += (_, _) => BindFilteredGrid();
+
+        var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 105, ClassicButtonVariant.Primary, AppIcons.Act_Filter);
+        btnRefresh.Click += async (_, _) => await _dbGate.RunAsync(LoadConfigsAsync);
+
+        _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Nhóm:"));
+        _shell.FilterPanel.Controls.Add(_cboCategory);
+        _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Tìm:"));
+        _shell.FilterPanel.Controls.Add(_txtSearch);
+        _shell.FilterPanel.Controls.Add(btnRefresh);
+
+        var splitMain = new SplitContainer
         {
             Dock = DockStyle.Fill,
-            AutoScroll = true,
-            AutoScrollMargin = new Size(0, 16),
-            Padding = new Padding(16),
-            BackColor = ThemeColors.ContentBackground
+            Orientation = Orientation.Vertical
         };
-
-        var container = new TableLayoutPanel
+        splitMain.SizeChanged += (_, _) =>
         {
-            Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 2,
-            RowCount = 2,
-            BackColor = ThemeColors.ContentBackground
+            int min = splitMain.Panel1MinSize;
+            int max = splitMain.Width - splitMain.Panel2MinSize - splitMain.SplitterWidth;
+            if (max > min)
+                splitMain.SplitterDistance = Math.Clamp((int)(splitMain.Width * 0.57), min, max);
         };
-        container.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
-        container.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
-        container.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        container.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        // Card 1: Cấu hình Đặt lịch & Cổng Bệnh nhân (HIS-29)
-        var bookingCard = CreateSectionCard("Cấu hình Đặt lịch & Cổng Bệnh nhân (HIS-29)");
-        var tblBooking = CreateParamsTable();
-        AddValueRow(tblBooking, 0, "Thời gian giữ slot tạm (HoldMinutes):", $"{_defaults.HoldMinutes} phút");
-        AddValueRow(tblBooking, 1, "Số ngày sinh slot trước:", $"{_defaults.SlotGenerationDaysAhead} ngày");
-        AddValueRow(tblBooking, 2, "Công suất mặc định mỗi khung 30 phút:", $"{_defaults.DefaultSlotCapacity} chỗ / slot");
-        AddValueRow(tblBooking, 3, "Tỷ lệ hạn mức đặt trước Online (Nhánh A):", $"{_defaults.OnlineQuotaPercent}% / ca (chừa {100 - _defaults.OnlineQuotaPercent}% cho Nhánh B)");
-        AddValueRow(tblBooking, 4, "Giới hạn lịch hẹn hiệu lực / tài khoản:", $"{_defaults.MaxActiveAppointmentsPerAccount} lịch");
-        AddValueRow(tblBooking, 5, "Thời hạn hủy lịch trước giờ khám:", $"≥ {_defaults.CancelCutoffMinutes} phút");
-        AddValueRow(tblBooking, 6, "Thời hạn đổi lịch trước giờ khám:", $"≥ {_defaults.RescheduleCutoffMinutes} phút");
-        AddValueRow(tblBooking, 7, "Số lần đổi lịch tối đa / lịch hẹn:", $"{_defaults.MaxReschedulesPerAppointment} lần");
-        AddValueRow(tblBooking, 8, "Ngưỡng chặn đặt Online khi No-show:", $"{_defaults.MaxNoShowsBeforeBlock} lần trong {_defaults.NoShowWindowDays} ngày");
-        bookingCard.Controls.Add(tblBooking, 0, 1);
+        _shell.BodyPanel.Controls.Clear();
+        _shell.Grid.CellClick += async (_, _) => await OnGridSelectionChangedAsync();
+        _shell.Grid.SelectionChanged += async (_, _) => await OnGridSelectionChangedAsync();
+        splitMain.Panel1.Controls.Add(DataGridViewHelper.CreateBlueGridFrame(_shell.Grid));
 
-        // Card 2: Cấu hình Hàng đợi kép A/B (HIS-31)
-        var queueCard = CreateSectionCard("Cấu hình Hàng đợi kép A/B & Chống đói lượt (HIS-31)");
-        var tblQueue = CreateParamsTable();
-        AddValueRow(tblQueue, 0, "Cửa sổ vào gọi sớm Nhánh A (EarlyWindowMinutes):", $"{_defaults.EarlyWindowMinutes} phút trước giờ hẹn");
-        AddValueRow(tblQueue, 1, "Ngưỡng trễ giờ đẩy sang Nhánh B (LateGraceMinutes):", $"> {_defaults.LateGraceMinutes} phút sau giờ hẹn");
-        AddValueRow(tblQueue, 2, "Ngưỡng chống đói lượt Controlled Aging:", $"≥ {_defaults.AgingThresholdMinutes} phút (đôn 1 B / lần)");
-        AddValueRow(tblQueue, 3, "Nhịp xen kẽ Đặt trước : Trực tiếp (A : B):", $"{_defaults.InterleaveA}A : {_defaults.InterleaveB}B");
-        AddValueRow(tblQueue, 4, "Nhịp Khám mới : Đọc kết quả CLS:", $"{_defaults.NewExamPerResultReview} Khám mới : 1 Đọc kết quả");
-        AddValueRow(tblQueue, 5, "Số lượt chờ khi chèn lại ca Gọi nhỡ (Skip):", $"{_defaults.ReinsertAfterTurns} lượt gọi kế tiếp (vào Luồng B)");
-        AddValueRow(tblQueue, 6, "Thời gian cho phép check-in sớm:", $"{_defaults.CheckInEarlyMinutes} phút");
-        AddValueRow(tblQueue, 7, "Ưu tiên theo Luật KBCB 2023:", "Cấp cứu (3) → <6T / ≥75T yếu / Thai phụ nguy cơ (2) → ≥75T / NCC (1)");
-        queueCard.Controls.Add(tblQueue, 0, 1);
-
-        bookingCard.Margin = new Padding(0, 0, 8, 10);
-        queueCard.Margin = new Padding(8, 0, 0, 10);
-
-        container.Controls.Add(bookingCard, 0, 0);
-        container.Controls.Add(queueCard, 1, 0);
-
-        _lblStatus = new Label
-        {
-            Text = "Thông số đang đọc trực tiếp từ cấu hình hệ thống (appsettings.json → mục Booking) — chế độ chỉ xem.",
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            UseMnemonic = false,
-            ForeColor = ThemeColors.MutedText,
-            Font = ClassicThemeHelper.BodyFont,
-            Margin = new Padding(2, 8, 2, 12)
-        };
-        container.Controls.Add(_lblStatus, 0, 1);
-        container.SetColumnSpan(_lblStatus, 2);
-
-        scrollHost.Controls.Add(container);
-        Controls.Add(scrollHost);
-    }
-
-    private static TableLayoutPanel CreateSectionCard(string title)
-    {
-        var card = new TableLayoutPanel
+        // Right panel: Editor (top) + History (fill)
+        var rightPanel = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
             RowCount = 2,
-            Padding = new Padding(2),
-            BackColor = ThemeColors.PanelBackground
+            BackColor = ThemeColors.ContentBackground
         };
-        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        card.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
-        card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        ClassicThemeHelper.AttachPanelBorder(card, ThemeColors.PrimaryBlue, 2);
+        rightPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        rightPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rightPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-        var header = new Panel
+        var grpEdit = new GroupBox
         {
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0),
-            Padding = new Padding(12, 0, 12, 0),
-            BackColor = ThemeColors.TopNavBackground
+            Text = "Chỉnh sửa cấu hình đang chọn",
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            Font = ClassicThemeHelper.GroupHeaderFont,
+            ForeColor = ThemeColors.DarkBlue,
+            BackColor = ThemeColors.PanelBackground,
+            Padding = new Padding(10)
         };
-        UiHelper.AttachGradientBackground(header, ThemeColors.TopNavGradientTop, ThemeColors.TopNavGradientBottom, ThemeColors.PrimaryBlue);
-        header.Controls.Add(new Label
-        {
-            Text = title,
-            Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
-            ForeColor = Color.White,
-            BackColor = Color.Transparent,
-            TextAlign = ContentAlignment.MiddleLeft,
-            UseMnemonic = false
-        });
 
-        card.Controls.Add(header, 0, 0);
-        return card;
-    }
-
-    private static TableLayoutPanel CreateParamsTable()
-    {
-        var tbl = new TableLayoutPanel
+        var editTbl = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
-            Margin = new Padding(0),
-            Padding = new Padding(12, 10, 12, 14),
-            BackColor = ThemeColors.PanelBackground
+            RowCount = 5
         };
-        tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58F));
-        tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42F));
-        return tbl;
+        editTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+        editTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        _lblSelectedKey = new Label { AutoSize = true, Font = new Font("Segoe UI", 9.5F, FontStyle.Bold), ForeColor = ThemeColors.DarkBlue, Text = "Chưa chọn cấu hình" };
+        _lblSelectedMeta = new Label { AutoSize = true, MaximumSize = new Size(340, 0), Font = new Font("Segoe UI", 8.5F), ForeColor = ThemeColors.MutedText, Text = "Chọn một dòng ở bảng bên trái để xem chi tiết." };
+        _txtValue = new TextBox { Dock = DockStyle.Fill, Font = UiHelper.BodyFont };
+        _txtReason = new TextBox { Dock = DockStyle.Fill, Font = UiHelper.BodyFont, PlaceholderText = "Bắt buộc nhập lý do thay đổi..." };
+        _btnSave = ClassicPageShell.CreateClassicButton("Lưu cấu hình", 130, ClassicButtonVariant.Success);
+        _btnSave.Enabled = false;
+        _btnSave.Click += async (_, _) => await _dbGate.RunAsync(SaveConfigAsync);
+
+        editTbl.Controls.Add(new Label { Text = "Mã cấu hình:", AutoSize = true, Margin = new Padding(0, 4, 4, 4) }, 0, 0);
+        editTbl.Controls.Add(_lblSelectedKey, 1, 0);
+        editTbl.Controls.Add(new Label { Text = "Mô tả / Giới hạn:", AutoSize = true, Margin = new Padding(0, 4, 4, 4) }, 0, 1);
+        editTbl.Controls.Add(_lblSelectedMeta, 1, 1);
+        editTbl.Controls.Add(new Label { Text = "Giá trị mới:", AutoSize = true, Margin = new Padding(0, 6, 4, 4) }, 0, 2);
+        editTbl.Controls.Add(_txtValue, 1, 2);
+        editTbl.Controls.Add(new Label { Text = "Lý do sửa *:", AutoSize = true, Margin = new Padding(0, 6, 4, 4) }, 0, 3);
+        editTbl.Controls.Add(_txtReason, 1, 3);
+        editTbl.Controls.Add(_btnSave, 1, 4);
+
+        grpEdit.Controls.Add(editTbl);
+
+        var grpHistory = new GroupBox
+        {
+            Text = "Lịch sử thay đổi cấu hình",
+            Dock = DockStyle.Fill,
+            Font = ClassicThemeHelper.GroupHeaderFont,
+            ForeColor = ThemeColors.DarkBlue,
+            BackColor = ThemeColors.PanelBackground,
+            Padding = new Padding(6)
+        };
+        _gridHistory = new DataGridView
+        {
+            Dock = DockStyle.Fill,
+            ReadOnly = true,
+            AllowUserToAddRows = false,
+            AllowUserToDeleteRows = false,
+            RowHeadersVisible = false,
+            SelectionMode = DataGridViewSelectionMode.FullRowSelect
+        };
+        DataGridViewHelper.ConfigureGrid(_gridHistory);
+        grpHistory.Controls.Add(DataGridViewHelper.CreateBlueGridFrame(_gridHistory));
+
+        rightPanel.Controls.Add(grpEdit, 0, 0);
+        rightPanel.Controls.Add(grpHistory, 0, 1);
+        splitMain.Panel2.Controls.Add(rightPanel);
+
+        _shell.BodyPanel.Controls.Add(splitMain);
+        Controls.Add(_shell);
     }
 
-    private static void AddValueRow(TableLayoutPanel table, int row, string label, string value)
+    private async Task LoadConfigsAsync()
     {
-        table.RowCount = Math.Max(table.RowCount, row + 1);
-        while (table.RowStyles.Count < table.RowCount)
+        if (IsDisposed || Disposing) return;
+
+        if (_configService == null)
         {
-            table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _shell.ConnectionStatusLabel.Text = $"[Chế độ chỉ đọc fallback: Hold={_fallbackDefaults.HoldMinutes}p]";
+            return;
         }
 
-        table.Controls.Add(new Label
+        try
         {
-            Text = label,
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            UseMnemonic = false,
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
-            ForeColor = ThemeColors.DarkBlue,
-            Margin = new Padding(0, 6, 8, 6)
-        }, 0, row);
+            _items = await _configService.GetAllAsync();
+            if (IsDisposed || Disposing) return;
 
-        table.Controls.Add(new Label
+            BindFilteredGrid();
+            _shell.ConnectionStatusLabel.Text = "Đã kết nối PostgreSQL (ISystemConfigurationService)";
+        }
+        catch (Exception ex)
         {
-            Text = value,
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            UseMnemonic = false,
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Regular),
-            ForeColor = ThemeColors.Text,
-            Margin = new Padding(0, 6, 0, 6)
-        }, 1, row);
+            if (IsDisposed || Disposing) return;
+            _shell.ConnectionStatusLabel.Text = $"Lỗi tải cấu hình: {ex.Message}";
+        }
+    }
+
+    private void BindFilteredGrid()
+    {
+        var selectedCat = (_cboCategory.SelectedItem as CategoryOption)?.Value;
+        var kw = _txtSearch.Text.Trim();
+
+        var filtered = _items
+            .Where(x => (!selectedCat.HasValue || x.Category == selectedCat.Value)
+                     && (string.IsNullOrEmpty(kw)
+                         || x.ConfigKey.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                         || x.Description.Contains(kw, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        _shell.Grid.DataSource = filtered.Select(x => new
+        {
+            x.Id,
+            Ma = x.ConfigKey,
+            Nhom = x.Category.ToString(),
+            GiaTri = x.ConfigValue,
+            DonVi = x.Unit ?? "—",
+            ChoSua = x.IsEditable ? "Có" : "Cố định",
+            CapNhat = x.UpdatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")
+        }).ToList();
+
+        if (_shell.Grid.Columns["Id"] is { } cId) cId.Visible = false;
+        if (_shell.Grid.Columns["Ma"] is { } c1) c1.HeaderText = "Mã cấu hình";
+        if (_shell.Grid.Columns["Nhom"] is { } c2) c2.HeaderText = "Nhóm";
+        if (_shell.Grid.Columns["GiaTri"] is { } c3) c3.HeaderText = "Giá trị";
+        if (_shell.Grid.Columns["DonVi"] is { } c4) c4.HeaderText = "Đơn vị";
+        if (_shell.Grid.Columns["ChoSua"] is { } c5) c5.HeaderText = "Sửa";
+        if (_shell.Grid.Columns["CapNhat"] is { } c6) c6.HeaderText = "Cập nhật";
+
+        _shell.RecordCountLabel.Text = $"Tổng số: {filtered.Count} cấu hình";
+    }
+
+    private async Task OnGridSelectionChangedAsync()
+    {
+        if (_shell.Grid.CurrentRow == null || _shell.Grid.CurrentRow.Cells["Id"]?.Value is not int id)
+            return;
+
+        var item = _items.FirstOrDefault(x => x.Id == id);
+        if (item == null || (_selected != null && _selected.Id == item.Id))
+            return;
+
+        _selected = item;
+        _lblSelectedKey.Text = $"{item.ConfigKey} ({item.Category})";
+        string range = item.MinValue.HasValue || item.MaxValue.HasValue
+            ? $" · Giới hạn: [{item.MinValue?.ToString("0.##") ?? "-∞"} .. {item.MaxValue?.ToString("0.##") ?? "+∞"}]"
+            : "";
+        string unit = string.IsNullOrWhiteSpace(item.Unit) ? "" : $" ({item.Unit})";
+        _lblSelectedMeta.Text = $"{item.Description}{unit}\nKiểu: {item.DataType}{range}" +
+            (item.IsEditable ? "" : "\n[Tham số cố định theo quy định — không cho phép sửa trực tiếp]");
+
+        _txtValue.Text = item.ConfigValue;
+        _txtValue.Enabled = item.IsEditable;
+        _txtReason.Enabled = item.IsEditable;
+        _txtReason.Clear();
+        _btnSave.Enabled = item.IsEditable && _configService != null && _actorId > 0;
+
+        await _dbGate.RunAsync(() => LoadHistoriesAsync(item.Id));
+    }
+
+    private async Task LoadHistoriesAsync(int configId)
+    {
+        if (_configService == null || IsDisposed || Disposing) return;
+        try
+        {
+            var histories = await _configService.GetHistoriesAsync(configId);
+            if (IsDisposed || Disposing) return;
+
+            _gridHistory.DataSource = histories.Select(h => new
+            {
+                ThoiDiem = h.ChangedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm:ss"),
+                GiaTriCu = h.OldValue,
+                GiaTriMoi = h.NewValue,
+                NguoiSua = h.ChangedByName,
+                LyDo = h.Reason
+            }).ToList();
+
+            if (_gridHistory.Columns["ThoiDiem"] is { } h1) h1.HeaderText = "Thời điểm";
+            if (_gridHistory.Columns["GiaTriCu"] is { } h2) h2.HeaderText = "Giá trị cũ";
+            if (_gridHistory.Columns["GiaTriMoi"] is { } h3) h3.HeaderText = "Giá trị mới";
+            if (_gridHistory.Columns["NguoiSua"] is { } h4) h4.HeaderText = "Người sửa";
+            if (_gridHistory.Columns["LyDo"] is { } h5) h5.HeaderText = "Lý do";
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed && !Disposing)
+                _shell.ConnectionStatusLabel.Text = $"Lỗi tải lịch sử: {ex.Message}";
+        }
+    }
+
+    private async Task SaveConfigAsync()
+    {
+        if (_configService == null || _selected == null) return;
+
+        var res = await _configService.UpdateAsync(new UpdateSystemConfigRequest(
+            _selected.ConfigKey,
+            _txtValue.Text,
+            _actorId,
+            _txtReason.Text,
+            _selected.RowVersion));
+
+        if (!res.IsSuccess)
+        {
+            MessageBox.Show(this, res.Error.Message, "Không thể lưu cấu hình", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (res.Error.Code == "Concurrency")
+            {
+                _selected = null;
+                await LoadConfigsAsync();
+            }
+            return;
+        }
+
+        _selected = null;
+        await LoadConfigsAsync();
+        _shell.ConnectionStatusLabel.Text = $"Đã cập nhật {res.Value!.ConfigKey} = {res.Value.ConfigValue}";
     }
 }

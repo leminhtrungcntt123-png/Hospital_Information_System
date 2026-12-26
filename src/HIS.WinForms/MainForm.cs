@@ -232,9 +232,9 @@ public partial class MainForm : Form
         navHost.Controls.Add(_btnNavParaclinical);
 
         btnNavPharmacy.Click += (_, _) => ShowPlaceholder(
-            "cashier",
-            "Thu ngân & VietQR",
-            "Mở/đóng ca thu, thanh toán tiền mặt/chuyển khoản VietQR và in biên lai (Phase 3).");
+            "pharmacy",
+            "Kho thuốc & Dược",
+            "Quản lý cấp phát thuốc theo đơn bác sĩ và tồn kho dược phẩm.");
 
         btnNavReports.Click += (_, _) => ShowReportsPage();
 

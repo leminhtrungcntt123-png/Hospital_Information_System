@@ -293,6 +293,7 @@ public class ClassicPageShell : UserControl
 
     private void ClearGridAndEditorNow()
     {
+        if (IsDisposed || Grid.IsDisposed) return;
         _suppressSelectionPopulate = true;
         try
         {
