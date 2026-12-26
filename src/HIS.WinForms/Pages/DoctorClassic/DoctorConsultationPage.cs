@@ -120,6 +120,10 @@ public sealed class DoctorConsultationPage : UserControl
         _btnRecord = ClassicPageShell.CreateClassicButton("Lập bệnh án & Kê đơn", 185, ClassicButtonVariant.Primary, AppIcons.Act_Add);
         _btnRecord.Click += async (_, _) => await OpenCreateRecordDialogAsync();
 
+        var btnPatientHistory = ClassicPageShell.CreateClassicButton("Lịch sử khám & nội trú", 190, ClassicButtonVariant.Default, AppIcons.Act_View);
+        btnPatientHistory.UseMnemonic = false;
+        btnPatientHistory.Click += async (_, _) => await OpenPatientHistoryDialogAsync();
+
         var btnAdmitOrder = ClassicPageShell.CreateClassicButton("Chỉ định nhập viện →", 175, ClassicButtonVariant.Warning, AppIcons.Act_Approve);
         btnAdmitOrder.Click += async (_, _) => await OpenAdmissionOrderDialogAsync();
 
@@ -140,6 +144,7 @@ public sealed class DoctorConsultationPage : UserControl
         toolbar.Controls.Add(_btnCallNext);
         toolbar.Controls.Add(_btnStart);
         toolbar.Controls.Add(_btnRecord);
+        toolbar.Controls.Add(btnPatientHistory);
         toolbar.Controls.Add(btnAdmitOrder);
         toolbar.Controls.Add(_btnEmergencyAdmit);
 
@@ -1401,5 +1406,47 @@ public sealed class DoctorConsultationPage : UserControl
             await LoadQueueOnlyAsync();
             SelectAppointmentRow(res.Value);
         }, _lblStatus);
+    }
+
+    private async Task OpenPatientHistoryDialogAsync()
+    {
+        if (_doctorService == null) return;
+
+        var selected = GetSelectedQueuePatient();
+        if (selected is null)
+        {
+            MessageBox.Show(
+                this,
+                "Vui lòng chọn một bệnh nhân trong hàng đợi để xem lịch sử khám & điều trị nội trú.",
+                "Chưa chọn bệnh nhân",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
+        PatientClinicalHistoryDto? history = null;
+        string? errorMsg = null;
+
+        await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
+        {
+            var res = await _doctorService.GetPatientClinicalHistoryByAppointmentAsync(selected.AppointmentId);
+            if (!res.IsSuccess || res.Value == null)
+            {
+                errorMsg = res.Error.Message ?? "Không thể tải lịch sử khám của bệnh nhân.";
+                return;
+            }
+            history = res.Value;
+        }, _lblStatus);
+
+        if (errorMsg != null)
+        {
+            MessageBox.Show(this, errorMsg, "Lỗi tải hồ sơ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (history == null) return;
+
+        using var dlg = new PatientClinicalHistoryDialog(history);
+        dlg.ShowDialog(this);
     }
 }
