@@ -303,3 +303,23 @@ public record SettleInpatientDischargeResultDto(
     decimal SettledDelta,
     bool IsRefund,
     DateTime SettledAt);
+
+public record ServiceOptionDto(
+    int Id,
+    string Name,
+    string ServiceTypeName,
+    decimal Price);
+
+public record RecordInpatientChargeRequest(
+    int AdmissionId,
+    InvoiceCategory Category,
+    string Description,
+    int Quantity,
+    decimal UnitPrice);
+
+public record InpatientChargeItemDto(
+    int Id,
+    InvoiceCategory Category,
+    string CategoryLabel,
+    string Description,
+    decimal Amount);

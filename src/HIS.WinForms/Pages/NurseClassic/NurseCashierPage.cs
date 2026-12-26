@@ -417,10 +417,13 @@ public sealed class NurseCashierPage : UserControl
         btnFilterDep.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadDepositsAsync, _lblStatus);
         _btnRefundDeposit = CreateClassicBtn("Hoàn dư phiếu chọn", false, 165, AppIcons.Act_Refresh);
         _btnRefundDeposit.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, RefundSelectedDepositAsync, _lblStatus);
+        var btnPrintOutDep = CreateClassicBtn("In phiếu thu", true, 130, AppIcons.Act_Export);
+        btnPrintOutDep.Click += (_, _) => PrintSelectedOutpatientDeposit();
         depFilterBar.Controls.Add(new Label { Text = "Lọc phiếu:", AutoSize = true, Margin = new Padding(4, 7, 4, 0), ForeColor = ThemeColors.Text });
         depFilterBar.Controls.Add(_txtDepositFilter);
         depFilterBar.Controls.Add(btnFilterDep);
         depFilterBar.Controls.Add(_btnRefundDeposit);
+        depFilterBar.Controls.Add(btnPrintOutDep);
 
         _dgvDeposits = NursePageHelper.CreateFramedClassicGrid(
             out var depGridHost,
@@ -625,8 +628,8 @@ public sealed class NurseCashierPage : UserControl
         {
             Text = $"Phiếu thu & Bảng kê chi phí KCB — {detail.PatientName} ({detail.AppointmentCode})",
             StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(860, 740),
-            MinimumSize = new Size(800, 620),
+            ClientSize = new Size(920, 760),
+            MinimumSize = new Size(880, 640),
             BackColor = Color.FromArgb(220, 226, 234)
         };
 
@@ -720,7 +723,7 @@ public sealed class NurseCashierPage : UserControl
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
-            ClientSize = new Size(560, 560),
+            ClientSize = new Size(640, 430),
             BackColor = ThemeColors.ContentBackground
         };
 
@@ -738,9 +741,11 @@ public sealed class NurseCashierPage : UserControl
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var infoBanner = NursePageHelper.CreateAutoInfoBanner(out var lblP1, out var lblP2, out var lblP3);
+        infoBanner.MinimumSize = new Size(0, 98);
         lblP1.Text = $"{detail.PatientName} · Ngày sinh: {detail.DateOfBirth:dd/MM/yyyy} · Mã lượt: {detail.AppointmentCode}";
         lblP2.Text = $"Tổng chi phí: {detail.TotalAmount:N0} đ   |   BHYT chi trả: {detail.InsuranceCoveredAmount:N0} đ";
         lblP3.ForeColor = ThemeColors.DarkBlue;
+        lblP3.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
 
         var firstDeposit = detail.PatientDeposits?.FirstOrDefault(d => d.Status == DepositStatus.Active && d.Balance > 0);
         var chkDeductDeposit = new CheckBox
@@ -799,17 +804,17 @@ public sealed class NurseCashierPage : UserControl
         methodPanel.Controls.Add(new Label { Text = "Ghi chú:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
         methodPanel.Controls.Add(txtNote, 1, 3);
 
-        var qrPanel = new Panel { Dock = DockStyle.Fill, BackColor = ThemeColors.PanelBackground, Visible = false, Padding = new Padding(8) };
-        var picQr = new PictureBox { Size = new Size(230, 230), SizeMode = PictureBoxSizeMode.Zoom, Location = new Point(12, 8) };
+        var qrPanel = new Panel { Dock = DockStyle.Fill, BackColor = ThemeColors.PanelBackground, Visible = false, Padding = new Padding(8), MinimumSize = new Size(0, 245) };
+        var picQr = new PictureBox { Size = new Size(220, 220), SizeMode = PictureBoxSizeMode.Zoom, Location = new Point(12, 10) };
         var lblQrDetails = new Label
         {
-            Location = new Point(255, 16),
-            Size = new Size(265, 120),
+            Location = new Point(246, 12),
+            Size = new Size(345, 128),
             Font = new Font("Segoe UI", 9F, FontStyle.Regular)
         };
-        var lblRefCaption = new Label { Text = "Mã tham chiếu CK:", Location = new Point(255, 145), AutoSize = true };
-        txtRefCode.Location = new Point(255, 168);
-        txtRefCode.Width = 250;
+        var lblRefCaption = new Label { Text = "Mã tham chiếu CK:", Location = new Point(246, 146), AutoSize = true };
+        txtRefCode.Location = new Point(246, 170);
+        txtRefCode.Width = 340;
         txtRefCode.Dock = DockStyle.None;
         qrPanel.Controls.AddRange([picQr, lblQrDetails, lblRefCaption, txtRefCode]);
 
@@ -843,6 +848,7 @@ public sealed class NurseCashierPage : UserControl
             bool isTransfer = cboMethod.SelectedIndex == 1;
             txtCashGiven.Enabled = !isTransfer;
             qrPanel.Visible = isTransfer;
+            dlg.ClientSize = new Size(640, isTransfer ? 690 : 430);
             if (isTransfer)
                 await RefreshQrAsync();
         };
@@ -858,8 +864,10 @@ public sealed class NurseCashierPage : UserControl
         txtCashGiven.Text = GetRemainingToPay().ToString("0");
 
         var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) };
-        var btnConfirm = CreateClassicBtn("Xác nhận thanh toán", true, 175, AppIcons.Act_Approve);
-        var btnCancel = CreateClassicBtn("Hủy", false, 90);
+        var btnConfirm = CreateClassicBtn("Xác nhận thanh toán", true, 210, AppIcons.Act_Approve);
+        btnConfirm.Height = 34;
+        var btnCancel = CreateClassicBtn("Hủy", false, 95);
+        btnCancel.Height = 34;
         btnCancel.Margin = new Padding(0, 0, 8, 0);
         btnCancel.DialogResult = DialogResult.Cancel;
         btnBar.Controls.AddRange([btnConfirm, btnCancel]);
@@ -1071,7 +1079,47 @@ public sealed class NurseCashierPage : UserControl
         _txtDepositRef.Clear();
         _txtDepositNote.Clear();
         await LoadDepositsAsync();
-        _lblStatus.Text = $"Đã lập phiếu tạm ứng ngoại trú {res.Value!.DepositCode} ({res.Value.Amount:N0} đ).";
+        var created = res.Value!;
+        _lblStatus.Text = $"Đã lập phiếu tạm ứng ngoại trú {created.DepositCode} ({created.Amount:N0} đ).";
+        var askPrint = MessageBox.Show(
+            this,
+            $"Đã thu tạm ứng ngoại trú {created.Amount:N0} đ (Phiếu {created.DepositCode}).\n\nBạn có muốn in Phiếu thu tạm ứng ngay không?",
+            "Thu tạm ứng thành công",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Information);
+        if (askPrint == DialogResult.Yes)
+        {
+            CashierQrAndPrintHelper.PrintDepositReceipt(
+                this,
+                created.DepositCode,
+                created.AppointmentCode ?? created.PatientCode,
+                created.PatientName,
+                "Khám & Cận lâm sàng Ngoại trú",
+                created.Amount,
+                created.PaymentMethod == PaymentMethod.BankTransfer ? "Chuyển khoản / VietQR" : "Tiền mặt",
+                _currentShift?.CashierName ?? _actorId.ToString(),
+                DateTime.Now,
+                created.Note);
+        }
+    }
+
+    private void PrintSelectedOutpatientDeposit()
+    {
+        if (_dgvDeposits.CurrentRow == null) return;
+        int idx = _dgvDeposits.CurrentRow.Index;
+        if (idx < 0 || idx >= _depositRows.Count) return;
+        var dep = _depositRows[idx];
+        CashierQrAndPrintHelper.PrintDepositReceipt(
+            this,
+            dep.DepositCode,
+            dep.AppointmentCode ?? dep.PatientCode,
+            dep.PatientName,
+            "Khám & Cận lâm sàng Ngoại trú",
+            dep.Amount,
+            dep.PaymentMethod == PaymentMethod.BankTransfer ? "Chuyển khoản / VietQR" : "Tiền mặt",
+            _currentShift?.CashierName ?? _actorId.ToString(),
+            dep.CreatedAt,
+            dep.Note);
     }
 
     private async Task LoadDepositsAsync()
