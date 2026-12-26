@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Threading.RateLimiting;
 using HIS.BLL;
 using HIS.DAL;
+using HIS.DAL.Seed;
 using HIS.Web.Data;
 using HIS.Web.Workers;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -101,6 +102,7 @@ builder.Services.AddHealthChecks()
 
 // Background workers
 builder.Services.AddHostedService<HoldExpirationWorker>();
+builder.Services.AddHostedService<OverdueMaintenanceWorker>();
 builder.Services.AddSingleton<PasswordResetQueue>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<PasswordResetQueue>());
 builder.Services.AddSingleton<PaymentReceiptEmailQueue>();
@@ -170,6 +172,14 @@ app.MapControllerRoute(
 app.MapDefaultControllerRoute();
 
 app.MapHealthChecks("/health");
+
+// Khởi tạo cấu hình nghiệp vụ mặc định trong mọi môi trường (idempotent, không ghi đè giá trị đã sửa).
+using (var seedScope = app.Services.CreateScope())
+{
+    var db = seedScope.ServiceProvider.GetRequiredService<AppDbContext>();
+    var clock = seedScope.ServiceProvider.GetRequiredService<TimeProvider>();
+    await SystemConfigurationSeeder.EnsureSeededAsync(db, clock);
+}
 
 // Run DevDataSeeder: tự bỏ qua trừ khi Seed:Enabled=true (Development, hoặc env Seed__Enabled trên Render).
 await DevDataSeeder.SeedAsync(app.Services);

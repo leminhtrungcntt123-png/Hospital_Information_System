@@ -66,7 +66,8 @@ public partial class ScheduleChangeService
 
             if (request.Approve)
             {
-                AdminRules.Require(StartOfChange(change) > Now, "Không thay đổi ca đã bắt đầu hoặc đã qua.");
+                if (!change.IsIncident)
+                    AdminRules.Require(StartOfChange(change) > Now, "Không thay đổi ca đã bắt đầu hoặc đã qua.");
                 AdminRules.Require(!await db.ScheduleExceptions.AnyAsync(other => other.Id != change.Id
                     && other.DoctorId == change.DoctorId && other.Date == change.Date
                     && other.Status == ScheduleExceptionStatus.Approved
@@ -91,6 +92,8 @@ public partial class ScheduleChangeService
             }
             else
             {
+                if (!change.IsIncident)
+                    AdminRules.Require(StartOfChange(change) > Now, "Đơn đã quá thời điểm bắt đầu ca, không thể từ chối (phải xử lý quá hạn thành Expired).");
                 change.Status = ScheduleExceptionStatus.Rejected;
             }
 

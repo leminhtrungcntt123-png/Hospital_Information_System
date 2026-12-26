@@ -1,5 +1,7 @@
 using System.Windows.Forms;
+using HIS.BLL.DTOs;
 using HIS.BLL.Services;
+using HIS.WinForms.Controls;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
@@ -12,6 +14,8 @@ public sealed class WeeklyScheduleBoardPage : UserControl
     private DateTimePicker _dtpWeek = null!;
     private ComboBox _cmbDepartment = null!;
     private TextBox _txtSearch = null!;
+    private WeeklyTimetableBoard _timetableBoard = null!;
+    private IReadOnlyList<DepartmentListItemDto> _departments = [];
     private bool _isLoading;
 
     public WeeklyScheduleBoardPage(IDepartmentService? departmentService, IDepartmentHeadService? deptHeadService)
@@ -39,6 +43,7 @@ public sealed class WeeklyScheduleBoardPage : UserControl
             Margin = new Padding(4),
             Value = DateTime.Today
         };
+        _dtpWeek.ValueChanged += async (_, _) => await LoadBoardAsync();
         _cmbDepartment = new ComboBox
         {
             Width = 260,
@@ -72,6 +77,18 @@ public sealed class WeeklyScheduleBoardPage : UserControl
         _shell.FilterPanel.Controls.Add(_txtSearch);
         _shell.FilterPanel.Controls.Add(btnLoad);
 
+        _timetableBoard = new WeeklyTimetableBoard { Visible = false };
+        _shell.BodyPanel.Controls.Add(_timetableBoard);
+        _shell.Grid.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex < 0 || _cmbDepartment.SelectedIndex > 0) return;
+            var deptName = _shell.Grid.Rows[e.RowIndex].Cells["Khoa"]?.Value?.ToString();
+            if (!string.IsNullOrWhiteSpace(deptName) && _cmbDepartment.Items.Contains(deptName))
+            {
+                _cmbDepartment.SelectedItem = deptName;
+            }
+        };
+
         Controls.Add(_shell);
     }
 
@@ -83,8 +100,8 @@ public sealed class WeeklyScheduleBoardPage : UserControl
             _cmbDepartment.Items.Add("Tất cả khoa");
             if (_departmentService != null)
             {
-                var depts = await _departmentService.GetDepartmentsAsync();
-                foreach (var d in depts)
+                _departments = await _departmentService.GetDepartmentsAsync();
+                foreach (var d in _departments)
                 {
                     _cmbDepartment.Items.Add(d.Name);
                 }
@@ -110,18 +127,51 @@ public sealed class WeeklyScheduleBoardPage : UserControl
         try
         {
             DateTime selected = _dtpWeek.Value.Date;
-            int diff = ((int)selected.DayOfWeek + 6) % 7;
-            var weekStart = DateOnly.FromDateTime(selected.AddDays(-diff));
+            var weekStart = WeeklyTimetableGridHelper.GetMondayOfWeek(selected);
             var weekEnd = weekStart.AddDays(6);
+
+            string? deptFilter = _cmbDepartment.SelectedIndex > 0 ? _cmbDepartment.SelectedItem?.ToString() : null;
+            var selectedDept = deptFilter != null
+                ? _departments.FirstOrDefault(d => string.Equals(d.Name, deptFilter, StringComparison.OrdinalIgnoreCase))
+                : null;
+
+            string kw = _txtSearch.Text.Trim();
+
+            if (selectedDept != null)
+            {
+                var schedules = await _deptHeadService.GetSchedulesAsync(selectedDept.Id);
+                var duties = await _deptHeadService.GetDutyShiftsAsync(selectedDept.Id);
+                if (IsDisposed || Disposing) return;
+
+                var filteredScheds = string.IsNullOrEmpty(kw)
+                    ? schedules
+                    : schedules.Where(s => s.DoctorName.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                                        || (s.RoomNumber?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+                var filteredDuties = string.IsNullOrEmpty(kw)
+                    ? duties
+                    : duties.Where(d => d.StaffName.Contains(kw, StringComparison.OrdinalIgnoreCase)).ToList();
+
+                if (_shell.Grid.Parent != null) _shell.Grid.Parent.Visible = false;
+                _timetableBoard.Visible = true;
+                _timetableBoard.BringToFront();
+                WeeklyTimetableGridHelper.BindShiftTimetable(_timetableBoard, weekStart, filteredScheds, filteredDuties);
+
+                int weekCount = filteredScheds.Count(s => s.WorkDate >= weekStart && s.WorkDate <= weekEnd)
+                              + filteredDuties.Count(d => DateOnly.FromDateTime(d.StartTime) >= weekStart && DateOnly.FromDateTime(d.StartTime) <= weekEnd);
+                _shell.RecordCountLabel.Text = $"{selectedDept.Name}: {weekCount} ca trong tuần {weekStart:dd/MM} – {weekEnd:dd/MM}";
+                _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (Lưới Thời khóa biểu khoa)";
+                return;
+            }
+
+            _timetableBoard.Visible = false;
+            if (_shell.Grid.Parent != null) _shell.Grid.Parent.Visible = true;
+            _shell.Grid.Visible = true;
 
             var board = await _deptHeadService.GetSchedulingBoardAsync(weekStart, weekEnd);
             if (IsDisposed || Disposing) return;
-            string? deptFilter = _cmbDepartment.SelectedIndex > 0 ? _cmbDepartment.SelectedItem?.ToString() : null;
-            string kw = _txtSearch.Text.Trim();
 
             var rows = board.Departments
-                .Where(d => (deptFilter == null || string.Equals(d.Name, deptFilter, StringComparison.OrdinalIgnoreCase)) &&
-                            (string.IsNullOrEmpty(kw) || d.Name.Contains(kw, StringComparison.OrdinalIgnoreCase) || (d.HeadName != null && d.HeadName.Contains(kw, StringComparison.OrdinalIgnoreCase))))
+                .Where(d => string.IsNullOrEmpty(kw) || d.Name.Contains(kw, StringComparison.OrdinalIgnoreCase) || (d.HeadName != null && d.HeadName.Contains(kw, StringComparison.OrdinalIgnoreCase)))
                 .Select(d => new
                 {
                     Khoa = d.Name,
@@ -136,7 +186,7 @@ public sealed class WeeklyScheduleBoardPage : UserControl
 
             _shell.Grid.DataSource = rows;
             _shell.RecordCountLabel.Text = $"Tổng số: {rows.Count} khoa (Tuần {weekStart:dd/MM} - {weekEnd:dd/MM})";
-            _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (GetSchedulingBoardAsync)";
+            _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (GetSchedulingBoardAsync) — Nhấp đúp 1 khoa để xem Lưới TKB tuần";
         }
         catch (Exception ex)
         {

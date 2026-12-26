@@ -109,15 +109,12 @@ public sealed class LabParameterConfigPage : UserControl
             Orientation = Orientation.Vertical,
             FixedPanel = FixedPanel.Panel2
         };
+        bool splitterSized = false;
         body.SizeChanged += (_, _) =>
         {
-            int target = body.Width - 390;
-            int min = body.Panel1MinSize;
-            int max = body.Width - body.Panel2MinSize - body.SplitterWidth;
-            if (max > min && target >= min && target <= max)
-            {
-                body.SplitterDistance = target;
-            }
+            if (splitterSized || body.Width < 700) return;
+            splitterSized = true;
+            body.SplitterDistance = Math.Clamp((int)(body.Width * 0.56), 420, 660);
         };
 
         _grid = new DataGridView

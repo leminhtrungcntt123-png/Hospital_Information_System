@@ -12,7 +12,8 @@ public record InvoiceItemDto(
     bool IsInsuranceCovered,
     decimal CoveragePctApplied,
     decimal CoveredAmount,
-    decimal PatientAmount);
+    decimal PatientAmount,
+    int? LabOrderId = null);
 
 public record InvoiceDetailDto(
     int InvoiceId,

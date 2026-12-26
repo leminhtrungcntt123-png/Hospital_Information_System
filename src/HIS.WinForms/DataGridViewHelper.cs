@@ -205,85 +205,110 @@ public static class DataGridViewHelper
 
     public static void ApplySmartColumnSizing(DataGridView grid)
     {
-        if (grid.IsDisposed || grid.Disposing || grid.Columns.Count == 0) return;
+        if (grid is null || grid.IsDisposed || grid.Disposing || !grid.IsHandleCreated || grid.Columns.Count == 0) return;
         if (grid.AutoSizeColumnsMode == DataGridViewAutoSizeColumnsMode.None) return;
 
         _customSpecs.TryGetValue(grid, out var specs);
         var headerFont = grid.ColumnHeadersDefaultCellStyle?.Font ?? UiHelper.BodyBoldFont;
+        var cols = grid.Columns.Cast<DataGridViewColumn>().ToArray();
 
-        foreach (DataGridViewColumn col in grid.Columns)
+        static void ApplySizing(
+            DataGridView grid,
+            DataGridViewColumn col,
+            float fillWeight,
+            int minWidth,
+            DataGridViewContentAlignment? alignment = null)
         {
-            if (!col.Visible) continue;
-
-            col.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-
-            GridColumnSpec? matched = null;
-            if (specs is not null)
+            if (grid.IsDisposed || grid.Disposing || col.DataGridView != grid) return;
+            try
             {
-                foreach (var s in specs)
+                if (col.AutoSizeMode != DataGridViewAutoSizeColumnMode.Fill)
+                    col.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+                if (Math.Abs(col.FillWeight - fillWeight) > 0.01f)
+                    col.FillWeight = fillWeight;
+                int safeMin = Math.Clamp(minWidth, 20, 600);
+                if (col.MinimumWidth != safeMin)
+                    col.MinimumWidth = safeMin;
+                if (alignment.HasValue && col.DefaultCellStyle != null)
+                    col.DefaultCellStyle.Alignment = alignment.Value;
+            }
+            catch (NullReferenceException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        grid.SuspendLayout();
+        try
+        {
+            foreach (DataGridViewColumn col in cols)
+            {
+                if (grid.IsDisposed || grid.Disposing || col.DataGridView != grid || !col.Visible) continue;
+
+                GridColumnSpec? matched = null;
+                if (specs is not null)
                 {
-                    if (string.Equals(col.Name, s.ColumnNameOrHeader, StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(col.HeaderText, s.ColumnNameOrHeader, StringComparison.OrdinalIgnoreCase))
+                    foreach (var s in specs)
                     {
-                        matched = s;
-                        break;
+                        if (string.Equals(col.Name, s.ColumnNameOrHeader, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(col.HeaderText, s.ColumnNameOrHeader, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matched = s;
+                            break;
+                        }
                     }
                 }
-            }
 
-            if (matched is not null)
-            {
-                col.FillWeight = matched.FillWeight;
-                col.MinimumWidth = Math.Max(matched.MinimumWidth, MeasureHeaderWidth(grid, col.HeaderText, headerFont));
-                col.DefaultCellStyle.Alignment = matched.Alignment;
-                continue;
-            }
+                if (matched is not null)
+                {
+                    ApplySizing(
+                        grid,
+                        col,
+                        matched.FillWeight,
+                        Math.Max(matched.MinimumWidth, MeasureHeaderWidth(grid, col.HeaderText, headerFont)),
+                        matched.Alignment);
+                    continue;
+                }
 
-            var key = $"{col.Name} {col.HeaderText}".ToLowerInvariant();
-            int headerMin = MeasureHeaderWidth(grid, col.HeaderText, headerFont);
+                var key = $"{col.Name} {col.HeaderText}".ToLowerInvariant();
+                int headerMin = MeasureHeaderWidth(grid, col.HeaderText, headerFont);
 
-            if (key.Contains("stt") || key.Equals("id") || key.Contains("mã") || key.Contains("code"))
-            {
-                col.FillWeight = 55;
-                col.MinimumWidth = Math.Max(70, headerMin);
+                if (key.Contains("stt") || key.Equals("id") || key.Contains("mã") || key.Contains("code"))
+                {
+                    ApplySizing(grid, col, 55, Math.Max(70, headerMin));
+                }
+                else if (key.Contains("tiền") || key.Contains("doanh thu") || key.Contains("amount") || key.Contains("price") || key.Contains("tổng"))
+                {
+                    ApplySizing(grid, col, 100, Math.Max(110, headerMin), DataGridViewContentAlignment.MiddleRight);
+                }
+                else if (key.Contains("số") || key.Contains("lượt") || key.Contains("count") || key.Contains("slot"))
+                {
+                    ApplySizing(grid, col, 70, Math.Max(80, headerMin), DataGridViewContentAlignment.MiddleRight);
+                }
+                else if (key.Contains("ngày") || key.Contains("giờ") || key.Contains("thời gian") || key.Contains("date") || key.Contains("time"))
+                {
+                    ApplySizing(grid, col, 95, Math.Max(105, headerMin));
+                }
+                else if (key.Contains("trạng thái") || key.Contains("status") || key.Contains("vai trò") || key.Contains("role"))
+                {
+                    ApplySizing(grid, col, 95, Math.Max(105, headerMin));
+                }
+                else if (key.Contains("mô tả") || key.Contains("chi tiết") || key.Contains("ghi chú") || key.Contains("lý do") || key.Contains("hành động") || key.Contains("action"))
+                {
+                    ApplySizing(grid, col, 180, Math.Max(160, headerMin));
+                }
+                else if (key.Contains("tên") || key.Contains("khoa") || key.Contains("phòng") || key.Contains("bác sĩ") || key.Contains("bệnh nhân") || key.Contains("nhân viên") || key.Contains("name") || key.Contains("department") || key.Contains("email"))
+                {
+                    ApplySizing(grid, col, 155, Math.Max(140, headerMin));
+                }
+                else
+                {
+                    ApplySizing(grid, col, 110, Math.Max(95, headerMin));
+                }
             }
-            else if (key.Contains("tiền") || key.Contains("doanh thu") || key.Contains("amount") || key.Contains("price") || key.Contains("tổng"))
-            {
-                col.FillWeight = 100;
-                col.MinimumWidth = Math.Max(110, headerMin);
-                col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
-            }
-            else if (key.Contains("số") || key.Contains("lượt") || key.Contains("count") || key.Contains("slot"))
-            {
-                col.FillWeight = 70;
-                col.MinimumWidth = Math.Max(80, headerMin);
-                col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
-            }
-            else if (key.Contains("ngày") || key.Contains("giờ") || key.Contains("thời gian") || key.Contains("date") || key.Contains("time"))
-            {
-                col.FillWeight = 95;
-                col.MinimumWidth = Math.Max(105, headerMin);
-            }
-            else if (key.Contains("trạng thái") || key.Contains("status") || key.Contains("vai trò") || key.Contains("role"))
-            {
-                col.FillWeight = 95;
-                col.MinimumWidth = Math.Max(105, headerMin);
-            }
-            else if (key.Contains("mô tả") || key.Contains("chi tiết") || key.Contains("ghi chú") || key.Contains("lý do") || key.Contains("hành động") || key.Contains("action"))
-            {
-                col.FillWeight = 180;
-                col.MinimumWidth = Math.Max(160, headerMin);
-            }
-            else if (key.Contains("tên") || key.Contains("khoa") || key.Contains("phòng") || key.Contains("bác sĩ") || key.Contains("bệnh nhân") || key.Contains("nhân viên") || key.Contains("name") || key.Contains("department") || key.Contains("email"))
-            {
-                col.FillWeight = 155;
-                col.MinimumWidth = Math.Max(140, headerMin);
-            }
-            else
-            {
-                col.FillWeight = 110;
-                col.MinimumWidth = Math.Max(95, headerMin);
-            }
+        }
+        finally
+        {
+            if (!grid.IsDisposed && !grid.Disposing)
+                grid.ResumeLayout(false);
         }
     }
 

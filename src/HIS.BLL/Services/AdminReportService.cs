@@ -302,6 +302,135 @@ public sealed class AdminReportService(AppDbContext db) : IAdminReportService
         )).OrderByDescending(s => s.Visits).ThenByDescending(s => s.Revenue).ToList();
     }
 
+    public async Task<IReadOnlyList<DoctorKpiRow>> GetDoctorKpiAsync(
+        int actorId, int? departmentId, DateOnly from, DateOnly to, CancellationToken ct = default)
+    {
+        AdminRules.Require(from <= to && to < DateOnly.MaxValue && to.DayNumber - from.DayNumber <= 366 * 5,
+            "Khoảng thống kê KPI tối đa 5 năm.");
+
+        var actor = await db.Accounts.AsNoTracking()
+            .Include(a => a.Role)
+            .FirstOrDefaultAsync(a => a.Id == actorId && a.IsActive, ct);
+        if (actor == null)
+        {
+            throw new UnauthorizedAccessException("Tài khoản không hợp lệ hoặc đã bị khóa.");
+        }
+
+        var roleCode = actor.Role.Code.Trim().ToUpperInvariant();
+        int? effectiveDeptId = departmentId;
+        if (roleCode == Security.RolePermissions.DepartmentHeadRole)
+        {
+            var headDeptId = await db.DepartmentHeads.AsNoTracking()
+                .Where(dh => dh.AccountId == actorId)
+                .Select(dh => (int?)dh.DepartmentId)
+                .FirstOrDefaultAsync(ct);
+            if (!headDeptId.HasValue || headDeptId.Value <= 0)
+            {
+                return [];
+            }
+            effectiveDeptId = headDeptId.Value;
+        }
+        else if (roleCode != Security.RolePermissions.AdminRole)
+        {
+            throw new UnauthorizedAccessException("Chỉ Admin hoặc Trưởng khoa mới được xem KPI bác sĩ.");
+        }
+
+        var start = from.ToDateTime(TimeOnly.MinValue);
+        var end = to.AddDays(1).ToDateTime(TimeOnly.MinValue);
+
+        var doctorsQuery = db.Doctors.AsNoTracking().AsQueryable();
+        if (effectiveDeptId.HasValue && effectiveDeptId.Value > 0)
+        {
+            doctorsQuery = doctorsQuery.Where(d => d.DepartmentId == effectiveDeptId.Value);
+        }
+
+        var doctors = await doctorsQuery
+            .Select(d => new
+            {
+                d.Id,
+                d.AccountId,
+                d.FullName,
+                d.DepartmentId,
+                DepartmentName = d.Department.Name,
+                IsParaclinical = d.Department.DepartmentType == DepartmentType.Paraclinical
+            })
+            .ToListAsync(ct);
+
+        if (doctors.Count == 0)
+        {
+            return [];
+        }
+
+        var apptStats = await db.Appointments.AsNoTracking()
+            .Where(a => a.DoctorId.HasValue
+                && !a.AppointmentCode.StartsWith("DEP-")
+                && !a.Patient.FullName.StartsWith("BN Test")
+                && ((a.UpdatedAt >= start && a.UpdatedAt < end) || (a.CreatedAt >= start && a.CreatedAt < end)))
+            .GroupBy(a => a.DoctorId!.Value)
+            .Select(g => new
+            {
+                DoctorId = g.Key,
+                Completed = g.Count(a => a.StatusId == (int)AppointmentStatusId.Completed),
+                TotalAssigned = g.Count(a => a.StatusId != (int)AppointmentStatusId.Cancelled
+                    && a.StatusId != (int)AppointmentStatusId.NoShow)
+            })
+            .ToDictionaryAsync(x => x.DoctorId, ct);
+
+        var labStats = await db.LabResults.AsNoTracking()
+            .Where(r => r.PerformedBy.HasValue
+                && r.RecordedAt >= start
+                && r.RecordedAt < end
+                && r.Order.Status == LabOrderStatus.Completed)
+            .GroupBy(r => r.PerformedBy!.Value)
+            .Select(g => new { AccountId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.AccountId, x => x.Count, ct);
+
+        var raw = doctors.Select(d =>
+        {
+            int completed;
+            int total;
+            if (d.IsParaclinical)
+            {
+                completed = labStats.GetValueOrDefault(d.AccountId);
+                total = completed;
+            }
+            else
+            {
+                var st = apptStats.GetValueOrDefault(d.Id);
+                completed = st?.Completed ?? 0;
+                total = st?.TotalAssigned ?? 0;
+            }
+
+            double pct = total > 0 ? Math.Round(completed * 100.0 / total, 1) : 0;
+            return new
+            {
+                d.Id,
+                d.FullName,
+                d.DepartmentId,
+                d.DepartmentName,
+                d.IsParaclinical,
+                Completed = completed,
+                Total = total,
+                Pct = pct
+            };
+        })
+        .OrderByDescending(x => x.Completed)
+        .ThenByDescending(x => x.Total)
+        .ThenBy(x => x.FullName)
+        .ToList();
+
+        return raw.Select((x, idx) => new DoctorKpiRow(
+            idx + 1,
+            x.Id,
+            x.FullName,
+            x.DepartmentId,
+            x.DepartmentName,
+            x.IsParaclinical,
+            x.Completed,
+            x.Total,
+            x.Pct)).ToList();
+    }
+
     public async Task<IReadOnlyList<AdminAuditLogRow>> GetAuditLogsAsync(
         int actorId, DateOnly? from = null, DateOnly? to = null, string? action = null, string? search = null, int limit = 200, CancellationToken ct = default)
     {

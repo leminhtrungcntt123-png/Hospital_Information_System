@@ -23,5 +23,6 @@ public interface IScheduleChangeService
         HIS.Domain.ScheduleExceptionType type,
         string reason,
         int? replacementDoctorId = null,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        bool isIncident = false);
 }

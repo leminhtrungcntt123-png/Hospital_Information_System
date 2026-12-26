@@ -3,6 +3,7 @@ using System.Net.Mail;
 using System.Text.Json;
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.BLL.Security;
 using HIS.DAL;
@@ -28,15 +29,18 @@ public class BillingService : IBillingService
     private readonly AppDbContext _context;
     private readonly TimeProvider _timeProvider;
     private readonly BillingOptions _options;
+    private readonly ISystemConfigurationService? _configService;
 
     public BillingService(
         AppDbContext context,
         TimeProvider? timeProvider = null,
-        IOptions<BillingOptions>? options = null)
+        IOptions<BillingOptions>? options = null,
+        ISystemConfigurationService? configService = null)
     {
         _context = context;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _options = options?.Value ?? new BillingOptions();
+        _configService = configService;
     }
 
     private DateTime Now => DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Unspecified);
@@ -144,11 +148,18 @@ public class BillingService : IBillingService
 
         foreach (var item in detail.Items)
         {
+            if (item.LabOrderId.HasValue &&
+                await _context.InvoiceItems.AnyAsync(ii => ii.LabOrderId == item.LabOrderId.Value, ct))
+            {
+                return Result.Failure<int>("DuplicateLabOrderBilling", $"Dịch vụ CLS #{item.LabOrderId.Value} đã được lập hóa đơn trước đó.");
+            }
+
             invoice.InvoiceItems.Add(new InvoiceItem
             {
                 Category = MapCategory(item.Category),
                 Description = Truncate(item.Description, 255)!,
-                Amount = item.Total
+                Amount = item.Total,
+                LabOrderId = item.LabOrderId
             });
         }
 
@@ -296,7 +307,7 @@ public class BillingService : IBillingService
 
             var card = insuranceCards.FirstOrDefault(c => c.PatientId == a.PatientId && c.ValidFrom <= examDate && c.ValidTo >= examDate);
             bool hasInsurance = card != null;
-            decimal baseCoveragePct = GetBaseCoveragePct(card);
+            decimal baseCoveragePct = await GetBaseCoveragePctAsync(card, ct);
 
             decimal totalAmount;
             decimal patientPayAmount;
@@ -386,7 +397,7 @@ public class BillingService : IBillingService
             : InsuranceCardValidity.Missing;
 
         bool hasInsurance = insuranceCard != null;
-        decimal baseCoveragePct = GetBaseCoveragePct(insuranceCard);
+        decimal baseCoveragePct = await GetBaseCoveragePctAsync(insuranceCard, ct);
         string? cardNum = insuranceCard?.CardNumber;
         string? facility = insuranceCard?.RegisteredFacility;
 
@@ -1464,7 +1475,7 @@ public class BillingService : IBillingService
 
             bool hasInsurance = insuranceCard != null;
             insuranceCardNum = insuranceCard?.CardNumber;
-            baseCoveragePct = GetBaseCoveragePct(insuranceCard);
+            baseCoveragePct = await GetBaseCoveragePctAsync(insuranceCard, ct);
 
             var examService = await _context.Services.AsNoTracking().FirstOrDefaultAsync(s => s.Id == _options.ExamFeeServiceId, ct);
             (serviceItems, totalInvoiceAmount, totalInsurancePaid, totalPatientPayable) =
@@ -1962,7 +1973,8 @@ public class BillingService : IBillingService
                 {
                     Category = MapCategory(item.Category),
                     Description = Truncate(item.Description, 255)!,
-                    Amount = item.Total
+                    Amount = item.Total,
+                    LabOrderId = item.LabOrderId
                 });
             }
 
@@ -1986,7 +1998,8 @@ public class BillingService : IBillingService
                     {
                         Category = MapCategory(item.Category),
                         Description = Truncate(item.Description, 255)!,
-                        Amount = item.Total
+                        Amount = item.Total,
+                        LabOrderId = item.LabOrderId
                     });
                 }
             }
@@ -2273,7 +2286,7 @@ public class BillingService : IBillingService
                 .FirstOrDefaultAsync(s => s.Id == _options.ExamFeeServiceId, ct);
     }
 
-    private decimal GetBaseCoveragePct(InsuranceCard? card)
+    private async Task<decimal> GetBaseCoveragePctAsync(InsuranceCard? card, CancellationToken ct)
     {
         if (card == null) return 0m;
         if (card.IsRegisteredHere)
@@ -2286,7 +2299,9 @@ public class BillingService : IBillingService
             return card.InsurancePlan.CoveragePct;
         }
 
-        return _options.OutOfRoutePct;
+        return _configService != null
+            ? await _configService.GetDecimalAsync("BILLING_OUT_OF_ROUTE_PCT", _options.OutOfRoutePct, ct)
+            : _options.OutOfRoutePct;
     }
 
     private (IReadOnlyList<InvoiceItemDto> Items, decimal TotalAmount, decimal CoveredAmount, decimal PatientAmount) BuildInvoiceLineItems(
@@ -2340,7 +2355,8 @@ public class BillingService : IBillingService
                     true,
                     lineCoverage,
                     coveredAmount,
-                    unitPrice - coveredAmount));
+                    unitPrice - coveredAmount,
+                    order.Id));
             }
         }
 

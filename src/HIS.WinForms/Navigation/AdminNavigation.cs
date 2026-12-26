@@ -61,14 +61,18 @@ public static class AdminNavigation
             new("scheduling", "Lịch khám & Vận hành", new AdminNavItem[]
             {
                 new("weekly-board", "Bảng lịch trực tuần", sp => new WeeklyScheduleBoardPage(Svc<IDepartmentService>(sp), Svc<IDepartmentHeadService>(sp)), AppIcons.Side_WeeklyBoard),
+                new("admin-sched-manage", "Lịch mẫu, Duyệt ca & Sinh Slot", sp => new SchedulingPage(Svc<IDepartmentHeadService>(sp)!, Svc<IDoctorService>(sp)!, Svc<IDepartmentService>(sp)!, Svc<ISlotGenerationService>(sp)!, Svc<IScheduleChangeService>(sp)!, session!, 1, true), AppIcons.Side_WeeklyBoard),
+                new("admin-sched-exceptions", "Duyệt nghỉ & Đổi ca", sp => new SchedulingPage(Svc<IDepartmentHeadService>(sp)!, Svc<IDoctorService>(sp)!, Svc<IDepartmentService>(sp)!, Svc<ISlotGenerationService>(sp)!, Svc<IScheduleChangeService>(sp)!, session!, 2, true), AppIcons.Side_ApproveChange),
+                new("admin-sched-duty", "Phân công trực đêm", sp => new SchedulingPage(Svc<IDepartmentHeadService>(sp)!, Svc<IDoctorService>(sp)!, Svc<IDepartmentService>(sp)!, Svc<ISlotGenerationService>(sp)!, Svc<IScheduleChangeService>(sp)!, session!, 3, true), AppIcons.Side_WeeklyBoard),
                 new("schedule-requests", "Duyệt yêu cầu đổi lịch", sp => new ScheduleChangeApprovalPage(Svc<IScheduleChangeService>(sp), actorId), AppIcons.Side_ApproveChange)
             }, AppIcons.Nav_Schedule),
             new("reports-system", "Báo cáo & Hệ thống", new AdminNavItem[]
             {
                 new("revenue", "Báo cáo doanh thu", sp => new RevenueReportPage(Svc<IAdminReportService>(sp), actorId), AppIcons.Report_Revenue),
                 new("dept-stats", "Thống kê lượt khám khoa", sp => new DepartmentStatsPage(Svc<IAdminReportService>(sp), actorId), AppIcons.Report_DeptStats),
+                new("doctor-kpi", "KPI Bác sĩ theo Khoa", sp => new DoctorKpiPage(Svc<IAdminReportService>(sp), Svc<IDepartmentService>(sp), Svc<IDepartmentHeadService>(sp), session), AppIcons.Report_DeptStats),
                 new("audit-logs", "Nhật ký hoạt động", sp => new AuditLogPage(Svc<IAdminReportService>(sp), actorId), AppIcons.Side_AuditLog),
-                new("booking-config", "Cấu hình đặt lịch", _ => new BookingConfigPage(bookingOptions), AppIcons.Side_Settings)
+                new("booking-config", "Cấu hình hệ thống", sp => new BookingConfigPage(Svc<ISystemConfigurationService>(sp), actorId, bookingOptions), AppIcons.Side_Settings)
             }, AppIcons.Nav_Reports)
         };
     }
