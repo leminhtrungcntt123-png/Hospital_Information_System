@@ -19,6 +19,7 @@ public class RolePermissionsTests
     [InlineData("DEPARTMENT_HEAD", true)]
     [InlineData("DOCTOR", true)]
     [InlineData("NURSE", true)]
+    [InlineData("CASHIER", true)]
     [InlineData("PATIENT", false)]
     [InlineData("UNKNOWN", false)]
     [InlineData(null, false)]
@@ -34,18 +35,32 @@ public class RolePermissionsTests
     }
 
     [Fact]
-    public void NurseAndCashierAccount_MatchDbAndWebRules()
+    public void NurseAndCashierRoles_AreDistinctAndStrictlyScoped()
     {
         var nursePerms = RolePermissions.For("NURSE", "nurse_lan");
         Assert.Contains(RolePermissions.Reception, nursePerms);
         Assert.Contains(RolePermissions.Nurse, nursePerms);
-        Assert.Contains(RolePermissions.Cashier, nursePerms);
+        Assert.DoesNotContain(RolePermissions.Cashier, nursePerms);
         Assert.False(RolePermissions.IsCashierAccount("NURSE", "nurse_lan"));
+        Assert.False(RolePermissions.IsCashierAccount("NURSE", "ketoan"));
 
-        var cashierPerms = RolePermissions.For("NURSE", "ketoan");
-        Assert.Contains(RolePermissions.Cashier, cashierPerms);
-        Assert.True(RolePermissions.IsCashierAccount("NURSE", "ketoan"));
-        Assert.Equal("Thu ngân / Kế toán", RolePermissions.GetRoleDisplayName("NURSE", "ketoan"));
+        var cashierPerms = RolePermissions.For("CASHIER", "ketoan");
+        Assert.Equal(RolePermissions.Cashier, Assert.Single(cashierPerms));
+        Assert.True(RolePermissions.IsCashierAccount("CASHIER", "ketoan"));
+        Assert.True(RolePermissions.IsCashierAccount("CASHIER", "thungan_moi"));
+        Assert.Equal("Thu ngân / Kế toán", RolePermissions.GetRoleDisplayName("CASHIER", "thungan_moi"));
+    }
+
+    [Fact]
+    public void AuthResponse_PreservesDepartmentIdAndType_IndependentlyOfName()
+    {
+        var clinical = new HIS.BLL.DTOs.AuthResponse(1, "bs_nam", "DOCTOR", "BS. Nam", "Nội tổng quát", 1, HIS.Domain.DepartmentType.Clinical);
+        var paraclinical = new HIS.BLL.DTOs.AuthResponse(2, "bs_cls", "DOCTOR", "BS. Hà", "Trung tâm Xét nghiệm", 11, HIS.Domain.DepartmentType.Paraclinical);
+
+        Assert.Equal(1, clinical.DepartmentId);
+        Assert.Equal(HIS.Domain.DepartmentType.Clinical, clinical.DepartmentType);
+        Assert.Equal(11, paraclinical.DepartmentId);
+        Assert.Equal(HIS.Domain.DepartmentType.Paraclinical, paraclinical.DepartmentType);
     }
 
     [Theory]
@@ -54,6 +69,7 @@ public class RolePermissionsTests
     [InlineData("DEPARTMENT_HEAD", "Index", null)]
     [InlineData("DOCTOR", "Index", null)]
     [InlineData("NURSE", "Index", null)]
+    [InlineData("CASHIER", "Index", null)]
     public void WebAccountDashboard_RoutesPatientsToPortalAndStaffToPublicHome(string role, string expectedAction, string? expectedArea)
     {
         var services = new ServiceCollection().BuildServiceProvider();

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.DAL;
 using HIS.Domain;
@@ -15,7 +16,8 @@ namespace HIS.BLL.Services;
 public sealed class ReceptionService(
     AppDbContext db,
     TimeProvider clock,
-    IOptions<BookingOptions> options) : IReceptionService
+    IOptions<BookingOptions> options,
+    ISystemConfigurationService? configService = null) : IReceptionService
 {
     private DateTime Now => DateTime.SpecifyKind(clock.GetLocalNow().DateTime, DateTimeKind.Unspecified);
 
@@ -186,9 +188,12 @@ public sealed class ReceptionService(
                     && s.Status == DoctorScheduleStatus.Approved
                     && s.Shift == (a.Slot.StartTime.Hour < 12 ? ExamShift.Morning : ExamShift.Afternoon))
                 .FirstOrDefaultAsync(ct);
+            var checkInEarlyMinutes = configService != null
+                ? await configService.GetIntAsync("BOOKING_CHECKIN_EARLY_MINUTES", options.Value.CheckInEarlyMinutes, ct)
+                : options.Value.CheckInEarlyMinutes;
             Require(
                 schedule != null
-                    && CanCheckIn(Now, a.Slot.StartTime, Today.ToDateTime(schedule.EndTime), options.Value.CheckInEarlyMinutes),
+                    && CanCheckIn(Now, a.Slot.StartTime, Today.ToDateTime(schedule.EndTime), checkInEarlyMinutes),
                 "Chỉ tiếp nhận lịch khám thuộc ngày hôm nay và bác sĩ có lịch trực hợp lệ.");
             Require(
                 !await db.ScheduleExceptions

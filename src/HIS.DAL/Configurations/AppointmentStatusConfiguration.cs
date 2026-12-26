@@ -29,7 +29,8 @@ public class AppointmentStatusConfiguration : IEntityTypeConfiguration<Appointme
             new AppointmentStatus { Id = 7, Code = "CANCELLED", Name = "Đã hủy", SortOrder = 7, IsTerminal = true },
             new AppointmentStatus { Id = 8, Code = "NO_SHOW", Name = "Không đến", SortOrder = 8, IsTerminal = true },
             new AppointmentStatus { Id = 9, Code = "EXPIRED", Name = "Hết hạn giữ chỗ", SortOrder = 9, IsTerminal = true },
-            new AppointmentStatus { Id = 10, Code = "RESCHEDULE_REQUIRED", Name = "Cần đặt lại lịch", SortOrder = 10, IsTerminal = false }
+            new AppointmentStatus { Id = 10, Code = "RESCHEDULE_REQUIRED", Name = "Cần đặt lại lịch", SortOrder = 10, IsTerminal = false },
+            new AppointmentStatus { Id = 11, Code = "SKIPPED", Name = "Bỏ qua lượt", SortOrder = 11, IsTerminal = false }
         );
     }
 }

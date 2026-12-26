@@ -351,6 +351,11 @@ public sealed class NurseVitalSignsPage : UserControl
                     }
                 }
             }
+            else if (_dgvQueue.Rows.Count > 0 && _dgvQueue.Columns.Contains("MaLich"))
+            {
+                _dgvQueue.Rows[0].Selected = true;
+                _dgvQueue.CurrentCell = _dgvQueue.Rows[0].Cells["MaLich"];
+            }
         }
         finally
         {

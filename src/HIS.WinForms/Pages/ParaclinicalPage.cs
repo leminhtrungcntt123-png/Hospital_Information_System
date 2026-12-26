@@ -37,6 +37,8 @@ public sealed class ParaclinicalPage : UserControl
     private Button _btnOpenFile = null!;
     private PictureBox _picPreview = null!;
     private Button _btnSaveResult = null!;
+    private Button _btnAcceptOrder = null!;
+    private Button _btnNotPerformed = null!;
     private Button _btnPrintReport = null!;
     private Label _lblFooterStatus = null!;
 
@@ -44,6 +46,7 @@ public sealed class ParaclinicalPage : UserControl
     private ParaclinicalOrderDto? _selectedOrder;
     private List<ParamGridRow> _paramRows = [];
     private bool _isLoading;
+    private readonly SemaphoreSlim _dbLock = new(1, 1);
 
     public ParaclinicalPage(
         IDoctorService? doctorService,
@@ -398,7 +401,33 @@ public sealed class ParaclinicalPage : UserControl
         _btnPrintReport.FlatAppearance.BorderSize = 0;
         _btnPrintReport.Click += (_, _) => PrintHardCopy();
 
-        actionFlow.Controls.AddRange([_btnSaveResult, _btnPrintReport]);
+        _btnAcceptOrder = new Button
+        {
+            Text = "▶ Tiếp nhận CLS",
+            Width = 135,
+            Height = 36,
+            BackColor = ThemeColors.DarkBlue,
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
+        };
+        _btnAcceptOrder.FlatAppearance.BorderSize = 0;
+        _btnAcceptOrder.Click += async (_, _) => await AcceptSelectedOrderAsync();
+
+        _btnNotPerformed = new Button
+        {
+            Text = "✖ Không thực hiện",
+            Width = 145,
+            Height = 36,
+            BackColor = ThemeColors.Danger,
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
+        };
+        _btnNotPerformed.FlatAppearance.BorderSize = 0;
+        _btnNotPerformed.Click += async (_, _) => await MarkNotPerformedAsync();
+
+        actionFlow.Controls.AddRange([_btnAcceptOrder, _btnSaveResult, _btnNotPerformed, _btnPrintReport]);
 
         var leftAttachStack = new FlowLayoutPanel
         {
@@ -441,6 +470,7 @@ public sealed class ParaclinicalPage : UserControl
     private async Task LoadOrdersAsync()
     {
         if (_doctorService == null) return;
+        await _dbLock.WaitAsync();
         _isLoading = true;
         try
         {
@@ -472,6 +502,16 @@ public sealed class ParaclinicalPage : UserControl
 
             _lblFooterStatus.Text = $"Tổng số phiếu hiển thị: {_orders.Count}.";
             _lblFooterStatus.ForeColor = ThemeColors.MutedText;
+
+            if (_gridOrders.Rows.Count > 0)
+            {
+                _gridOrders.Rows[0].Selected = true;
+                await BindSelectedOrderCoreAsync();
+            }
+            else
+            {
+                ClearDetails();
+            }
         }
         catch (Exception ex)
         {
@@ -481,16 +521,7 @@ public sealed class ParaclinicalPage : UserControl
         finally
         {
             _isLoading = false;
-        }
-
-        if (_gridOrders.Rows.Count > 0)
-        {
-            _gridOrders.Rows[0].Selected = true;
-            await BindSelectedOrderAsync();
-        }
-        else
-        {
-            ClearDetails();
+            _dbLock.Release();
         }
     }
 
@@ -509,6 +540,19 @@ public sealed class ParaclinicalPage : UserControl
     }
 
     private async Task BindSelectedOrderAsync()
+    {
+        await _dbLock.WaitAsync();
+        try
+        {
+            await BindSelectedOrderCoreAsync();
+        }
+        finally
+        {
+            _dbLock.Release();
+        }
+    }
+
+    private async Task BindSelectedOrderCoreAsync()
     {
         if (_gridOrders.CurrentRow?.Tag is not ParaclinicalOrderDto order)
         {
@@ -675,16 +719,27 @@ public sealed class ParaclinicalPage : UserControl
                 r.IsAbnormal))
             .ToList();
 
-        var res = await _doctorService.SaveParaclinicalResultAsync(
-            new SaveParaclinicalResultRequest(
-                _session.AccountId,
-                _selectedOrder.LabOrderId,
-                _txtResultText.Text,
-                _txtFilePath.Text,
-                itemInputs));
+        _btnSaveResult.Enabled = false;
+        HIS.BLL.Common.Result res;
+        await _dbLock.WaitAsync();
+        try
+        {
+            res = await _doctorService.SaveParaclinicalResultAsync(
+                new SaveParaclinicalResultRequest(
+                    _session.AccountId,
+                    _selectedOrder.LabOrderId,
+                    _txtResultText.Text,
+                    _txtFilePath.Text,
+                    itemInputs));
+        }
+        finally
+        {
+            _dbLock.Release();
+        }
 
         if (!res.IsSuccess)
         {
+            _btnSaveResult.Enabled = true;
             MessageBox.Show(res.Error.Message, "Không thể lưu kết quả", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
@@ -786,5 +841,45 @@ public sealed class ParaclinicalPage : UserControl
         dlg.Controls.Add(page);
         dlg.ShowDialog(this);
         await BindSelectedOrderAsync();
+    }
+
+    private async Task AcceptSelectedOrderAsync()
+    {
+        if (_doctorService == null || _selectedOrder == null || _session == null) return;
+        var res = await _doctorService.AcceptLabOrderAsync(_selectedOrder.LabOrderId, _session.AccountId);
+        if (!res.IsSuccess)
+        {
+            MessageBox.Show(this, res.Error.Message, "Không thể tiếp nhận CLS", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        await LoadOrdersAsync();
+    }
+
+    private async Task MarkNotPerformedAsync()
+    {
+        if (_doctorService == null || _selectedOrder == null || _session == null) return;
+        string? reason = PromptReason("Xác nhận không thực hiện CLS", "Nhập lý do không thực hiện dịch vụ:");
+        if (string.IsNullOrWhiteSpace(reason)) return;
+
+        var res = await _doctorService.MarkLabOrderNotPerformedAsync(_selectedOrder.LabOrderId, _session.AccountId, reason);
+        if (!res.IsSuccess)
+        {
+            MessageBox.Show(this, res.Error.Message, "Không thể cập nhật", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        await LoadOrdersAsync();
+    }
+
+    private static string? PromptReason(string title, string label)
+    {
+        using var dlg = new Form { Text = title, Width = 420, Height = 175, StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false };
+        var lbl = new Label { Text = label, Left = 14, Top = 14, AutoSize = true };
+        var txt = new TextBox { Left = 14, Top = 38, Width = 376 };
+        var ok = new Button { Text = "Xác nhận", Left = 224, Top = 78, Width = 80, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "Hủy", Left = 310, Top = 78, Width = 80, DialogResult = DialogResult.Cancel };
+        dlg.Controls.AddRange([lbl, txt, ok, cancel]);
+        dlg.AcceptButton = ok;
+        dlg.CancelButton = cancel;
+        return dlg.ShowDialog() == DialogResult.OK ? txt.Text : null;
     }
 }

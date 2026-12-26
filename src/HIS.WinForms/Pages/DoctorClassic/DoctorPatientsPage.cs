@@ -144,15 +144,23 @@ public sealed class DoctorPatientsPage : UserControl
         var p = _patients.FirstOrDefault(x => x.Id == id);
         if (p == null) return;
 
-        MessageBox.Show(
+        DoctorPageHelper.ShowDetailDialog(
             this,
-            $"Mã bệnh nhân: {p.PatientCode}\n" +
-            $"Họ và tên: {p.FullName}\n" +
-            $"Giới tính: {p.Gender} | Ngày sinh: {p.DateOfBirth:dd/MM/yyyy} ({p.Age} tuổi)\n" +
-            $"Điện thoại: {p.PhoneNumber}\n" +
-            $"Địa chỉ: {p.Address ?? "-"}",
             $"Hồ sơ bệnh nhân — {p.FullName}",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
+            $"Mã bệnh nhân: {p.PatientCode}   •   Họ và tên: {p.FullName}   •   {p.Age} tuổi ({p.Gender})",
+            AppIcons.Kpi_Patients,
+            new DoctorPageHelper.DetailSectionSpec(
+                "Thông tin cá nhân",
+                AppIcons.Kpi_Patients,
+                new DoctorPageHelper.DetailFieldSpec("Mã bệnh nhân:", p.PatientCode),
+                new DoctorPageHelper.DetailFieldSpec("Họ và tên:", p.FullName),
+                new DoctorPageHelper.DetailFieldSpec("Giới tính:", p.Gender),
+                new DoctorPageHelper.DetailFieldSpec("Ngày sinh:", $"{p.DateOfBirth:dd/MM/yyyy}"),
+                new DoctorPageHelper.DetailFieldSpec("Tuổi:", $"{p.Age} tuổi")),
+            new DoctorPageHelper.DetailSectionSpec(
+                "Thông tin liên hệ",
+                AppIcons.Act_View,
+                new DoctorPageHelper.DetailFieldSpec("Số điện thoại:", p.PhoneNumber),
+                new DoctorPageHelper.DetailFieldSpec("Địa chỉ:", p.Address, true, 96)));
     }
 }

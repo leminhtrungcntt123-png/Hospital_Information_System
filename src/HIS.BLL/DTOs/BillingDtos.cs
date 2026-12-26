@@ -12,7 +12,8 @@ public record InvoiceItemDto(
     bool IsInsuranceCovered,
     decimal CoveragePctApplied,
     decimal CoveredAmount,
-    decimal PatientAmount);
+    decimal PatientAmount,
+    int? LabOrderId = null);
 
 public record InvoiceDetailDto(
     int InvoiceId,
@@ -59,7 +60,17 @@ public record InvoiceDetailDto(
     int? InsurancePlanId = null,
     DateOnly? InsuranceValidFrom = null,
     DateOnly? InsuranceValidTo = null,
-    bool InsuranceIsRegisteredHere = true);
+    bool InsuranceIsRegisteredHere = true,
+    InsuranceCardValidity InsuranceValidity = InsuranceCardValidity.Missing);
+
+public enum InsuranceCardValidity
+{
+    Missing,
+    Active,
+    NotYetValid,
+    Expired,
+    Inactive
+}
 
 public record PendingInvoiceItemDto(
     int AppointmentId,
@@ -77,7 +88,8 @@ public record PendingInvoiceItemDto(
     string? InvoiceNumber,
     string? NationalId = null,
     decimal DepositBalance = 0m,
-    decimal PatientPayAmount = 0m);
+    decimal PatientPayAmount = 0m,
+    DateOnly? DateOfBirth = null);
 
 public record CheckoutInvoiceRequest(
     int AppointmentId,
@@ -290,7 +302,9 @@ public record SettleDischargeRequest(
     string? ApprovedBy = null,
     string? ReceiptEmail = null,
     bool SendReceiptEmail = false,
-    bool RequireCompletedVisit = false);
+    bool RequireCompletedVisit = false,
+    decimal? ExpectedPatientAmount = null,
+    decimal? ExpectedDepositBalance = null);
 
 public record SettleDischargeResultDto(
     int InvoiceId,

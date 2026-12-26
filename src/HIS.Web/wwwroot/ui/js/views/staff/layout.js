@@ -7,7 +7,6 @@ const staffMenus = {
                 ['staff/dashboard', 'grid', 'Bàn làm việc'],
                 ['staff/reception', 'users', 'Tiếp nhận & gọi số'],
                 ['staff/vitals', 'pulse', 'Sinh hiệu'],
-                ['staff/cashier', 'wallet', 'Thu phí & BHYT'],
             ],
         ],
         [
@@ -17,6 +16,9 @@ const staffMenus = {
                 ['staff/schedule', 'calendar', 'Lịch làm việc'],
             ],
         ],
+    ],
+    CASHIER: [
+        ['THU NGÂN', [['staff/cashier', 'wallet', 'Thu phí & BHYT']]],
     ],
     DOCTOR: [
         [
@@ -114,7 +116,8 @@ function staffContent() {
         case 'staff/exceptions':
             return exceptionsPage();
         case 'staff/cashier':
-            return cashierPage();
+            if (config.role === 'CASHIER') return cashierPage();
+            return empty('Bạn không có quyền truy cập chức năng này');
         default:
             return empty(
                 'Trang chưa sẵn sàng',

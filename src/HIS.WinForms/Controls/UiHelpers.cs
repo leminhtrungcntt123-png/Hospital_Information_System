@@ -110,3 +110,30 @@ internal static class UiHelpers
         return grid;
     }
 }
+
+public sealed class UiDbGate
+{
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly AsyncLocal<int> _depth = new();
+
+    public async Task RunAsync(Func<Task> action)
+    {
+        if (_depth.Value > 0)
+        {
+            await action();
+            return;
+        }
+
+        await _gate.WaitAsync();
+        _depth.Value++;
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            _depth.Value--;
+            _gate.Release();
+        }
+    }
+}

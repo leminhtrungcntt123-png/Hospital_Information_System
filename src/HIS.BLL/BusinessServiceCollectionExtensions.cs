@@ -1,5 +1,6 @@
 using FluentValidation;
 using HIS.BLL.Common;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.BLL.Services;
 using Microsoft.Extensions.Configuration;
@@ -12,6 +13,7 @@ public static class BusinessServiceCollectionExtensions
     public static IServiceCollection AddHisBusiness(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<TimeProvider, VietnamTimeProvider>();
+        services.AddMemoryCache();
 
         services.AddOptions<BookingOptions>()
             .Bind(configuration.GetSection(BookingOptions.SectionName))
@@ -52,6 +54,9 @@ public static class BusinessServiceCollectionExtensions
         services.AddScoped<IVitalSignsService, VitalSignsService>();
         services.AddScoped<INurseDashboardService, NurseDashboardService>();
         services.AddScoped<IHospitalCatalogService, HospitalCatalogService>();
+        services.AddScoped<IInpatientService, InpatientService>();
+        services.AddScoped<ISystemConfigurationService, SystemConfigurationService>();
+        services.AddScoped<IOverdueMaintenanceService, OverdueMaintenanceService>();
 
         return services;
     }

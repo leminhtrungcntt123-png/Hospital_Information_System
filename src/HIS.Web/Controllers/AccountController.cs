@@ -74,7 +74,8 @@ public class AccountController : Controller
         {
             "DOCTOR" or "DOC" => "DOCTOR",
             "NURSE" => "NURSE",
-            "ACCOUNTANT" or "CASHIER" => "ACCOUNTANT",
+            "CASHIER" => "CASHIER",
+            "ACCOUNTANT" => "ACCOUNTANT",
             "DEPT_HEAD" or "DEPARTMENT_HEAD" => "DEPARTMENT_HEAD",
             "PATIENT" => "PATIENT",
             _ => "ADMIN"
@@ -462,8 +463,12 @@ public class AccountController : Controller
 
     private static string? ResolveDashboardRole(ClaimsPrincipal user)
     {
-        if (user.IsInRole("ACCOUNTANT")
-            || string.Equals(user.Identity?.Name, "ketoan", StringComparison.OrdinalIgnoreCase))
+        if (user.IsInRole("CASHIER"))
+        {
+            return "CASHIER";
+        }
+
+        if (user.IsInRole("ACCOUNTANT"))
         {
             return "ACCOUNTANT";
         }

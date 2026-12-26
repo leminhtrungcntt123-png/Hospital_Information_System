@@ -84,7 +84,9 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 e.ApprovedByAccount != null ? e.ApprovedByAccount.Username : null,
                 e.ApprovedAt,
                 0,
-                null
+                null,
+                e.IsUrgent,
+                e.IsIncident
             ))
             .ToListAsync(ct);
     }
@@ -156,8 +158,8 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 return Result.Failure("INVALID_STATUS", "Chỉ có thể phê duyệt đề nghị đang ở trạng thái chờ duyệt.");
 
             var today = DateOnly.FromDateTime(LocalNow);
-            if (ex.Date < today)
-                return Result.Failure("PAST_DATE", "Không thể phê duyệt đề nghị đã quá ngày.");
+            if (!ex.IsIncident && await IsExceptionPastDueAsync(ex, today, ct))
+                return Result.Failure("PAST_DATE", "Đơn đã quá thời điểm bắt đầu ca trực, không thể phê duyệt như đơn thông thường.");
 
             if (request.ReplacementDoctorId is > 0)
             {
@@ -387,6 +389,10 @@ public partial class DepartmentHeadService : IDepartmentHeadService
 
             if (ex.Status != ScheduleExceptionStatus.Pending)
                 return Result.Failure("INVALID_STATUS", "Chỉ có thể từ chối đề nghị đang ở trạng thái chờ duyệt.");
+
+            var today = DateOnly.FromDateTime(LocalNow);
+            if (!ex.IsIncident && await IsExceptionPastDueAsync(ex, today, ct))
+                return Result.Failure("PAST_DATE", "Đơn đã quá thời điểm bắt đầu ca trực, không thể từ chối (chỉ xử lý quá hạn thành Expired).");
 
             await using var tx = await _context.Database.BeginTransactionAsync(ct);
             await _context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(11028, 1)", ct);
@@ -914,16 +920,18 @@ public partial class DepartmentHeadService : IDepartmentHeadService
     // 4. Giám sát bệnh án trong khoa
     public async Task<IReadOnlyList<DepartmentMedicalRecordDto>> GetMedicalRecordsAsync(int departmentId, int viewerAccountId, string? ipAddress = null, CancellationToken ct = default)
     {
-        var deptName = await _context.Departments
+        var deptType = await _context.Departments
             .AsNoTracking()
             .Where(d => d.Id == departmentId)
-            .Select(d => d.Name)
+            .Select(d => d.DepartmentType)
             .FirstOrDefaultAsync(ct);
-        bool isParaclinical = !string.IsNullOrWhiteSpace(deptName) &&
-            deptName.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
+        bool isParaclinical = deptType == DepartmentType.Paraclinical;
 
-        var records = await _context.MedicalRecords
+        var outpatientRecords = await _context.MedicalRecords
             .AsNoTracking()
+            .Include(r => r.Doctor)
+            .Include(r => r.Appointment)
+                .ThenInclude(a => a.Patient)
             .Where(r => r.Doctor.DepartmentId == departmentId || (isParaclinical && r.LabOrders.Any()))
             .OrderByDescending(r => r.CreatedAt)
             .Select(r => new DepartmentMedicalRecordDto(
@@ -939,9 +947,44 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 r.PrimaryDiagnosisDesc ?? "—",
                 r.Conclusion ?? (isParaclinical ? "Có chỉ định CLS (" + r.LabOrders.Count() + " phiếu)" : "Đã hoàn thành"),
                 r.ClinicalExamination,
-                r.Symptoms
+                r.Symptoms,
+                "Ngoại trú",
+                r.IsEmergency,
+                r.EmergencyTriageLevel,
+                r.EmergencyIntervention,
+                r.EmergencyOutcome,
+                r.SurgeryRecords.Count()
             ))
             .ToListAsync(ct);
+
+        var inpatientRecords = await _context.InpatientRecords
+            .AsNoTracking()
+            .Include(r => r.Doctor)
+            .Include(r => r.Admission)
+                .ThenInclude(a => a.Patient)
+            .Where(r => r.Admission.DepartmentId == departmentId)
+            .Select(r => new DepartmentMedicalRecordDto(
+                r.Id,
+                r.AdmissionId,
+                r.Admission.AdmissionCode,
+                r.Admission.Patient.FullName,
+                DateTime.Today.Year - r.Admission.Patient.DateOfBirth.Year,
+                r.Admission.Patient.Gender == Gender.Male ? "Nam" : "Nữ",
+                r.Doctor.FullName,
+                r.RecordedAt,
+                r.PrimaryDiagnosisCode ?? "—",
+                r.PrimaryDiagnosisDesc ?? r.Admission.InitialDiagnosis,
+                r.TreatmentPlan ?? (r.Admission.Status == InpatientAdmissionStatus.Discharged ? "Đã xuất viện" : "Đang điều trị nội trú"),
+                r.ClinicalExamination,
+                r.Symptoms,
+                "Nội trú"
+            ))
+            .ToListAsync(ct);
+
+        var records = outpatientRecords
+            .Concat(inpatientRecords)
+            .OrderByDescending(r => r.CreatedAt)
+            .ToList();
 
         // Ghi AccessLog cho hành vi Trưởng khoa xem bệnh án khoa
         _context.AccessLogs.Add(new AccessLog
@@ -1112,13 +1155,12 @@ public partial class DepartmentHeadService : IDepartmentHeadService
         var query = _context.Patients.AsNoTracking();
         if (departmentId.HasValue && departmentId.Value > 0)
         {
-            var deptName = await _context.Departments
+            var deptType = await _context.Departments
                 .AsNoTracking()
                 .Where(d => d.Id == departmentId.Value)
-                .Select(d => d.Name)
+                .Select(d => d.DepartmentType)
                 .FirstOrDefaultAsync(ct);
-            bool isParaclinical = !string.IsNullOrWhiteSpace(deptName) &&
-                deptName.Contains("Cận lâm sàng", StringComparison.OrdinalIgnoreCase);
+            bool isParaclinical = deptType == DepartmentType.Paraclinical;
 
             query = query.Where(p => p.Appointments.Any(a =>
                 a.DepartmentId == departmentId.Value
@@ -1140,5 +1182,35 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 p.Address
             ))
             .ToListAsync(ct);
+    }
+
+    private async Task<bool> IsExceptionPastDueAsync(ScheduleException ex, DateOnly today, CancellationToken ct)
+    {
+        if (ex.Date < today)
+            return true;
+
+        TimeOnly? shiftStart = null;
+        if (ex.ScheduleId.HasValue)
+        {
+            shiftStart = await _context.DoctorSchedules
+                .AsNoTracking()
+                .Where(s => s.Id == ex.ScheduleId.Value)
+                .Select(s => (TimeOnly?)s.StartTime)
+                .FirstOrDefaultAsync(ct);
+        }
+        else if (ex.Shift.HasValue)
+        {
+            shiftStart = await _context.DoctorSchedules
+                .AsNoTracking()
+                .Where(s => s.DoctorId == ex.DoctorId
+                         && s.WorkDate == ex.Date
+                         && s.Shift == ex.Shift.Value
+                         && s.Status != DoctorScheduleStatus.Cancelled
+                         && s.Status != DoctorScheduleStatus.Rejected)
+                .Select(s => (TimeOnly?)s.StartTime)
+                .FirstOrDefaultAsync(ct);
+        }
+
+        return shiftStart.HasValue && ex.Date.ToDateTime(shiftStart.Value) <= LocalNow;
     }
 }

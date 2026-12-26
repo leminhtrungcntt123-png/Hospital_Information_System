@@ -78,9 +78,7 @@ public partial class MainForm
         _adminTopNavPanel!.SendToBack();
         workspacePanel.BringToFront();
 
-        _adminGroups = (_session?.IsAdmin ?? false)
-            ? AdminNavigation.BuildGroups(_session, _serviceProvider)
-            : BuildRoleNavGroups();
+        _adminGroups = DepartmentNavigationBuilder.BuildGroups(_session, _serviceProvider);
 
         RenderTopNavButtons();
         _ = RefreshDatabaseStatusAsync();
@@ -257,6 +255,20 @@ public partial class MainForm
         }
     }
 
+    public void OpenInpatientTreatmentForAdmission(int admissionId)
+    {
+        if (admissionId <= 0) return;
+
+        bool navigated = SelectNavByKey("doc-inpatient")
+            || SelectNavByKey("nurse-inpatient-treatment")
+            || SelectNavByKey("dept-inpatient-treatment");
+
+        if (navigated && _currentPage is InpatientTreatmentPage treatmentPage)
+        {
+            _ = treatmentPage.SelectAdmissionAsync(admissionId);
+        }
+    }
+
     private bool SelectNavByKey(string key)
     {
         EnsureAdminClassicShell();
@@ -274,22 +286,8 @@ public partial class MainForm
         return false;
     }
 
-    private IReadOnlyList<AdminNavGroup> BuildRoleNavGroups()
-    {
-        if (string.Equals(_session?.RoleCode?.Trim(), RolePermissions.DepartmentHeadRole, StringComparison.OrdinalIgnoreCase))
-        {
-            return DepartmentHeadNavigation.BuildGroups(_session, _serviceProvider);
-        }
-        if (string.Equals(_session?.RoleCode?.Trim(), RolePermissions.DoctorRole, StringComparison.OrdinalIgnoreCase))
-        {
-            return DoctorNavigation.BuildGroups(_session, _serviceProvider);
-        }
-        if (string.Equals(_session?.RoleCode?.Trim(), RolePermissions.NurseRole, StringComparison.OrdinalIgnoreCase))
-        {
-            return NurseNavigation.BuildGroups(_session, _serviceProvider);
-        }
-        return Array.Empty<AdminNavGroup>();
-    }
+    private IReadOnlyList<AdminNavGroup> BuildRoleNavGroups() =>
+        DepartmentNavigationBuilder.BuildGroups(_session, _serviceProvider);
 
     private void RenderAllSidebarGroups()
     {
@@ -429,14 +427,18 @@ public partial class MainForm
         _currentPageScope = nextScope;
         if (prevScope != null)
         {
-            try
+            _ = Task.Run(async () =>
             {
-                prevScope.Dispose();
-            }
-            catch
-            {
-                // Ignore if an in-flight async EF/Npgsql read on the previous page has not drained yet.
-            }
+                try
+                {
+                    await Task.Delay(3000);
+                    prevScope.Dispose();
+                }
+                catch
+                {
+                    // Ignore if already disposed or an in-flight read finished late.
+                }
+            });
         }
     }
 

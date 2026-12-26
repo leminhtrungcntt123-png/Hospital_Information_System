@@ -30,8 +30,11 @@ public interface IDoctorService
     // Lấy danh sách chỉ định cận lâm sàng của bác sĩ
     Task<IReadOnlyList<DoctorLabOrderDto>> GetLabOrdersAsync(int doctorId, LabOrderStatus? status = null, CancellationToken cancellationToken = default);
 
-    // Lấy danh sách hồ sơ bệnh án đã hoàn tất của bác sĩ
-    Task<IReadOnlyList<DoctorCompletedRecordDto>> GetCompletedMedicalRecordsAsync(int doctorId, CancellationToken cancellationToken = default);
+    // Lấy danh sách hồ sơ bệnh án đã hoàn tất của bác sĩ (hoặc cả khoa nếu doctorId = 0 và có departmentId)
+    Task<IReadOnlyList<DoctorCompletedRecordDto>> GetCompletedMedicalRecordsAsync(int doctorId, int? departmentId = null, CancellationToken cancellationToken = default);
+
+    // Lấy chi tiết đầy đủ một hồ sơ bệnh án (chẩn đoán + toàn bộ chỉ định/chỉ số CLS + đơn thuốc)
+    Task<DoctorMedicalRecordDetailDto?> GetMedicalRecordDetailAsync(int medicalRecordId, CancellationToken cancellationToken = default);
 
     // Khoa Cận lâm sàng: danh sách phiếu chỉ định liên khoa (lọc theo tên bệnh nhân, trạng thái)
     Task<IReadOnlyList<ParaclinicalOrderDto>> GetParaclinicalOrdersAsync(string? patientSearch = null, LabOrderStatus? status = null, CancellationToken cancellationToken = default);
@@ -39,11 +42,28 @@ public interface IDoctorService
     // Lấy chi tiết bảng chỉ số kết quả của một phiếu chỉ định
     Task<IReadOnlyList<LabResultItemDto>> GetLabResultItemsAsync(int labOrderId, CancellationToken cancellationToken = default);
 
-    // Khoa Cận lâm sàng: lưu kết quả (bảng chỉ số + mô tả + file/ảnh)
+    // Khoa Cận lâm sàng: tiếp nhận, lưu kết quả hoặc xác nhận không thực hiện
+    Task<Result> AcceptLabOrderAsync(int orderId, int performerAccountId, CancellationToken cancellationToken = default);
+    Task<Result> MarkLabOrderNotPerformedAsync(int orderId, int actorAccountId, string reason, CancellationToken cancellationToken = default);
     Task<Result> SaveParaclinicalResultAsync(SaveParaclinicalResultRequest request, CancellationToken cancellationToken = default);
 
     // Cấu hình chỉ số xét nghiệm theo dịch vụ (chỉ Admin & Trưởng khoa CLS)
     Task<IReadOnlyList<LabTestParameterDto>> GetLabTestParametersAsync(int? serviceId = null, bool activeOnly = false, CancellationToken cancellationToken = default);
     Task<Result<int>> SaveLabTestParameterAsync(int actorAccountId, SaveLabTestParameterRequest request, CancellationToken cancellationToken = default);
     Task<Result> DeleteLabTestParameterAsync(int actorAccountId, int parameterId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Tiếp nhận bệnh nhân cấp cứu khẩn trực tiếp vào hàng đợi đang khám của bác sĩ.
+    /// </summary>
+    Task<Result<int>> AdmitEmergencyPatientAsync(int doctorAccountId, AdmitEmergencyRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lấy danh sách hồ sơ phẫu thuật và theo dõi hồi phục theo bệnh án hoặc khoa.
+    /// </summary>
+    Task<IReadOnlyList<SurgeryRecordDto>> GetSurgeryRecordsAsync(int? medicalRecordId = null, int? departmentId = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Tạo mới hoặc cập nhật hồ sơ phẫu thuật và trạng thái hồi phục hậu phẫu.
+    /// </summary>
+    Task<Result<int>> SaveSurgeryRecordAsync(int actorAccountId, SaveSurgeryRecordRequest request, CancellationToken cancellationToken = default);
 }

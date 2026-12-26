@@ -1,6 +1,7 @@
 using System.Data;
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.DAL;
 using HIS.Domain;
@@ -12,7 +13,8 @@ namespace HIS.BLL.Services;
 public sealed class PatientPortalService(
     AppDbContext db,
     TimeProvider clock,
-    IOptions<BookingOptions> options) : IPatientPortalService
+    IOptions<BookingOptions> options,
+    ISystemConfigurationService? configService = null) : IPatientPortalService
 {
     private DateTime Now => DateTime.SpecifyKind(clock.GetLocalNow().DateTime, DateTimeKind.Unspecified);
     private static DateTime AsWallTime(DateTime dt) => DateTime.SpecifyKind(dt, DateTimeKind.Unspecified);
@@ -56,7 +58,10 @@ public sealed class PatientPortalService(
             })
             .ToListAsync(ct);
 
-        var cutoff = Now.AddMinutes(options.Value.CancelCutoffMinutes);
+        var cutoffMinutes = configService != null
+            ? await configService.GetIntAsync("BOOKING_CANCEL_CUTOFF_MINUTES", options.Value.CancelCutoffMinutes, ct)
+            : options.Value.CancelCutoffMinutes;
+        var cutoff = Now.AddMinutes(cutoffMinutes);
         var items = rows.Select(a =>
         {
             var startTime = AsWallTime(a.StartTime);
@@ -122,12 +127,15 @@ public sealed class PatientPortalService(
                 return Result.Failure("INVALID_STATUS", "Trạng thái hiện tại của lịch hẹn không thể hủy.");
             }
 
+            var cutoffMinutes = configService != null
+                ? await configService.GetIntAsync("BOOKING_CANCEL_CUTOFF_MINUTES", options.Value.CancelCutoffMinutes, ct)
+                : options.Value.CancelCutoffMinutes;
             if (currentStatus != AppointmentStatusId.RescheduleRequired
                 && appointment.Slot != null
-                && appointment.Slot.StartTime <= Now.AddMinutes(options.Value.CancelCutoffMinutes))
+                && appointment.Slot.StartTime <= Now.AddMinutes(cutoffMinutes))
             {
                 return Result.Failure("CANCEL_CUTOFF",
-                    $"Chỉ có thể hủy lịch trước giờ khám tối thiểu {options.Value.CancelCutoffMinutes} phút.");
+                    $"Chỉ có thể hủy lịch trước giờ khám tối thiểu {cutoffMinutes} phút.");
             }
 
             var oldStatusId = appointment.StatusId;

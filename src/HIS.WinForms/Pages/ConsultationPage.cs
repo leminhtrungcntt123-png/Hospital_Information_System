@@ -31,7 +31,7 @@ public sealed class ConsultationPage : UserControl
     private int _selectedAppointmentId;
     private bool _isInitializing;
     private bool _suppressQueueSelection;
-    private readonly SemaphoreSlim _vitalsLock = new(1, 1);
+    private readonly UiDbGate _dbGate = new();
     private readonly List<CreateLabOrderItemDto> _pendingLabs = [];
     private readonly List<CreatePrescriptionItemDto> _pendingRx = [];
 
@@ -65,8 +65,24 @@ public sealed class ConsultationPage : UserControl
     private readonly Button _btnHoldForLabs;
     private readonly Button _btnSaveRecord;
 
-    // Tab 2: Labs
+    // Tab 2: Labs (1 row = 1 patient/MedicalRecord, Left = LabResultsViewer, Right = Final Diagnosis & Rx)
     private readonly DataGridView _gridLabOrders;
+    private readonly LabResultsViewerControl _labResultsViewer;
+    private readonly Label _lblPostLabBanner;
+    private readonly TextBox _txtPostIcd;
+    private readonly TextBox _txtPostPrimary;
+    private readonly TextBox _txtPostSecondary;
+    private readonly TextBox _txtPostConclusion;
+    private readonly ComboBox _cboPostMed;
+    private readonly NumericUpDown _numPostQty;
+    private readonly TextBox _txtPostDosage;
+    private readonly DataGridView _gridPostRx;
+    private readonly TextBox _txtPostRxNote;
+    private readonly CheckBox _chkPostReplaceRx;
+    private readonly Button _btnCompleteAfterLab;
+    private readonly List<CreatePrescriptionItemDto> _postRxItems = [];
+    private int _selectedLabRecordId;
+    private bool _suppressLabSelection;
 
     public ConsultationPage(
         IDoctorService doctorService,
@@ -394,32 +410,171 @@ public sealed class ConsultationPage : UserControl
         splitConsult.Panel2.Controls.Add(pnlRight);
         tabConsult.Controls.Add(splitConsult);
 
-        // --- TAB 2: Chỉ định & Chờ kết quả CLS ---
+        // --- TAB 2: Chỉ định & Chờ kết quả CLS (1 dòng / bệnh nhân + chia Trái/Phải) ---
         var tabLabs = new TabPage("Chỉ định & Kết quả CLS") { BackColor = Theme.Canvas, Padding = new Padding(0, 8, 0, 0) };
         var labBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Surface, Padding = new Padding(8, 6, 8, 6), WrapContents = false };
-        var btnPrintSlip = UiHelpers.CreateButton("In phiếu chỉ định", Theme.Surface, Theme.Navy, 135, 29);
-        var btnEnterLab = UiHelpers.CreateButton("Nhập / Đính kèm file KQ", Theme.Blue, Color.White, 175, 29);
-        var btnOpenLabFile = UiHelpers.CreateButton("Mở file kết quả", Theme.Purple, Color.White, 130, 29);
-        var btnViewLabItems = UiHelpers.CreateButton("Xem chỉ số XN", Color.FromArgb(13, 148, 136), Color.White, 130, 29);
-        var btnCompleteAfterLab = UiHelpers.CreateButton("Chẩn đoán tiếp & Chốt ca", Theme.Green, Color.White, 185, 29);
+        var btnPrintSlip = UiHelpers.CreateButton("In phiếu chỉ định", Theme.Surface, Theme.Navy, 145, 29);
+        var btnRefreshLabs = UiHelpers.CreateButton("Làm mới KQ CLS", Theme.Blue, Color.White, 145, 29);
 
         btnPrintSlip.Click += (_, _) => OnPrintLabSlip();
-        btnEnterLab.Click += async (_, _) => await OnEnterLabResultAsync();
-        btnOpenLabFile.Click += (_, _) => OnOpenLabFile();
-        btnViewLabItems.Click += async (_, _) => await OnViewLabItemsAsync();
-        btnCompleteAfterLab.Click += async (_, _) => await OnCompleteAfterLabsAsync();
-        labBar.Controls.AddRange([btnPrintSlip, btnEnterLab, btnOpenLabFile, btnViewLabItems, btnCompleteAfterLab]);
+        btnRefreshLabs.Click += async (_, _) => await RefreshAllTabsAsync();
+        labBar.Controls.AddRange([btnPrintSlip, btnRefreshLabs]);
+
+        var splitMasterDetail = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            Orientation = Orientation.Horizontal,
+            SplitterWidth = 6
+        };
+        bool labMasterSized = false;
+        splitMasterDetail.SizeChanged += (_, _) =>
+        {
+            if (labMasterSized || splitMasterDetail.Height < 360) return;
+            labMasterSized = true;
+            splitMasterDetail.Panel1MinSize = 110;
+            splitMasterDetail.Panel2MinSize = 220;
+            splitMasterDetail.SplitterDistance = Math.Clamp((int)(splitMasterDetail.Height * 0.28), 130, 210);
+        };
 
         _gridLabOrders = UiHelpers.CreateGrid();
-        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "ID", FillWeight = 25 });
         _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Mã phiếu", FillWeight = 55 });
-        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Bệnh nhân", FillWeight = 85 });
-        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Dịch vụ CLS", FillWeight = 95 });
-        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Giá (VNĐ)", FillWeight = 45 });
-        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Trạng thái", FillWeight = 50 });
-        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Kết quả", FillWeight = 110 });
-        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "File KQ", FillWeight = 65 });
-        tabLabs.Controls.Add(_gridLabOrders);
+        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Bệnh nhân", FillWeight = 90 });
+        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Số XN", FillWeight = 35 });
+        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Đã có KQ", FillWeight = 45 });
+        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Dịch vụ chỉ định", FillWeight = 160 });
+        _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Trạng thái ca", FillWeight = 75 });
+        _gridLabOrders.SelectionChanged += async (_, _) => await OnLabCaseSelectedAsync();
+        splitMasterDetail.Panel1.Controls.Add(_gridLabOrders);
+
+        var splitLeftRight = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            Orientation = Orientation.Vertical,
+            SplitterWidth = 6
+        };
+        bool labLrSized = false;
+        splitLeftRight.SizeChanged += (_, _) =>
+        {
+            if (labLrSized || splitLeftRight.Width < 700) return;
+            labLrSized = true;
+            splitLeftRight.Panel1MinSize = 320;
+            splitLeftRight.Panel2MinSize = 340;
+            splitLeftRight.SplitterDistance = Math.Clamp((int)(splitLeftRight.Width * 0.50), 380, 760);
+        };
+
+        _labResultsViewer = new LabResultsViewerControl();
+        splitLeftRight.Panel1.Controls.Add(_labResultsViewer);
+
+        var pnlPostRight = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, AutoScroll = true, Padding = new Padding(12) };
+        var postLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 4
+        };
+        postLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26F));
+        postLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24F));
+        postLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+        postLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+
+        _lblPostLabBanner = new Label
+        {
+            Text = "Chẩn đoán cuối cùng & Kê đơn sau Cận lâm sàng",
+            Dock = DockStyle.Fill,
+            Height = 26,
+            Font = new Font("Segoe UI", 10.5F, FontStyle.Bold),
+            ForeColor = Theme.Navy
+        };
+        postLayout.Controls.Add(_lblPostLabBanner, 0, 0);
+        postLayout.SetColumnSpan(_lblPostLabBanner, 4);
+
+        var fPostIcd = MakeField("Mã ICD-10 *", out _txtPostIcd, 32);
+        var fPostPri = MakeField("Chẩn đoán chính *", out _txtPostPrimary, 32);
+        postLayout.Controls.Add(fPostIcd, 0, 1);
+        postLayout.Controls.Add(fPostPri, 1, 1);
+        postLayout.SetColumnSpan(fPostPri, 3);
+
+        var fPostSec = MakeField("Chẩn đoán phụ", out _txtPostSecondary, 32);
+        var fPostCon = MakeField("Kết luận cuối cùng", out _txtPostConclusion, 32);
+        postLayout.Controls.Add(fPostSec, 0, 2);
+        postLayout.SetColumnSpan(fPostSec, 2);
+        postLayout.Controls.Add(fPostCon, 2, 2);
+        postLayout.SetColumnSpan(fPostCon, 2);
+
+        var lblPostRx = new Label
+        {
+            Text = "Đơn thuốc (tự nạp đơn sơ bộ nếu có — có thể thêm/sửa trước khi chốt):",
+            AutoSize = true,
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            ForeColor = Theme.Green,
+            Margin = new Padding(0, 6, 0, 4)
+        };
+        postLayout.Controls.Add(lblPostRx, 0, 3);
+        postLayout.SetColumnSpan(lblPostRx, 4);
+
+        var postRxBar = new TableLayoutPanel { Dock = DockStyle.Fill, Height = 34, ColumnCount = 4, Margin = new Padding(0, 0, 0, 6) };
+        postRxBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42F));
+        postRxBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68F));
+        postRxBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58F));
+        postRxBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118F));
+
+        _cboPostMed = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 9F) };
+        _numPostQty = new NumericUpDown { Dock = DockStyle.Fill, Minimum = 1, Maximum = 999, Value = 10, Font = new Font("Segoe UI", 9F) };
+        _txtPostDosage = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Liều dùng...", Font = new Font("Segoe UI", 9F) };
+        var btnPostAddRx = UiHelpers.CreateButton("+ Thêm thuốc", Theme.Green, Color.White, 110, 28);
+        btnPostAddRx.Dock = DockStyle.Fill;
+        btnPostAddRx.Click += (_, _) => OnAddPostPrescriptionItem();
+        postRxBar.Controls.Add(_cboPostMed, 0, 0);
+        postRxBar.Controls.Add(_numPostQty, 1, 0);
+        postRxBar.Controls.Add(_txtPostDosage, 2, 0);
+        postRxBar.Controls.Add(btnPostAddRx, 3, 0);
+        postLayout.Controls.Add(postRxBar, 0, 4);
+        postLayout.SetColumnSpan(postRxBar, 4);
+
+        _gridPostRx = UiHelpers.CreateGrid();
+        _gridPostRx.Dock = DockStyle.Fill;
+        _gridPostRx.Height = 120;
+        _gridPostRx.Margin = new Padding(0, 0, 0, 6);
+        _gridPostRx.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Thuốc", FillWeight = 110 });
+        _gridPostRx.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "SL", FillWeight = 35 });
+        _gridPostRx.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Liều dùng", FillWeight = 105 });
+        _gridPostRx.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && e.RowIndex < _postRxItems.Count)
+            {
+                _postRxItems.RemoveAt(e.RowIndex);
+                RebindPostRxGrid();
+            }
+        };
+        postLayout.Controls.Add(_gridPostRx, 0, 5);
+        postLayout.SetColumnSpan(_gridPostRx, 4);
+
+        var fPostRxNote = MakeField("Lời dặn đơn thuốc", out _txtPostRxNote, 32);
+        postLayout.Controls.Add(fPostRxNote, 0, 6);
+        postLayout.SetColumnSpan(fPostRxNote, 2);
+
+        _chkPostReplaceRx = new CheckBox
+        {
+            Text = "Cập nhật thay đơn cũ",
+            Checked = true,
+            AutoSize = true,
+            Font = new Font("Segoe UI", 9F),
+            Margin = new Padding(6, 22, 0, 0)
+        };
+        postLayout.Controls.Add(_chkPostReplaceRx, 2, 6);
+
+        _btnCompleteAfterLab = UiHelpers.CreateButton("✔ Hoàn tất & Chốt ca khám", Theme.Green, Color.White, 195, 36);
+        _btnCompleteAfterLab.Dock = DockStyle.Fill;
+        _btnCompleteAfterLab.Margin = new Padding(0, 14, 0, 0);
+        _btnCompleteAfterLab.Click += async (_, _) => await OnCompleteAfterLabsAsync();
+        postLayout.Controls.Add(_btnCompleteAfterLab, 3, 6);
+
+        pnlPostRight.Controls.Add(postLayout);
+        splitLeftRight.Panel2.Controls.Add(pnlPostRight);
+        splitMasterDetail.Panel2.Controls.Add(splitLeftRight);
+
+        tabLabs.Controls.Add(splitMasterDetail);
         tabLabs.Controls.Add(labBar);
 
         _tabs.TabPages.AddRange([tabConsult, tabLabs]);
@@ -436,7 +591,7 @@ public sealed class ConsultationPage : UserControl
         Load += async (_, _) => await InitializeAsync();
     }
 
-    private async Task InitializeAsync()
+    private Task InitializeAsync() => _dbGate.RunAsync(async () =>
     {
         _isInitializing = true;
         try
@@ -510,6 +665,9 @@ public sealed class ConsultationPage : UserControl
             _cboMed.DisplayMember = "Name";
             _cboMed.ValueMember = "Id";
             _cboMed.DataSource = _medications.Where(m => m.IsActive).ToList();
+            _cboPostMed.DisplayMember = "Name";
+            _cboPostMed.ValueMember = "Id";
+            _cboPostMed.DataSource = _medications.Where(m => m.IsActive).ToList();
 
             await RefreshAllTabsAsync();
         }
@@ -522,9 +680,9 @@ public sealed class ConsultationPage : UserControl
         {
             _isInitializing = false;
         }
-    }
+    });
 
-    private async Task RefreshAllTabsAsync()
+    private Task RefreshAllTabsAsync() => _dbGate.RunAsync(async () =>
     {
         if (_selectedDoctorId <= 0) return;
         try
@@ -570,19 +728,56 @@ public sealed class ConsultationPage : UserControl
             }
 
             _labOrders = await _doctorService.GetLabOrdersAsync(_selectedDoctorId);
-            _gridLabOrders.Rows.Clear();
-            foreach (var o in _labOrders)
+            var activeCases = _labOrders
+                .Where(o => o.AppointmentStatusId != (int)AppointmentStatusId.Completed)
+                .GroupBy(o => o.MedicalRecordId)
+                .Select(g => new
+                {
+                    MedicalRecordId = g.Key,
+                    First = g.First(),
+                    TotalCount = g.Count(),
+                    DoneCount = g.Count(x => x.Status == LabOrderStatus.Completed),
+                    ServicesSummary = string.Join(", ", g.Select(x => x.ServiceName))
+                })
+                .ToList();
+
+            _suppressLabSelection = true;
+            try
             {
-                int idx = _gridLabOrders.Rows.Add(
-                    o.LabOrderId,
-                    o.AppointmentCode,
-                    o.PatientName,
-                    o.ServiceName,
-                    $"{o.ServicePrice:N0}",
-                    o.Status,
-                    o.ResultText ?? "—",
-                    string.IsNullOrWhiteSpace(o.ResultFilePath) ? "—" : Path.GetFileName(o.ResultFilePath));
-                _gridLabOrders.Rows[idx].Tag = o;
+                _gridLabOrders.Rows.Clear();
+                foreach (var c in activeCases)
+                {
+                    string caseStatus = c.DoneCount == c.TotalCount
+                        ? "Đủ KQ - Chờ kết luận"
+                        : "Đang chờ Khoa CLS";
+                    int idx = _gridLabOrders.Rows.Add(
+                        c.First.AppointmentCode,
+                        c.First.PatientName,
+                        c.TotalCount,
+                        $"{c.DoneCount}/{c.TotalCount}",
+                        c.ServicesSummary,
+                        caseStatus);
+                    _gridLabOrders.Rows[idx].Tag = c.MedicalRecordId;
+                }
+
+                if (_gridLabOrders.Rows.Count > 0)
+                {
+                    _gridLabOrders.Rows[0].Selected = true;
+                    _gridLabOrders.CurrentCell = _gridLabOrders.Rows[0].Cells[0];
+                }
+            }
+            finally
+            {
+                _suppressLabSelection = false;
+            }
+
+            if (_gridLabOrders.Rows.Count > 0)
+            {
+                await OnLabCaseSelectedAsync();
+            }
+            else
+            {
+                ClearLabCaseDetail();
             }
 
             if (_gridQueue.Rows.Count > 0)
@@ -604,37 +799,29 @@ public sealed class ConsultationPage : UserControl
             _lblStatus.Text = $"Lỗi tải dữ liệu khám: {ex.Message}";
             _lblStatus.ForeColor = Theme.Red;
         }
-    }
+    });
 
-    private async Task OnQueueSelectedAsync()
+    private Task OnQueueSelectedAsync() => _dbGate.RunAsync(async () =>
     {
         if (_suppressQueueSelection) return;
         if (_gridQueue.CurrentRow?.Tag is not QueuePatientDto q) return;
         _selectedAppointmentId = q.AppointmentId;
         _lblPatientBanner.Text = $"Đang chọn: {q.PatientName} · Mã phiếu: {q.AppointmentCode} · STT: {q.QueueNumber ?? "—"}";
 
-        await _vitalsLock.WaitAsync();
-        try
+        var vitals = await _vitalSignsService.GetDetailAsync(_session.AccountId, q.AppointmentId);
+        if (vitals.IsSuccess && vitals.Value != null)
         {
-            var vitals = await _vitalSignsService.GetDetailAsync(_session.AccountId, q.AppointmentId);
-            if (vitals.IsSuccess && vitals.Value != null)
-            {
-                var v = vitals.Value;
-                _lblVitals.Text = $"SINH HIỆU (ĐD {v.RecordedByNurseName ?? "—"}):\n" +
-                                  $"• Mạch: {v.Pulse?.ToString() ?? "—"} l/p   |   Huyết áp: {v.SystolicBp}/{v.DiastolicBp} mmHg\n" +
-                                  $"• Nhiệt độ: {v.Temperature?.ToString("0.0") ?? "—"} °C   |   SpO2: {v.Spo2?.ToString() ?? "—"}%\n" +
-                                  $"• Cân nặng: {v.Weight?.ToString("0.0") ?? "—"} kg   |   Chiều cao: {v.Height?.ToString("0.0") ?? "—"} cm";
-            }
-            else
-            {
-                _lblVitals.Text = "Chưa ghi nhận sinh hiệu cho lượt khám này.";
-            }
+            var v = vitals.Value;
+            _lblVitals.Text = $"SINH HIỆU (ĐD {v.RecordedByNurseName ?? "—"}):\n" +
+                              $"• Mạch: {v.Pulse?.ToString() ?? "—"} l/p   |   Huyết áp: {v.SystolicBp}/{v.DiastolicBp} mmHg\n" +
+                              $"• Nhiệt độ: {v.Temperature?.ToString("0.0") ?? "—"} °C   |   SpO2: {v.Spo2?.ToString() ?? "—"}%\n" +
+                              $"• Cân nặng: {v.Weight?.ToString("0.0") ?? "—"} kg   |   Chiều cao: {v.Height?.ToString("0.0") ?? "—"} cm";
         }
-        finally
+        else
         {
-            _vitalsLock.Release();
+            _lblVitals.Text = "Chưa ghi nhận sinh hiệu cho lượt khám này.";
         }
-    }
+    });
 
     private async Task OnCallNextAsync()
     {
@@ -704,7 +891,7 @@ public sealed class ConsultationPage : UserControl
         _txtMedDosage.Clear();
     }
 
-    private async Task OnSaveMedicalRecordAsync(bool holdForLabs)
+    private Task OnSaveMedicalRecordAsync(bool holdForLabs) => _dbGate.RunAsync(async () =>
     {
         if (_selectedAppointmentId <= 0 || _selectedDoctorId <= 0)
         {
@@ -785,17 +972,19 @@ public sealed class ConsultationPage : UserControl
         {
             MessageBox.Show(this, ex.Message, "Lỗi lưu bệnh án", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
-    }
+    });
 
     private void OnPrintLabSlip()
     {
-        if (_gridLabOrders.CurrentRow?.Tag is not DoctorLabOrderDto selected)
+        if (_gridLabOrders.CurrentRow?.Tag is not int recordId)
         {
-            MessageBox.Show(this, "Vui lòng chọn một phiếu chỉ định để in.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "Vui lòng chọn một bệnh nhân để in phiếu chỉ định.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
-        var ordersOfVisit = _labOrders.Where(o => o.MedicalRecordId == selected.MedicalRecordId).ToList();
+        var ordersOfVisit = _labOrders.Where(o => o.MedicalRecordId == recordId).ToList();
+        if (ordersOfVisit.Count == 0) return;
+        var selected = ordersOfVisit[0];
         decimal total = ordersOfVisit.Sum(o => o.ServicePrice);
         string doctorName = (_cboDoctor.SelectedItem as DoctorListItemDto)?.FullName ?? _session.FullName;
 
@@ -829,121 +1018,117 @@ public sealed class ConsultationPage : UserControl
         preview.ShowDialog(this);
     }
 
-    private async Task OnEnterLabResultAsync()
+    private void ClearLabCaseDetail()
     {
-        if (_gridLabOrders.CurrentRow?.Tag is not DoctorLabOrderDto order)
-        {
-            MessageBox.Show(this, "Vui lòng chọn chỉ định cần nhập kết quả.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        using var dlg = new LabResultEditDialog(order);
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-
-        var res = await _doctorService.SaveLabResultAsync(_selectedDoctorAccountId, order.LabOrderId, dlg.ResultText, dlg.ResultFilePath);
-        if (!res.IsSuccess)
-        {
-            MessageBox.Show(this, res.Error.Message, "Lỗi lưu kết quả", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
-        }
-        await RefreshAllTabsAsync();
+        _selectedLabRecordId = 0;
+        _labResultsViewer.BindLabOrders(null);
+        _lblPostLabBanner.Text = "Chưa có ca chờ kết luận";
+        _txtPostIcd.Clear();
+        _txtPostPrimary.Clear();
+        _txtPostSecondary.Clear();
+        _txtPostConclusion.Clear();
+        _txtPostRxNote.Clear();
+        _postRxItems.Clear();
+        RebindPostRxGrid();
+        _btnCompleteAfterLab.Enabled = false;
     }
 
-    private void OnOpenLabFile()
+    private Task OnLabCaseSelectedAsync() => _dbGate.RunAsync(async () =>
     {
-        if (_gridLabOrders.CurrentRow?.Tag is not DoctorLabOrderDto order || string.IsNullOrWhiteSpace(order.ResultFilePath))
+        if (_suppressLabSelection) return;
+        if (_gridLabOrders.CurrentRow?.Tag is not int recordId)
         {
-            MessageBox.Show(this, "Chỉ định này chưa có tệp kết quả đính kèm.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            ClearLabCaseDetail();
             return;
         }
-        try
+
+        _selectedLabRecordId = recordId;
+        var detail = await _doctorService.GetMedicalRecordDetailAsync(recordId);
+        if (detail == null)
         {
-            var path = Path.IsPathRooted(order.ResultFilePath)
-                ? order.ResultFilePath
-                : Path.Combine(AppContext.BaseDirectory, order.ResultFilePath);
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            ClearLabCaseDetail();
+            return;
         }
-        catch (Exception ex)
+
+        _labResultsViewer.BindLabOrders(
+            detail.LabOrders,
+            $"Bệnh nhân: {detail.PatientName} ({detail.AppointmentCode}) — {detail.LabOrders.Count} xét nghiệm");
+
+        bool allLabsDone = detail.LabOrders.All(l => l.Status == LabOrderStatus.Completed);
+        _lblPostLabBanner.Text = allLabsDone
+            ? $"Chẩn đoán cuối & Kê đơn — {detail.PatientName}"
+            : $"Chẩn đoán cuối ({detail.LabOrders.Count(l => l.Status == LabOrderStatus.Completed)}/{detail.LabOrders.Count} XN xong)";
+        _btnCompleteAfterLab.Enabled = allLabsDone && detail.AppointmentStatusId == (int)AppointmentStatusId.InProgress;
+
+        _txtPostIcd.Text = detail.PrimaryDiagnosisCode ?? string.Empty;
+        _txtPostPrimary.Text = detail.PrimaryDiagnosisDesc ?? string.Empty;
+        _txtPostSecondary.Text = detail.SecondaryDiagnosis ?? string.Empty;
+        _txtPostConclusion.Text = detail.Conclusion ?? string.Empty;
+        _txtPostRxNote.Text = detail.PrescriptionNote ?? string.Empty;
+
+        _postRxItems.Clear();
+        foreach (var pi in detail.PrescriptionItems)
         {
-            MessageBox.Show(this, $"Không mở được tệp: {ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            _postRxItems.Add(new CreatePrescriptionItemDto
+            {
+                MedicationId = pi.MedicationId,
+                Quantity = pi.Quantity,
+                Dosage = pi.Dosage,
+                UsageInstructions = pi.UsageInstructions
+            });
+        }
+        RebindPostRxGrid();
+    });
+
+    private void OnAddPostPrescriptionItem()
+    {
+        if (_cboPostMed.SelectedItem is not AdminMedicationRow med) return;
+        _postRxItems.Add(new CreatePrescriptionItemDto
+        {
+            MedicationId = med.Id,
+            Quantity = (int)_numPostQty.Value,
+            Dosage = _txtPostDosage.Text.Trim(),
+            UsageInstructions = _txtPostDosage.Text.Trim()
+        });
+        _txtPostDosage.Clear();
+        RebindPostRxGrid();
+    }
+
+    private void RebindPostRxGrid()
+    {
+        _gridPostRx.Rows.Clear();
+        foreach (var item in _postRxItems)
+        {
+            var medName = _medications.FirstOrDefault(m => m.Id == item.MedicationId)?.Name ?? $"Thuốc #{item.MedicationId}";
+            _gridPostRx.Rows.Add(medName, item.Quantity, item.Dosage ?? "—");
         }
     }
 
-    private async Task OnViewLabItemsAsync()
+    private Task OnCompleteAfterLabsAsync() => _dbGate.RunAsync(async () =>
     {
-        if (_gridLabOrders.CurrentRow?.Tag is not DoctorLabOrderDto order)
+        if (_selectedLabRecordId <= 0)
         {
-            MessageBox.Show(this, "Vui lòng chọn một phiếu chỉ định để xem chỉ số.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "Vui lòng chọn bệnh nhân để chốt ca khám.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
-        var items = await _doctorService.GetLabResultItemsAsync(order.LabOrderId);
-        using var dlg = new Form
+        if (string.IsNullOrWhiteSpace(_txtPostIcd.Text) || string.IsNullOrWhiteSpace(_txtPostPrimary.Text))
         {
-            Text = $"Kết quả CLS: {order.ServiceName} — {order.PatientName}",
-            Size = new Size(760, 460),
-            StartPosition = FormStartPosition.CenterParent
-        };
-        var grid = UiHelpers.CreateGrid();
-        grid.Dock = DockStyle.Fill;
-        grid.ReadOnly = true;
-        grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.ParameterName), HeaderText = "Chỉ số", FillWeight = 34 });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.Value), HeaderText = "Kết quả", FillWeight = 22 });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.Unit), HeaderText = "Đơn vị", FillWeight = 14 });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.ReferenceRange), HeaderText = "Ngưỡng chuẩn", FillWeight = 20 });
-        grid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = nameof(LabResultItemDto.IsAbnormal), HeaderText = "Bất thường", FillWeight = 10 });
-        grid.DataSource = items.ToList();
-
-        var summary = new TextBox
-        {
-            Dock = DockStyle.Bottom,
-            Height = 90,
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            Text = string.IsNullOrWhiteSpace(order.ResultText) ? "(Không có ghi chú kết luận từ khoa CLS)" : order.ResultText
-        };
-        dlg.Controls.Add(grid);
-        dlg.Controls.Add(summary);
-        dlg.ShowDialog(this);
-    }
-
-    private async Task OnCompleteAfterLabsAsync()
-    {
-        if (_gridLabOrders.CurrentRow?.Tag is not DoctorLabOrderDto order)
-        {
-            MessageBox.Show(this, "Vui lòng chọn chỉ định đã có kết quả để chẩn đoán tiếp.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "Vui lòng nhập đầy đủ mã ICD-10 và chẩn đoán chính.", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-
-        var pendingOrders = _labOrders
-            .Where(o => o.MedicalRecordId == order.MedicalRecordId && o.Status != LabOrderStatus.Completed)
-            .ToList();
-        if (pendingOrders.Count > 0)
-        {
-            MessageBox.Show(
-                this,
-                $"Bệnh án #{order.MedicalRecordId} vẫn còn {pendingOrders.Count} chỉ định chưa có kết quả xét nghiệm.\nVui lòng nhập/nhận đầy đủ kết quả cận lâm sàng trước khi kết luận cuối cùng!",
-                "Chưa đủ kết quả xét nghiệm",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
-            return;
-        }
-
-        using var dlg = new CompleteAfterLabsDialog(order, _medications);
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
         var res = await _doctorService.CompleteRecordAfterLabsAsync(new CompleteRecordAfterLabsRequest
         {
-            MedicalRecordId = order.MedicalRecordId,
+            MedicalRecordId = _selectedLabRecordId,
             DoctorId = _selectedDoctorId,
-            PrimaryDiagnosisCode = dlg.IcdCode,
-            PrimaryDiagnosisDesc = dlg.PrimaryDesc,
-            SecondaryDiagnosis = dlg.SecondaryDesc,
-            Conclusion = dlg.Conclusion,
-            PrescriptionNote = dlg.RxNote,
-            ReplaceExistingPrescriptions = dlg.ReplaceExistingPrescriptions,
-            PrescriptionItems = dlg.PrescriptionItems,
+            PrimaryDiagnosisCode = _txtPostIcd.Text.Trim(),
+            PrimaryDiagnosisDesc = _txtPostPrimary.Text.Trim(),
+            SecondaryDiagnosis = _txtPostSecondary.Text.Trim(),
+            Conclusion = _txtPostConclusion.Text.Trim(),
+            PrescriptionNote = _txtPostRxNote.Text.Trim(),
+            ReplaceExistingPrescriptions = _chkPostReplaceRx.Checked,
+            PrescriptionItems = _postRxItems.ToList(),
             IpAddress = "127.0.0.1"
         });
 
@@ -952,7 +1137,8 @@ public sealed class ConsultationPage : UserControl
             MessageBox.Show(this, res.Error.Message, "Không thể chốt ca khám", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        MessageBox.Show(this, "Đã hoàn tất chẩn đoán cuối cùng và chốt ca khám!", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+        MessageBox.Show(this, "Đã hoàn tất chẩn đoán cuối cùng và chốt ca khám! Hồ sơ đã chuyển sang mục 'Hồ sơ đã hoàn tất'.", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
         await RefreshAllTabsAsync();
-    }
+    });
 }

@@ -20,10 +20,17 @@ public sealed class SchedulingPage : UserControl
     private int _currentDepartmentId;
     private int _currentDoctorId;
     private bool _isInitializing;
+    private readonly int _initialTabIndex;
     private IReadOnlyList<DepartmentListItemDto> _departments = [];
     private IReadOnlyList<DoctorListItemDto> _deptDoctors = [];
     private IReadOnlyList<ClinicRoomDto> _deptRooms = [];
     private IReadOnlyList<SchedulingPeriodDto> _periods = [];
+    private IReadOnlyList<DepartmentScheduleItemDto> _cachedSchedules = [];
+    private IReadOnlyList<DepartmentDutyShiftDto> _cachedDuties = [];
+
+    private readonly TimetableHostPanel _myScheduleHost;
+    private readonly TimetableHostPanel _manageScheduleHost;
+    private readonly TimetableHostPanel _dutyHost;
 
     private readonly ComboBox _cboDepartment;
     private readonly Label _lblRoleContext;
@@ -71,7 +78,9 @@ public sealed class SchedulingPage : UserControl
         IDepartmentService departmentService,
         ISlotGenerationService slotService,
         IScheduleChangeService scheduleChangeService,
-        UserSession session)
+        UserSession session,
+        int initialTabIndex = 0,
+        bool hideTabHeaders = false)
     {
         _headService = headService;
         _doctorService = doctorService;
@@ -79,6 +88,7 @@ public sealed class SchedulingPage : UserControl
         _slotService = slotService;
         _scheduleChangeService = scheduleChangeService;
         _session = session;
+        _initialTabIndex = initialTabIndex;
 
         Dock = DockStyle.Fill;
         BackColor = Theme.Canvas;
@@ -115,12 +125,12 @@ public sealed class SchedulingPage : UserControl
             if (_cboDepartment.SelectedItem is DepartmentListItemDto d && d.Id > 0 && d.Id != _currentDepartmentId)
             {
                 _currentDepartmentId = d.Id;
-                await LoadDepartmentDataAsync();
+                await _dbGate.RunAsync(LoadDepartmentDataAsync);
             }
         };
 
         var btnRefreshAll = UiHelpers.CreateButton("Làm mới dữ liệu", Theme.Surface, Theme.Navy, 130, 30);
-        btnRefreshAll.Click += async (_, _) => await LoadDepartmentDataAsync();
+        btnRefreshAll.Click += async (_, _) => await _dbGate.RunAsync(LoadDepartmentDataAsync);
 
         _lblRoleContext = new Label
         {
@@ -158,9 +168,12 @@ public sealed class SchedulingPage : UserControl
         var tabDoctor = new TabPage("Lịch của tôi & Xin nghỉ") { BackColor = Theme.Canvas, Padding = new Padding(0, 8, 0, 0) };
         var docBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Surface, Padding = new Padding(8, 6, 8, 6), WrapContents = false };
         var btnSendEx = UiHelpers.CreateButton("+ Xin nghỉ / Đổi ca", Theme.Amber, Color.White, 155, 29);
-        btnSendEx.Click += async (_, _) => await OnCreateExceptionAsync();
+        btnSendEx.Click += async (_, _) => await OnCreateExceptionAsync(false);
+        var btnSendIncident = UiHelpers.CreateButton("+ Báo cáo sự cố quá giờ", Theme.Red, Color.White, 185, 29);
+        btnSendIncident.Click += async (_, _) => await OnCreateExceptionAsync(true);
         docBar.Controls.AddRange([
             btnSendEx,
+            btnSendIncident,
             new Label { Text = "Trưởng khoa sẽ xem xét và phân công bác sĩ thay thế phù hợp trong khoa.", AutoSize = true, Margin = new Padding(12, 7, 0, 0), Font = new Font("Segoe UI", 8.5F, FontStyle.Italic), ForeColor = Theme.Muted }
         ]);
 
@@ -184,7 +197,17 @@ public sealed class SchedulingPage : UserControl
         _gridMyExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Thay thế", FillWeight = 85 });
         _gridMyExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Lý do", FillWeight = 110 });
         _gridMyExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Trạng thái", FillWeight = 55 });
-        splitDoc.Panel1.Controls.Add(_gridMySchedules);
+        _myScheduleHost = new TimetableHostPanel(_gridMySchedules, (weekStart, grid) =>
+        {
+            var myScheds = _cachedSchedules
+                .Where(x => x.Status != DoctorScheduleStatus.Bidding && (_currentDoctorId == 0 || x.DoctorId == _currentDoctorId))
+                .ToList();
+            var myDuties = _cachedDuties
+                .Where(d => _currentDoctorId == 0 || d.AccountId == _session.AccountId)
+                .ToList();
+            WeeklyTimetableGridHelper.BindShiftTimetable(grid, weekStart, myScheds, myDuties);
+        });
+        splitDoc.Panel1.Controls.Add(_myScheduleHost);
         splitDoc.Panel2.Controls.Add(_gridMyExceptions);
         tabDoctor.Controls.Add(splitDoc);
         tabDoctor.Controls.Add(docBar);
@@ -256,8 +279,8 @@ public sealed class SchedulingPage : UserControl
         _cboMatrixShift.SelectedIndex = 0;
         var btnLoadMatrix = UiHelpers.CreateButton("Xem ma trận duyệt", Theme.Surface, Theme.Navy, 135, 28);
         _cboAssignRoom = new ComboBox { Width = 120, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 9F), Margin = new Padding(8, 2, 8, 0) };
-        var btnInspectShift = UiHelpers.CreateButton("Chi tiết & Duyệt", Theme.Blue, Color.White, 130, 28);
-        var btnApproveShift = UiHelpers.CreateButton("✔ Duyệt gán phòng", Theme.Green, Color.White, 150, 28);
+        var btnInspectShift = UiHelpers.CreateButton("Chi tiết & Duyệt", Theme.Blue, Color.White, 140, 28);
+        var btnApproveShift = UiHelpers.CreateButton("✔ Duyệt gán phòng", Theme.Green, Color.White, 160, 28);
         var btnReallocShift = UiHelpers.CreateButton("⇄ Điều chuyển ca", Theme.Amber, Color.White, 135, 28);
 
         btnLoadMatrix.Click += async (_, _) => await LoadDecisionMatrixAsync();
@@ -268,9 +291,8 @@ public sealed class SchedulingPage : UserControl
 
         _gridDecisionMatrix = UiHelpers.CreateGrid();
         _gridDecisionMatrix.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "ID Lịch", FillWeight = 30 });
-        _gridDecisionMatrix.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Bác sĩ", FillWeight = 90 });
-        _gridDecisionMatrix.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Loại HĐ", FillWeight = 50 });
-        _gridDecisionMatrix.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Ưu tiên luân phiên", FillWeight = 85 });
+        _gridDecisionMatrix.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Bác sĩ", FillWeight = 95 });
+        _gridDecisionMatrix.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Ưu tiên luân phiên", FillWeight = 90 });
         _gridDecisionMatrix.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Số ca kỳ (Min-Max)", FillWeight = 65 });
         _gridDecisionMatrix.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Trùng trực đêm", FillWeight = 50 });
         _gridDecisionMatrix.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Tái khám", FillWeight = 40 });
@@ -279,7 +301,28 @@ public sealed class SchedulingPage : UserControl
         _gridSchedules.CellDoubleClick += async (_, _) => await OnScheduleRowDoubleClickAsync();
         _gridDecisionMatrix.CellDoubleClick += async (_, _) => await OnInspectShiftDecisionAsync();
 
-        splitManage.Panel1.Controls.Add(_gridSchedules);
+        _manageScheduleHost = new TimetableHostPanel(_gridSchedules, (weekStart, board) =>
+            WeeklyTimetableGridHelper.BindShiftTimetable(board, weekStart, _cachedSchedules));
+        _manageScheduleHost.TimetableBoard.CardClicked += async item =>
+        {
+            if (item.Tag is DepartmentScheduleItemDto sched)
+            {
+                SelectGridRowByTag(_gridSchedules, sched, s => ((DepartmentScheduleItemDto)s).Id == sched.Id);
+            }
+            _dtpMatrixDate.Value = item.Day.ToDateTime(TimeOnly.MinValue);
+            _cboMatrixShift.SelectedIndex = item.Shift == ExamShift.Afternoon ? 1 : 0;
+            await _dbGate.RunAsync(LoadDecisionMatrixAsync);
+        };
+        _manageScheduleHost.TimetableBoard.CardDoubleClicked += async item =>
+        {
+            if (item.Tag is DepartmentScheduleItemDto sched)
+            {
+                SelectGridRowByTag(_gridSchedules, sched, s => ((DepartmentScheduleItemDto)s).Id == sched.Id);
+                await OnEditSelectedScheduleAsync();
+            }
+        };
+
+        splitManage.Panel1.Controls.Add(_manageScheduleHost);
         splitManage.Panel2.Controls.Add(_gridDecisionMatrix);
         splitManage.Panel2.Controls.Add(matrixBar);
         tabManage.Controls.Add(splitManage);
@@ -307,10 +350,12 @@ public sealed class SchedulingPage : UserControl
         _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Ngày", FillWeight = 50 });
         _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Ca", FillWeight = 45 });
         _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Bác sĩ xin", FillWeight = 85 });
-        _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Loại", FillWeight = 50 });
-        _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "BS thay thế", FillWeight = 85 });
-        _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Lý do", FillWeight = 110 });
-        _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Trạng thái", FillWeight = 55 });
+        _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Loại", FillWeight = 45 });
+        _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Phân loại", FillWeight = 60 });
+        _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "BS thay thế", FillWeight = 80 });
+        _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Lý do", FillWeight = 100 });
+        _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Trạng thái", FillWeight = 50 });
+        _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Người duyệt / Lúc", FillWeight = 85 });
         tabExceptions.Controls.Add(_gridExceptions);
         tabExceptions.Controls.Add(exBar);
 
@@ -331,7 +376,17 @@ public sealed class SchedulingPage : UserControl
         _gridDutyShifts.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Kết thúc", FillWeight = 70 });
         _gridDutyShifts.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Ghi chú", FillWeight = 100 });
         _gridDutyShifts.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Người phân công", FillWeight = 75 });
-        tabDuty.Controls.Add(_gridDutyShifts);
+        _dutyHost = new TimetableHostPanel(_gridDutyShifts, (weekStart, board) =>
+            WeeklyTimetableGridHelper.BindNightDutyTimetable(board, weekStart, _cachedDuties));
+        _dutyHost.TimetableBoard.CardClicked += item =>
+        {
+            if (item.Tag is DepartmentDutyShiftDto ds)
+            {
+                SelectGridRowByTag(_gridDutyShifts, ds, d => ((DepartmentDutyShiftDto)d).Id == ds.Id);
+            }
+        };
+        _dutyHost.TimetableBoard.CardDoubleClicked += _ => _dutyHost.SetMode(false);
+        tabDuty.Controls.Add(_dutyHost);
         tabDuty.Controls.Add(dutyBar);
 
         // --- TAB 6: Giám sát khoa ---
@@ -367,6 +422,19 @@ public sealed class SchedulingPage : UserControl
             _tabs.TabPages.AddRange([tabDoctor, tabShiftBidding]);
         }
 
+        if (_initialTabIndex >= 0 && _initialTabIndex < _tabs.TabPages.Count)
+        {
+            _tabs.SelectedIndex = _initialTabIndex;
+        }
+
+        if (hideTabHeaders)
+        {
+            _tabs.Appearance = TabAppearance.FlatButtons;
+            _tabs.ItemSize = new Size(0, 1);
+            _tabs.SizeMode = TabSizeMode.Fixed;
+            _tabs.Padding = new Point(0, 0);
+        }
+
         var statusPanel = new Panel { Dock = DockStyle.Bottom, Height = 26, BackColor = Theme.Canvas };
         _lblStatus = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8.5F), ForeColor = Theme.Muted, Text = "Đang khởi tạo..." };
         statusPanel.Controls.Add(_lblStatus);
@@ -376,8 +444,10 @@ public sealed class SchedulingPage : UserControl
         Controls.Add(topBar);
         Controls.Add(header);
 
-        Load += async (_, _) => await InitializeDataAsync();
+        Load += async (_, _) => await _dbGate.RunAsync(InitializeDataAsync);
     }
+
+    private readonly UiDbGate _dbGate = new();
 
     private async Task InitializeDataAsync()
     {
@@ -493,6 +563,10 @@ public sealed class SchedulingPage : UserControl
             var duties = await _headService.GetDutyShiftsAsync(_currentDepartmentId);
             var myDuties = duties.Where(d => _currentDoctorId == 0 || d.AccountId == _session.AccountId).ToList();
 
+            _cachedSchedules = schedules;
+            _cachedDuties = duties;
+            _myScheduleHost.RefreshTimetable();
+
             _gridMySchedules.Rows.Clear();
             foreach (var s in mySchedules.Where(x => x.Status != DoctorScheduleStatus.Bidding))
             {
@@ -596,7 +670,11 @@ public sealed class SchedulingPage : UserControl
         _gridExceptions.Rows.Clear();
         foreach (var e in exceptions)
         {
-            int idx = _gridExceptions.Rows.Add(e.Id, e.Date.ToString("dd/MM/yyyy"), e.Shift?.ToString() ?? "Cả ngày", e.DoctorName, e.Type, e.ReplacementDoctorName ?? "Tự điều phối", e.Reason, e.Status);
+            string kind = e.IsIncident ? "Sự cố quá giờ" : e.IsUrgent ? "Khẩn cấp" : "Thường";
+            string approvedInfo = e.ApprovedByName != null
+                ? $"{e.ApprovedByName} · {e.ApprovedAt:dd/MM HH:mm}"
+                : "—";
+            int idx = _gridExceptions.Rows.Add(e.Id, e.Date.ToString("dd/MM/yyyy"), e.Shift?.ToString() ?? "Cả ngày", e.DoctorName, e.Type, kind, e.ReplacementDoctorName ?? "Tự điều phối", e.Reason, e.Status, approvedInfo);
             _gridExceptions.Rows[idx].Tag = e;
         }
 
@@ -607,6 +685,9 @@ public sealed class SchedulingPage : UserControl
             int idx = _gridDutyShifts.Rows.Add(ds.Id, ds.StaffName, ds.RoleName, ds.StartTime.ToString("dd/MM HH:mm"), ds.EndTime.ToString("dd/MM HH:mm"), ds.Note ?? "", ds.AssignedByName ?? "—");
             _gridDutyShifts.Rows[idx].Tag = ds;
         }
+
+        _manageScheduleHost.RefreshTimetable();
+        _dutyHost.RefreshTimetable();
 
         await LoadDeptRecordsAsync();
     }
@@ -671,7 +752,7 @@ public sealed class SchedulingPage : UserControl
         await LoadDepartmentDataAsync();
     }
 
-    private async Task OnCreateExceptionAsync()
+    private async Task OnCreateExceptionAsync(bool isIncident = false)
     {
         if (_currentDoctorId <= 0)
         {
@@ -679,15 +760,16 @@ public sealed class SchedulingPage : UserControl
             return;
         }
         using var dlg = new CreateExceptionRequestDialog();
+        if (isIncident) dlg.Text = "Báo cáo sự cố quá giờ trực";
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
-        var res = await _scheduleChangeService.CreateExceptionAsync(_session.AccountId, dlg.Date, dlg.Shift, dlg.ExceptionType, dlg.Reason, null);
+        var res = await _scheduleChangeService.CreateExceptionAsync(_session.AccountId, dlg.Date, dlg.Shift, dlg.ExceptionType, dlg.Reason, null, CancellationToken.None, isIncident);
         if (!res.IsSuccess)
         {
-            MessageBox.Show(this, res.Error.Message, "Lỗi gửi đơn", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, res.Error.Message, isIncident ? "Lỗi báo cáo sự cố" : "Lỗi gửi đơn", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
-        MessageBox.Show(this, "Đã gửi đơn xin nghỉ/đổi ca thành công. Chờ Trưởng khoa duyệt.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        MessageBox.Show(this, isIncident ? "Đã ghi nhận sự cố quá giờ trực. Chờ Trưởng khoa/Admin xem xét." : "Đã gửi đơn xin nghỉ/đổi ca thành công. Chờ Trưởng khoa duyệt.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
         await LoadDepartmentDataAsync();
     }
 
@@ -792,7 +874,6 @@ public sealed class SchedulingPage : UserControl
             int idx = _gridDecisionMatrix.Rows.Add(
                 c.ScheduleId,
                 c.DoctorName,
-                c.EmploymentType,
                 c.RotationBadgeText,
                 $"{c.ApprovedShiftsThisPeriod} ({c.MinShiftsPerWeek}-{c.MaxShiftsPerWeek})",
                 c.HasNightDutyConflict ? "⚠ Có" : "Không",
@@ -1049,6 +1130,21 @@ public sealed class SchedulingPage : UserControl
         foreach (var d in _deptDoctors)
         {
             _gridMonitoring.Rows.Add("Bác sĩ", d.FullName, $"{d.Specialty} · CCHN: {d.LicenseNumber}");
+        }
+    }
+
+    private static void SelectGridRowByTag<T>(DataGridView grid, T target, Func<object, bool> match)
+    {
+        foreach (DataGridViewRow row in grid.Rows)
+        {
+            if (row.Tag != null && match(row.Tag))
+            {
+                grid.ClearSelection();
+                row.Selected = true;
+                if (row.Cells.Count > 0)
+                    grid.CurrentCell = row.Cells[0];
+                return;
+            }
         }
     }
 }

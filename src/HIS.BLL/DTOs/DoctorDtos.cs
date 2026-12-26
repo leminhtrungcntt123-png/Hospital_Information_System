@@ -2,7 +2,7 @@ namespace HIS.BLL.DTOs;
 
 public record DoctorListItemDto(int Id, string FullName, string Specialty, string DepartmentName, string LicenseNumber, int AccountId = 0);
 
-public record QueuePatientDto(int AppointmentId, string AppointmentCode, string PatientName, string? QueueNumber, int PriorityLevel, DateTime? CheckedInAt);
+public record QueuePatientDto(int AppointmentId, string AppointmentCode, string PatientName, string? QueueNumber, int PriorityLevel, DateTime? CheckedInAt, int StatusId = 0);
 
 public record CreateLabOrderItemDto
 {
@@ -32,6 +32,10 @@ public record CreateMedicalRecordRequest
     public string? Allergies { get; set; }
     public string? PrescriptionNote { get; set; }
     public string? IpAddress { get; set; }
+    public bool IsEmergency { get; set; }
+    public string? EmergencyTriageLevel { get; set; }
+    public string? EmergencyIntervention { get; set; }
+    public string? EmergencyOutcome { get; set; }
     public List<CreateLabOrderItemDto> LabOrders { get; set; } = [];
     public List<CreatePrescriptionItemDto> PrescriptionItems { get; set; } = [];
 
@@ -98,7 +102,8 @@ public record DoctorLabOrderDto(
     DateTime? RecordedAt,
     string? PrimaryDiagnosisCode,
     string? PrimaryDiagnosisDesc,
-    string? Conclusion);
+    string? Conclusion,
+    int AppointmentStatusId = 0);
 
 public record DoctorCompletedRecordDto(
     int RecordId,
@@ -183,3 +188,89 @@ public record SaveParaclinicalResultRequest(
     string? ResultText,
     string? ResultFilePath,
     IReadOnlyList<LabResultItemInputDto> Items);
+
+public record AdmitEmergencyRequest(
+    int? PatientId,
+    string? FullName,
+    DateOnly? DateOfBirth,
+    HIS.Domain.Gender? Gender,
+    string? PhoneNumber,
+    string? Reason);
+
+public record SurgeryRecordDto(
+    int Id,
+    int MedicalRecordId,
+    string AppointmentCode,
+    string PatientName,
+    int SurgeonId,
+    string SurgeonName,
+    string ProcedureName,
+    string? SurgeryType,
+    string? AnesthesiaMethod,
+    DateTime SurgeryStartTime,
+    DateTime? SurgeryEndTime,
+    string? OperativeFindings,
+    string? Complications,
+    string? RecoveryRoom,
+    string RecoveryStatus,
+    string? RecoveryNotes,
+    DateTime CreatedAt,
+    DateTime UpdatedAt);
+
+public record SaveSurgeryRecordRequest(
+    int? Id,
+    int MedicalRecordId,
+    int SurgeonId,
+    string ProcedureName,
+    string? SurgeryType,
+    string? AnesthesiaMethod,
+    DateTime SurgeryStartTime,
+    DateTime? SurgeryEndTime,
+    string? OperativeFindings,
+    string? Complications,
+    string? RecoveryRoom,
+    string RecoveryStatus,
+    string? RecoveryNotes,
+    string? IpAddress = null);
+
+public record DoctorRecordLabDetailDto(
+    int LabOrderId,
+    string ServiceName,
+    decimal ServicePrice,
+    string? OrderNote,
+    HIS.Domain.LabOrderStatus Status,
+    string? ResultText,
+    string? ResultFilePath,
+    string? PerformedByName,
+    DateTime CreatedAt,
+    DateTime? RecordedAt,
+    IReadOnlyList<LabResultItemDto> Items);
+
+public record DoctorRecordPrescriptionItemDto(
+    int MedicationId,
+    string MedicationName,
+    string? Unit,
+    int Quantity,
+    string? Dosage,
+    string? UsageInstructions);
+
+public record DoctorMedicalRecordDetailDto(
+    int RecordId,
+    int AppointmentId,
+    string AppointmentCode,
+    int AppointmentStatusId,
+    string PatientName,
+    DateOnly PatientDateOfBirth,
+    string? PatientGender,
+    string DoctorName,
+    string? Symptoms,
+    string? ClinicalExamination,
+    string? PrimaryDiagnosisCode,
+    string? PrimaryDiagnosisDesc,
+    string? SecondaryDiagnosis,
+    string? Conclusion,
+    string? PrescriptionNote,
+    DateTime CreatedAt,
+    DateTime UpdatedAt,
+    IReadOnlyList<DoctorRecordLabDetailDto> LabOrders,
+    IReadOnlyList<DoctorRecordPrescriptionItemDto> PrescriptionItems);

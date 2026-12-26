@@ -51,6 +51,7 @@ const paths = {
 const roleInfo = {
     PATIENT: { name: 'Bệnh nhân', icon: 'heart' },
     NURSE: { name: 'Y tá / Lễ tân', icon: 'users' },
+    CASHIER: { name: 'Thu ngân / Kế toán', icon: 'wallet' },
     DOCTOR: { name: 'Bác sĩ', icon: 'stethoscope' },
     DEPARTMENT_HEAD: { name: 'Trưởng khoa', icon: 'building' },
     ADMIN: { name: 'Quản trị viên', icon: 'shield' },
