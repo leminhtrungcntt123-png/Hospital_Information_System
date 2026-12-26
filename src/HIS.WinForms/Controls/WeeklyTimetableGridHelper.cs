@@ -150,8 +150,18 @@ public sealed record TimetableRowSpec(
 /// </summary>
 public sealed class WeeklyTimetableBoard : Panel
 {
+    private static readonly Font HeaderFont = new("Segoe UI", 9.5F, FontStyle.Bold);
+    private static readonly Font ShiftFont = new("Segoe UI", 9F, FontStyle.Bold);
+    private static readonly Font CardTitleFont = new("Segoe UI", 8.5F, FontStyle.Bold);
+    private static readonly Font CardSubFont = new("Segoe UI", 8F, FontStyle.Regular);
+
     private readonly TableLayoutPanel _table;
     private Panel? _selectedCard;
+    private readonly int _headerHeight;
+    private readonly int _shiftColWidth;
+    private readonly int _cardTitleHeight;
+    private readonly int _cardHeight;
+    private readonly int _minRowHeight;
 
     public event Action<TimetableCardItem>? CardClicked;
     public event Action<TimetableCardItem>? CardDoubleClicked;
@@ -162,6 +172,19 @@ public sealed class WeeklyTimetableBoard : Panel
         AutoScroll = true;
         BackColor = Color.White;
         BorderStyle = BorderStyle.FixedSingle;
+
+        // Measure heights/widths dynamically so text never clips at 125%-150% DPI
+        int twoLineHeader = TextRenderer.MeasureText("Thứ 2\n21/12", HeaderFont).Height;
+        _headerHeight = Math.Max(46, twoLineHeader + 14);
+        int shiftTextW = Math.Max(
+            TextRenderer.MeasureText("Điều dưỡng trực đêm", ShiftFont).Width,
+            TextRenderer.MeasureText("19:00 – 07:00", ShiftFont).Width);
+        _shiftColWidth = Math.Max(136, shiftTextW + 18);
+
+        _cardTitleHeight = TextRenderer.MeasureText("Ág", CardTitleFont).Height + 2;
+        int cardSubHeight = TextRenderer.MeasureText("Ág", CardSubFont).Height + 2;
+        _cardHeight = Math.Max(44, _cardTitleHeight + cardSubHeight + 8);
+        _minRowHeight = Math.Max(62, _cardHeight + 12);
 
         _table = new TableLayoutPanel
         {
@@ -175,7 +198,7 @@ public sealed class WeeklyTimetableBoard : Panel
             Padding = new Padding(0)
         };
 
-        _table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 122F));
+        _table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, _shiftColWidth));
         for (int i = 0; i < 7; i++)
         {
             _table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / 7F));
@@ -202,7 +225,7 @@ public sealed class WeeklyTimetableBoard : Panel
             _table.RowCount = rows.Count + 1;
 
             // Header row
-            _table.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
+            _table.RowStyles.Add(new RowStyle(SizeType.Absolute, _headerHeight));
             _table.Controls.Add(CreateHeaderCell("Ca trực"), 0, 0);
             for (int d = 0; d < 7; d++)
             {
@@ -236,23 +259,23 @@ public sealed class WeeklyTimetableBoard : Panel
         Text = text,
         Dock = DockStyle.Fill,
         Margin = new Padding(0),
-        BackColor = Color.FromArgb(27, 110, 194),
+        BackColor = ThemeColors.PrimaryBlue,
         ForeColor = Color.White,
-        Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+        Font = HeaderFont,
         TextAlign = ContentAlignment.MiddleCenter
     };
 
-    private static Label CreateShiftLabelCell(string text) => new()
+    private Label CreateShiftLabelCell(string text) => new()
     {
         Text = text,
         Dock = DockStyle.Fill,
         Margin = new Padding(0),
-        MinimumSize = new Size(0, 76),
-        BackColor = Color.FromArgb(238, 242, 247),
-        ForeColor = Color.FromArgb(23, 55, 94),
-        Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+        MinimumSize = new Size(0, _minRowHeight),
+        BackColor = ThemeColors.SoftBlueSurface,
+        ForeColor = ThemeColors.DarkBlue,
+        Font = ShiftFont,
         TextAlign = ContentAlignment.MiddleCenter,
-        Padding = new Padding(4)
+        Padding = new Padding(6, 4, 6, 4)
     };
 
     private Control CreateDayCell(IReadOnlyList<TimetableCardItem> cards)
@@ -264,7 +287,7 @@ public sealed class WeeklyTimetableBoard : Panel
                 Text = "—",
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0),
-                MinimumSize = new Size(0, 76),
+                MinimumSize = new Size(0, _minRowHeight),
                 BackColor = Color.White,
                 ForeColor = Color.FromArgb(148, 163, 184),
                 Font = new Font("Segoe UI", 9F),
@@ -279,7 +302,7 @@ public sealed class WeeklyTimetableBoard : Panel
             WrapContents = false,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(0, 76),
+            MinimumSize = new Size(0, _minRowHeight),
             BackColor = Color.White,
             Margin = new Padding(0),
             Padding = new Padding(4, 4, 4, 2)
@@ -293,7 +316,7 @@ public sealed class WeeklyTimetableBoard : Panel
 
         flow.SizeChanged += (_, _) =>
         {
-            int targetW = Math.Max(90, flow.ClientSize.Width - 10);
+            int targetW = Math.Max(80, flow.ClientSize.Width - 10);
             foreach (Control ctrl in flow.Controls)
             {
                 if (ctrl.Width != targetW)
@@ -311,7 +334,7 @@ public sealed class WeeklyTimetableBoard : Panel
         var card = new Panel
         {
             Width = 135,
-            Height = 42,
+            Height = _cardHeight,
             Margin = new Padding(0, 0, 0, 4),
             Padding = new Padding(6, 3, 6, 3),
             BackColor = bg,
@@ -330,10 +353,11 @@ public sealed class WeeklyTimetableBoard : Panel
         {
             Text = item.Title,
             Dock = DockStyle.Top,
-            Height = 18,
-            Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+            Height = _cardTitleHeight,
+            Font = CardTitleFont,
             ForeColor = titleColor,
             AutoEllipsis = true,
+            UseMnemonic = false,
             Cursor = Cursors.Hand
         };
 
@@ -341,9 +365,10 @@ public sealed class WeeklyTimetableBoard : Panel
         {
             Text = item.Subtitle,
             Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI", 8F),
+            Font = CardSubFont,
             ForeColor = subColor,
             AutoEllipsis = true,
+            UseMnemonic = false,
             Cursor = Cursors.Hand
         };
 
@@ -404,6 +429,7 @@ public sealed class TimetableHostPanel : Panel
     private readonly Action<DateOnly, WeeklyTimetableBoard> _bindTimetable;
     private readonly Label _lblWeek;
     private readonly Button _btnToggle;
+    private readonly Control _gridFrame;
     private DateOnly _weekStart;
     private bool _isTimetableMode = true;
 
@@ -415,48 +441,80 @@ public sealed class TimetableHostPanel : Panel
         _bindTimetable = bindTimetable;
         _weekStart = WeeklyTimetableGridHelper.GetMondayOfWeek(DateTime.Today);
         Dock = DockStyle.Fill;
+        BackColor = ThemeColors.ContentBackground;
 
-        var bar = new FlowLayoutPanel
+        var navFont = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+        var weekFont = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+        int btnH = Math.Max(28, TextRenderer.MeasureText("Ág", navFont).Height + 10);
+        int barH = btnH + 10;
+
+        var barWrap = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 36,
-            BackColor = Color.FromArgb(242, 244, 248),
+            Height = barH,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = ThemeColors.SoftBlueSurface,
             Padding = new Padding(6, 4, 6, 4),
-            WrapContents = false
+            Margin = new Padding(0)
+        };
+        barWrap.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        barWrap.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        barWrap.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        UiHelper.AttachGradientBackground(barWrap, ThemeColors.GridHeaderGradientTop, ThemeColors.GridHeaderGradientBottom);
+
+        var leftNav = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            WrapContents = false,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0),
+            Padding = new Padding(0)
         };
 
-        var btnPrev = CreateNavBtn("◀ Tuần trước", 112);
+        var btnPrev = CreateNavBtn("◀ Tuần trước", navFont, btnH);
         _lblWeek = new Label
         {
             AutoSize = false,
-            Width = 200,
-            Height = 26,
+            Width = Math.Max(230, TextRenderer.MeasureText("Tuần 00/00 – 00/00/0000", weekFont).Width + 20),
+            Height = btnH,
             TextAlign = ContentAlignment.MiddleCenter,
-            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
-            ForeColor = Color.FromArgb(23, 55, 94),
-            Margin = new Padding(4, 1, 4, 0)
+            Font = weekFont,
+            ForeColor = ThemeColors.DarkBlue,
+            BackColor = Color.Transparent,
+            Margin = new Padding(4, 0, 4, 0)
         };
-        var btnNext = CreateNavBtn("Tuần sau ▶", 98);
-        var btnToday = CreateNavBtn("Tuần này", 88);
-        _btnToggle = CreateNavBtn("📋 Xem danh sách", 150);
-        _btnToggle.BackColor = Color.FromArgb(27, 110, 194);
+        var btnNext = CreateNavBtn("Tuần sau ▶", navFont, btnH);
+        var btnToday = CreateNavBtn("Tuần này", navFont, btnH);
+
+        int toggleW = Math.Max(
+            TextRenderer.MeasureText("Xem danh sách", navFont).Width,
+            TextRenderer.MeasureText("Xem lưới tuần", navFont).Width) + 26;
+        _btnToggle = CreateNavBtn("Xem danh sách", navFont, btnH, toggleW);
+        _btnToggle.BackColor = ThemeColors.PrimaryBlue;
         _btnToggle.ForeColor = Color.White;
-        _btnToggle.Margin = new Padding(14, 1, 0, 0);
+        _btnToggle.FlatAppearance.BorderColor = ThemeColors.DarkBlue;
+        _btnToggle.Margin = new Padding(8, 0, 0, 0);
 
         btnPrev.Click += (_, _) => { _weekStart = _weekStart.AddDays(-7); RefreshTimetable(); };
         btnNext.Click += (_, _) => { _weekStart = _weekStart.AddDays(7); RefreshTimetable(); };
         btnToday.Click += (_, _) => { _weekStart = WeeklyTimetableGridHelper.GetMondayOfWeek(DateTime.Today); RefreshTimetable(); };
         _btnToggle.Click += (_, _) => SetMode(!_isTimetableMode);
 
-        bar.Controls.AddRange([btnPrev, _lblWeek, btnNext, btnToday, _btnToggle]);
+        leftNav.Controls.AddRange([btnPrev, _lblWeek, btnNext, btnToday]);
+        barWrap.Controls.Add(leftNav, 0, 0);
+        barWrap.Controls.Add(_btnToggle, 1, 0);
 
-        TimetableBoard = new WeeklyTimetableBoard { Visible = true };
-        _listGrid.Dock = DockStyle.Fill;
-        _listGrid.Visible = false;
+        TimetableBoard = new WeeklyTimetableBoard { Visible = true, BorderStyle = BorderStyle.None };
+        _gridFrame = DataGridViewHelper.CreateBlueGridFrame(_listGrid);
+        _gridFrame.Dock = DockStyle.Fill;
+        _gridFrame.Visible = false;
 
+        var contentGap = new Panel { Dock = DockStyle.Top, Height = 2, BackColor = ThemeColors.PrimaryBlue };
         Controls.Add(TimetableBoard);
-        Controls.Add(_listGrid);
-        Controls.Add(bar);
+        Controls.Add(_gridFrame);
+        Controls.Add(contentGap);
+        Controls.Add(barWrap);
 
         UpdateWeekLabel();
     }
@@ -473,8 +531,8 @@ public sealed class TimetableHostPanel : Panel
     {
         _isTimetableMode = timetableMode;
         TimetableBoard.Visible = timetableMode;
-        _listGrid.Visible = !timetableMode;
-        _btnToggle.Text = timetableMode ? "📋 Xem danh sách" : "📅 Xem lưới tuần";
+        _gridFrame.Visible = !timetableMode;
+        _btnToggle.Text = timetableMode ? "Xem danh sách" : "Xem lưới tuần";
     }
 
     private void UpdateWeekLabel()
@@ -483,16 +541,24 @@ public sealed class TimetableHostPanel : Panel
         _lblWeek.Text = $"Tuần {_weekStart:dd/MM} – {end:dd/MM/yyyy}";
     }
 
-    private static Button CreateNavBtn(string text, int width) => new()
+    private static Button CreateNavBtn(string text, Font font, int height, int? explicitWidth = null)
     {
-        Text = text,
-        Width = width,
-        Height = 26,
-        FlatStyle = FlatStyle.Flat,
-        BackColor = Color.White,
-        ForeColor = Color.FromArgb(23, 55, 94),
-        Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
-        Margin = new Padding(2, 1, 2, 0),
-        Cursor = Cursors.Hand
-    };
+        int w = explicitWidth ?? Math.Max(88, TextRenderer.MeasureText(text, font).Width + 20);
+        var btn = new Button
+        {
+            Text = text,
+            Width = w,
+            Height = height,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.White,
+            ForeColor = ThemeColors.DarkBlue,
+            Font = font,
+            UseMnemonic = false,
+            Margin = new Padding(0, 0, 4, 0),
+            Cursor = Cursors.Hand
+        };
+        btn.FlatAppearance.BorderColor = ThemeColors.PrimaryBlue;
+        btn.FlatAppearance.BorderSize = 1;
+        return btn;
+    }
 }

@@ -3,6 +3,7 @@ using System.Drawing.Printing;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
 using HIS.Domain;
+using HIS.WinForms.Pages.AdminClassic;
 
 namespace HIS.WinForms.Pages;
 
@@ -40,6 +41,7 @@ public sealed class ParaclinicalPage : UserControl
     private Button _btnAcceptOrder = null!;
     private Button _btnNotPerformed = null!;
     private Button _btnPrintReport = null!;
+    private Label _lblCount = null!;
     private Label _lblFooterStatus = null!;
 
     private List<ParaclinicalOrderDto> _orders = [];
@@ -65,49 +67,13 @@ public sealed class ParaclinicalPage : UserControl
     {
         Dock = DockStyle.Fill;
         BackColor = ThemeColors.ContentBackground;
-        Padding = new Padding(16);
+        Font = ClassicThemeHelper.BodyFont;
 
-        var root = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 4
-        };
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-        var title = new Label
-        {
-            Text = "Khoa Cận lâm sàng — Tiếp nhận chỉ định, nhập chỉ số & trả kết quả",
-            Font = new Font("Segoe UI", 14F, FontStyle.Bold),
-            ForeColor = ThemeColors.Text,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 8)
-        };
-        root.Controls.Add(title, 0, 0);
-
-        var toolbar = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            AutoSize = true,
-            WrapContents = true,
-            Margin = new Padding(0, 0, 0, 10)
-        };
-
-        toolbar.Controls.Add(new Label
-        {
-            Text = "Tìm theo tên BN / Mã phiếu:",
-            AutoSize = true,
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
-            Margin = new Padding(0, 7, 6, 0)
-        });
         _txtSearch = new TextBox
         {
-            Width = 240,
-            Font = new Font("Segoe UI", 9.5F),
-            PlaceholderText = "Nhập tên bệnh nhân..."
+            Width = 260,
+            Font = UiHelper.BodyFont,
+            PlaceholderText = "Nhập tên bệnh nhân / mã phiếu..."
         };
         _txtSearch.KeyDown += async (_, e) =>
         {
@@ -117,63 +83,55 @@ public sealed class ParaclinicalPage : UserControl
                 await LoadOrdersAsync();
             }
         };
-        toolbar.Controls.Add(_txtSearch);
 
-        toolbar.Controls.Add(new Label
-        {
-            Text = "Trạng thái:",
-            AutoSize = true,
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
-            Margin = new Padding(12, 7, 6, 0)
-        });
         _cboStatus = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 170,
-            Font = new Font("Segoe UI", 9.5F)
+            Width = 180,
+            Font = UiHelper.BodyFont
         };
         _cboStatus.Items.AddRange(["Chờ xét nghiệm", "Đã trả kết quả", "Tất cả"]);
         _cboStatus.SelectedIndex = 0;
         _cboStatus.SelectedIndexChanged += async (_, _) => await LoadOrdersAsync();
-        toolbar.Controls.Add(_cboStatus);
 
-        _btnRefresh = new Button
-        {
-            Text = "Làm mới / Tìm",
-            Width = 120,
-            Height = 30,
-            BackColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(10, 1, 0, 0)
-        };
+        _btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới / Tìm", 130, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
         _btnRefresh.Click += async (_, _) => await LoadOrdersAsync();
-        toolbar.Controls.Add(_btnRefresh);
 
         bool canManageParams = (_session?.IsAdmin == true) ||
             (_session?.IsDepartmentHead == true && _session.IsParaclinicalDepartment);
-        _btnConfigParams = new Button
-        {
-            Text = "⚙ Cấu hình chỉ số XN",
-            Width = 165,
-            Height = 30,
-            BackColor = ThemeColors.DarkBlue,
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
-            Visible = canManageParams,
-            Margin = new Padding(12, 1, 0, 0)
-        };
-        _btnConfigParams.FlatAppearance.BorderSize = 0;
+        _btnConfigParams = ClassicPageShell.CreateClassicButton("Cấu hình chỉ số XN", 175, ClassicButtonVariant.Default, AppIcons.Side_Settings);
+        _btnConfigParams.Visible = canManageParams;
         _btnConfigParams.Click += async (_, _) => await OpenParameterConfigDialogAsync();
-        toolbar.Controls.Add(_btnConfigParams);
 
-        root.Controls.Add(toolbar, 0, 1);
+        var shell = new ClassicPageShell(
+            "Khoa Cận lâm sàng — Tiếp nhận chỉ định, nhập chỉ số & trả kết quả",
+            "Tiếp nhận chỉ định cận lâm sàng, nhập kết quả xét nghiệm và đính kèm hình ảnh.",
+            includeGrid: false)
+        {
+            Dock = DockStyle.Fill
+        };
+        shell.SetSectionTitles("Thao tác cận lâm sàng", "Bộ lọc chỉ định", "Tiếp nhận chỉ định & Trả kết quả Cận lâm sàng");
+        shell.ToolbarPanel.Controls.Add(_btnRefresh);
+        if (canManageParams)
+        {
+            shell.ToolbarPanel.Controls.Add(_btnConfigParams);
+        }
+
+        shell.FilterPanel.Controls.AddRange(new Control[]
+        {
+            ClassicPageShell.CreateFilterLabel("Tìm theo tên BN / Mã phiếu:"),
+            _txtSearch,
+            ClassicPageShell.CreateFilterLabel("Trạng thái:"),
+            _cboStatus
+        });
 
         var split = new SplitContainer
         {
             Dock = DockStyle.Fill,
             Orientation = Orientation.Vertical,
-            FixedPanel = FixedPanel.Panel1
+            FixedPanel = FixedPanel.Panel1,
+            BackColor = ThemeColors.ContentBackground,
+            SplitterWidth = 6
         };
         bool splitterInitialized = false;
         split.SizeChanged += (_, _) =>
@@ -183,19 +141,9 @@ public sealed class ParaclinicalPage : UserControl
             split.SplitterDistance = Math.Clamp((int)(split.Width * 0.40), 420, 560);
         };
 
-        _gridOrders = new DataGridView
-        {
-            Dock = DockStyle.Fill,
-            ReadOnly = true,
-            AllowUserToAddRows = false,
-            AllowUserToDeleteRows = false,
-            SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-            MultiSelect = false,
-            AutoGenerateColumns = false,
-            BackgroundColor = Color.White,
-            RowHeadersVisible = false,
-            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
-        };
+        _gridOrders = new DataGridView { Dock = DockStyle.Fill };
+        DataGridViewHelper.ConfigureGrid(_gridOrders);
+        _gridOrders.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
         _gridOrders.Columns.Add(new DataGridViewTextBoxColumn { Name = "colCode", HeaderText = "Mã phiếu", FillWeight = 16 });
         _gridOrders.Columns.Add(new DataGridViewTextBoxColumn { Name = "colPatient", HeaderText = "Bệnh nhân", FillWeight = 22 });
         _gridOrders.Columns.Add(new DataGridViewTextBoxColumn { Name = "colService", HeaderText = "Dịch vụ CLS", FillWeight = 26 });
@@ -209,13 +157,21 @@ public sealed class ParaclinicalPage : UserControl
                 await BindSelectedOrderAsync();
             }
         };
-        split.Panel1.Controls.Add(_gridOrders);
+        split.Panel1.Controls.Add(DataGridViewHelper.CreateBlueGridFrame(_gridOrders));
+
+        var rightCard = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = ThemeColors.PanelBackground,
+            Padding = new Padding(2)
+        };
+        ClassicThemeHelper.AttachPanelBorder(rightCard, ThemeColors.Border, 1);
 
         var rightScroll = new Panel
         {
             Dock = DockStyle.Fill,
             AutoScroll = true,
-            BackColor = Color.White,
+            BackColor = ThemeColors.PanelBackground,
             Padding = new Padding(14)
         };
 
@@ -224,7 +180,8 @@ public sealed class ParaclinicalPage : UserControl
             Dock = DockStyle.Top,
             AutoSize = true,
             ColumnCount = 1,
-            RowCount = 9
+            RowCount = 9,
+            BackColor = ThemeColors.PanelBackground
         };
         rightLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
@@ -232,9 +189,10 @@ public sealed class ParaclinicalPage : UserControl
         {
             Text = "Chọn một phiếu chỉ định ở danh sách bên trái",
             Font = new Font("Segoe UI", 11.5F, FontStyle.Bold),
-            ForeColor = ThemeColors.PrimaryBlue,
+            ForeColor = ThemeColors.DarkBlue,
             AutoSize = true,
-            Margin = new Padding(0, 0, 0, 4)
+            Margin = new Padding(0, 0, 0, 4),
+            UseMnemonic = false
         };
         rightLayout.Controls.Add(_lblOrderHeader, 0, 0);
 
@@ -244,76 +202,67 @@ public sealed class ParaclinicalPage : UserControl
             Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
             ForeColor = ThemeColors.Danger,
             AutoSize = true,
-            Margin = new Padding(0, 0, 0, 8)
+            Margin = new Padding(0, 0, 0, 8),
+            UseMnemonic = false
         };
         rightLayout.Controls.Add(_lblPaymentWarning, 0, 1);
 
-        rightLayout.Controls.Add(new Label
-        {
-            Text = "1. Hồ sơ khám sơ bộ của bệnh nhân (chỉ đọc):",
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
-            AutoSize = true,
-            Margin = new Padding(0, 2, 0, 4)
-        }, 0, 2);
+        rightLayout.Controls.Add(ClassicPageShell.CreateFilterLabel("1. Hồ sơ khám sơ bộ của bệnh nhân (chỉ đọc):"), 0, 2);
 
         _txtPatientSummary = new TextBox
         {
             Multiline = true,
             ReadOnly = true,
             ScrollBars = ScrollBars.Vertical,
-            Height = 92,
-            Dock = DockStyle.Top,
+            Height = 96,
+            MinimumSize = new Size(0, 96),
+            Dock = DockStyle.Fill,
             BackColor = ThemeColors.ContentBackground,
-            Font = new Font("Segoe UI", 9.5F),
-            Margin = new Padding(0, 0, 0, 10)
+            Font = UiHelper.BodyFont,
+            Margin = new Padding(0, 2, 0, 10)
         };
+        UiHelper.StyleInputControl(_txtPatientSummary);
         rightLayout.Controls.Add(_txtPatientSummary, 0, 3);
 
-        rightLayout.Controls.Add(new Label
-        {
-            Text = "2. Bảng chỉ số xét nghiệm theo loại dịch vụ:",
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
-            AutoSize = true,
-            Margin = new Padding(0, 2, 0, 4)
-        }, 0, 4);
+        rightLayout.Controls.Add(ClassicPageShell.CreateFilterLabel("2. Bảng chỉ số xét nghiệm theo loại dịch vụ:"), 0, 4);
 
         _gridParams = new DataGridView
         {
             Height = 220,
-            Dock = DockStyle.Top,
+            Dock = DockStyle.Fill,
             AllowUserToAddRows = false,
             AllowUserToDeleteRows = false,
-            AutoGenerateColumns = false,
-            BackgroundColor = Color.White,
-            RowHeadersVisible = false,
-            AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-            Margin = new Padding(0, 0, 0, 10)
+            AutoGenerateColumns = false
         };
+        DataGridViewHelper.ConfigureGrid(_gridParams);
+        _gridParams.ReadOnly = false;
+        _gridParams.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
         _gridParams.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(ParamGridRow.ParameterName), HeaderText = "Tên chỉ số", ReadOnly = true, FillWeight = 34 });
         _gridParams.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(ParamGridRow.Value), HeaderText = "Kết quả đo *", ReadOnly = false, FillWeight = 24 });
         _gridParams.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(ParamGridRow.Unit), HeaderText = "Đơn vị", ReadOnly = true, FillWeight = 14 });
         _gridParams.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(ParamGridRow.ReferenceRange), HeaderText = "Ngưỡng bình thường", ReadOnly = true, FillWeight = 18 });
         _gridParams.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = nameof(ParamGridRow.IsAbnormal), HeaderText = "Bất thường", ReadOnly = false, FillWeight = 10 });
-        rightLayout.Controls.Add(_gridParams, 0, 5);
+        var paramsFrame = DataGridViewHelper.CreateBlueGridFrame(_gridParams);
+        paramsFrame.Dock = DockStyle.Fill;
+        paramsFrame.Height = 220;
+        paramsFrame.MinimumSize = new Size(0, 220);
+        paramsFrame.Margin = new Padding(0, 2, 0, 10);
+        rightLayout.Controls.Add(paramsFrame, 0, 5);
 
-        rightLayout.Controls.Add(new Label
-        {
-            Text = "3. Mô tả chi tiết / Kết luận cận lâm sàng:",
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
-            AutoSize = true,
-            Margin = new Padding(0, 2, 0, 4)
-        }, 0, 6);
+        rightLayout.Controls.Add(ClassicPageShell.CreateFilterLabel("3. Mô tả chi tiết / Kết luận cận lâm sàng:"), 0, 6);
 
         _txtResultText = new TextBox
         {
             Multiline = true,
             ScrollBars = ScrollBars.Vertical,
-            Height = 76,
-            Dock = DockStyle.Top,
-            Font = new Font("Segoe UI", 9.5F),
+            Height = 82,
+            MinimumSize = new Size(0, 82),
+            Dock = DockStyle.Fill,
+            Font = UiHelper.BodyFont,
             PlaceholderText = "Nhập mô tả hình ảnh (X-Quang, Siêu âm) hoặc nhận xét tổng quát...",
-            Margin = new Padding(0, 0, 0, 10)
+            Margin = new Padding(0, 2, 0, 10)
         };
+        UiHelper.StyleInputControl(_txtResultText);
         rightLayout.Controls.Add(_txtResultText, 0, 7);
 
         var attachBox = new TableLayoutPanel
@@ -326,14 +275,10 @@ public sealed class ParaclinicalPage : UserControl
         attachBox.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         attachBox.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 210));
 
-        attachBox.Controls.Add(new Label
-        {
-            Text = "4. Đính kèm hình ảnh / File kết quả (lưu vào thư mục Attachments):",
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 4)
-        }, 0, 0);
-        attachBox.SetColumnSpan(attachBox.GetControlFromPosition(0, 0)!, 2);
+        var lblAttach = ClassicPageShell.CreateFilterLabel("4. Đính kèm hình ảnh / File kết quả (lưu vào thư mục Attachments):");
+        lblAttach.Margin = new Padding(0, 0, 0, 4);
+        attachBox.Controls.Add(lblAttach, 0, 0);
+        attachBox.SetColumnSpan(lblAttach, 2);
 
         var fileFlow = new FlowLayoutPanel
         {
@@ -343,101 +288,51 @@ public sealed class ParaclinicalPage : UserControl
         };
         _txtFilePath = new TextBox
         {
-            Width = 300,
+            Width = 280,
             ReadOnly = true,
-            Font = new Font("Segoe UI", 9F),
+            Font = UiHelper.BodyFont,
             PlaceholderText = "Chưa có tệp đính kèm..."
         };
-        _btnBrowseFile = new Button
-        {
-            Text = "Chọn ảnh / PDF...",
-            Width = 125,
-            Height = 28,
-            BackColor = Color.White,
-            FlatStyle = FlatStyle.Flat
-        };
+        UiHelper.StyleInputControl(_txtFilePath);
+        _btnBrowseFile = ClassicPageShell.CreateClassicButton("Chọn ảnh / PDF...", 140, ClassicButtonVariant.Default, AppIcons.Act_Add);
         _btnBrowseFile.Click += (_, _) => BrowseAndCopyAttachment();
 
-        _btnOpenFile = new Button
-        {
-            Text = "Mở file",
-            Width = 80,
-            Height = 28,
-            BackColor = Color.White,
-            FlatStyle = FlatStyle.Flat
-        };
+        _btnOpenFile = ClassicPageShell.CreateClassicButton("Mở file", 95, ClassicButtonVariant.Default, AppIcons.Act_View);
         _btnOpenFile.Click += (_, _) => OpenAttachment();
         fileFlow.Controls.AddRange([_txtFilePath, _btnBrowseFile, _btnOpenFile]);
 
         var actionFlow = new FlowLayoutPanel
         {
-            Dock = DockStyle.Top,
+            Dock = DockStyle.Fill,
             AutoSize = true,
+            WrapContents = true,
             Margin = new Padding(0, 10, 0, 0)
         };
-        _btnSaveResult = new Button
-        {
-            Text = "✔ Lưu & Trả kết quả cho BS",
-            Width = 215,
-            Height = 36,
-            BackColor = ThemeColors.Success,
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-        };
-        _btnSaveResult.FlatAppearance.BorderSize = 0;
+        _btnSaveResult = ClassicPageShell.CreateClassicButton("Lưu & Trả kết quả cho BS", 215, ClassicButtonVariant.Success, AppIcons.Act_Save);
         _btnSaveResult.Click += async (_, _) => await SaveResultAsync();
 
-        _btnPrintReport = new Button
-        {
-            Text = "🖨 In phiếu kết quả (Bản cứng)",
-            Width = 225,
-            Height = 36,
-            BackColor = ThemeColors.PrimaryBlue,
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-        };
-        _btnPrintReport.FlatAppearance.BorderSize = 0;
+        _btnPrintReport = ClassicPageShell.CreateClassicButton("In phiếu kết quả", 185, ClassicButtonVariant.Primary, AppIcons.Act_Export);
         _btnPrintReport.Click += (_, _) => PrintHardCopy();
 
-        _btnAcceptOrder = new Button
-        {
-            Text = "▶ Tiếp nhận CLS",
-            Width = 135,
-            Height = 36,
-            BackColor = ThemeColors.DarkBlue,
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-        };
-        _btnAcceptOrder.FlatAppearance.BorderSize = 0;
+        _btnAcceptOrder = ClassicPageShell.CreateClassicButton("Tiếp nhận CLS", 145, ClassicButtonVariant.Primary, AppIcons.Act_Approve);
         _btnAcceptOrder.Click += async (_, _) => await AcceptSelectedOrderAsync();
 
-        _btnNotPerformed = new Button
-        {
-            Text = "✖ Không thực hiện",
-            Width = 145,
-            Height = 36,
-            BackColor = ThemeColors.Danger,
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-        };
-        _btnNotPerformed.FlatAppearance.BorderSize = 0;
+        _btnNotPerformed = ClassicPageShell.CreateClassicButton("Không thực hiện", 155, ClassicButtonVariant.Danger, AppIcons.Act_Reject);
         _btnNotPerformed.Click += async (_, _) => await MarkNotPerformedAsync();
 
         actionFlow.Controls.AddRange([_btnAcceptOrder, _btnSaveResult, _btnNotPerformed, _btnPrintReport]);
 
-        var leftAttachStack = new FlowLayoutPanel
+        var leftAttachStack = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoSize = true
+            AutoSize = true,
+            ColumnCount = 1,
+            RowCount = 2,
+            Margin = new Padding(0)
         };
-        leftAttachStack.Controls.Add(fileFlow);
-        leftAttachStack.Controls.Add(actionFlow);
+        leftAttachStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        leftAttachStack.Controls.Add(fileFlow, 0, 0);
+        leftAttachStack.Controls.Add(actionFlow, 0, 1);
         attachBox.Controls.Add(leftAttachStack, 0, 1);
 
         _picPreview = new PictureBox
@@ -451,20 +346,16 @@ public sealed class ParaclinicalPage : UserControl
         attachBox.Controls.Add(_picPreview, 1, 1);
 
         rightLayout.Controls.Add(attachBox, 0, 8);
+        UiHelper.AttachInputBorders(rightLayout);
         rightScroll.Controls.Add(rightLayout);
-        split.Panel2.Controls.Add(rightScroll);
-        root.Controls.Add(split, 0, 2);
+        rightCard.Controls.Add(rightScroll);
+        split.Panel2.Controls.Add(rightCard);
 
-        _lblFooterStatus = new Label
-        {
-            AutoSize = true,
-            ForeColor = ThemeColors.MutedText,
-            Font = new Font("Segoe UI", 9F),
-            Margin = new Padding(0, 6, 0, 0)
-        };
-        root.Controls.Add(_lblFooterStatus, 0, 3);
+        shell.BodyPanel.Controls.Add(split);
+        _lblCount = shell.RecordCountLabel;
+        _lblFooterStatus = shell.ConnectionStatusLabel;
 
-        Controls.Add(root);
+        Controls.Add(shell);
     }
 
     private async Task LoadOrdersAsync()
@@ -500,6 +391,7 @@ public sealed class ParaclinicalPage : UserControl
                 row.Cells["colStatus"].Style.ForeColor = o.Status == LabOrderStatus.Completed ? ThemeColors.Success : ThemeColors.PrimaryBlue;
             }
 
+            _lblCount.Text = $"Tổng số: {_orders.Count} phiếu";
             _lblFooterStatus.Text = $"Tổng số phiếu hiển thị: {_orders.Count}.";
             _lblFooterStatus.ForeColor = ThemeColors.MutedText;
 
@@ -535,6 +427,8 @@ public sealed class ParaclinicalPage : UserControl
         _txtResultText.Text = string.Empty;
         _txtFilePath.Text = string.Empty;
         SetPreviewImage(null);
+        _btnAcceptOrder.Enabled = false;
+        _btnNotPerformed.Enabled = false;
         _btnSaveResult.Enabled = false;
         _btnPrintReport.Enabled = false;
     }
@@ -614,13 +508,16 @@ public sealed class ParaclinicalPage : UserControl
 
         _gridParams.DataSource = null;
         _gridParams.DataSource = _paramRows;
-        bool canEdit = !isCompleted && order.IsPaid;
+        bool isNotPerformed = order.Status == LabOrderStatus.NotPerformed;
+        bool canEdit = !isCompleted && !isNotPerformed && order.IsPaid;
         _gridParams.ReadOnly = !canEdit;
         _txtResultText.ReadOnly = !canEdit;
         _txtResultText.Text = order.ResultText ?? string.Empty;
         _txtFilePath.Text = order.ResultFilePath ?? string.Empty;
         SetPreviewImage(ResolveAttachmentPath(order.ResultFilePath));
 
+        _btnAcceptOrder.Enabled = order.Status == LabOrderStatus.Pending && order.IsPaid;
+        _btnNotPerformed.Enabled = order.Status is LabOrderStatus.Pending or LabOrderStatus.InProgress;
         _btnBrowseFile.Enabled = canEdit;
         _btnOpenFile.Enabled = !string.IsNullOrWhiteSpace(order.ResultFilePath);
         _btnSaveResult.Enabled = canEdit;
@@ -872,11 +769,28 @@ public sealed class ParaclinicalPage : UserControl
 
     private static string? PromptReason(string title, string label)
     {
-        using var dlg = new Form { Text = title, Width = 420, Height = 175, StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false };
-        var lbl = new Label { Text = label, Left = 14, Top = 14, AutoSize = true };
-        var txt = new TextBox { Left = 14, Top = 38, Width = 376 };
-        var ok = new Button { Text = "Xác nhận", Left = 224, Top = 78, Width = 80, DialogResult = DialogResult.OK };
-        var cancel = new Button { Text = "Hủy", Left = 310, Top = 78, Width = 80, DialogResult = DialogResult.Cancel };
+        using var dlg = new Form
+        {
+            Text = title,
+            Width = 440,
+            Height = 190,
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            BackColor = ThemeColors.ContentBackground,
+            Font = ClassicThemeHelper.BodyFont
+        };
+        var lbl = ClassicPageShell.CreateFilterLabel(label);
+        lbl.Location = new Point(14, 16);
+        var txt = new TextBox { Left = 14, Top = 42, Width = 396, Font = ClassicThemeHelper.BodyFont };
+        UiHelper.StyleInputControl(txt);
+        var ok = ClassicPageShell.CreateClassicButton("Xác nhận", 110, ClassicButtonVariant.Primary, AppIcons.Act_Approve);
+        ok.Location = new Point(196, 92);
+        ok.DialogResult = DialogResult.OK;
+        var cancel = ClassicPageShell.CreateClassicButton("Hủy", 96, ClassicButtonVariant.Default, AppIcons.Act_Reject);
+        cancel.Location = new Point(314, 92);
+        cancel.DialogResult = DialogResult.Cancel;
         dlg.Controls.AddRange([lbl, txt, ok, cancel]);
         dlg.AcceptButton = ok;
         dlg.CancelButton = cancel;
