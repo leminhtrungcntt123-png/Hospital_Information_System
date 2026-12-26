@@ -4,6 +4,7 @@ using HIS.BLL.DTOs;
 using HIS.BLL.Interfaces;
 using HIS.BLL.Services;
 using HIS.Domain;
+using HIS.WinForms.Pages.AdminClassic;
 
 namespace HIS.WinForms.Pages;
 
@@ -87,41 +88,55 @@ public sealed class InpatientAdmissionPage : UserControl
             Padding = new Padding(10),
             BackColor = ThemeColors.ContentBackground
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         // 1. Header
-        var header = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(12, 8, 12, 8) };
-        header.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, header.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
+        var header = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 3,
+            RowCount = 1,
+            BackColor = ThemeColors.GridHeaderBackground,
+            Padding = new Padding(12, 4, 12, 4)
+        };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        UiHelper.AttachGradientBackground(header, ThemeColors.RibbonLight, ThemeColors.StatusBarDark);
+        ClassicThemeHelper.AttachPanelBorder(header, ThemeColors.PrimaryBlue, 1);
 
         var lblTitle = new Label
         {
             Text = "Tiếp nhận nhập viện & Xếp giường nội trú",
-            Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
             ForeColor = ThemeColors.DarkBlue,
-            AutoSize = true,
-            UseMnemonic = false,
-            Location = new Point(12, 10)
+            BackColor = Color.Transparent,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
+            UseMnemonic = false
         };
         _lblStatus = new Label
         {
             Text = "Đang tải dữ liệu...",
             Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
             ForeColor = ThemeColors.MutedText,
+            BackColor = Color.Transparent,
             AutoSize = true,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right
+            Anchor = AnchorStyles.Right,
+            Margin = new Padding(8, 0, 12, 0),
+            UseMnemonic = false
         };
-        var btnRefresh = CreateClassicButton("Làm mới", false, 92, 28);
-        btnRefresh.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 124, ClassicButtonVariant.Default, AppIcons.Act_Refresh);
+        btnRefresh.Anchor = AnchorStyles.Right;
+        btnRefresh.Margin = new Padding(0);
         btnRefresh.Click += async (_, _) => await RefreshAllAsync();
 
-        header.Resize += (_, _) =>
-        {
-            btnRefresh.Location = new Point(header.ClientSize.Width - btnRefresh.Width - 12, 9);
-            _lblStatus.Location = new Point(btnRefresh.Left - _lblStatus.Width - 12, 15);
-        };
-        header.Controls.AddRange([lblTitle, _lblStatus, btnRefresh]);
+        header.Controls.Add(lblTitle, 0, 0);
+        header.Controls.Add(_lblStatus, 1, 0);
+        header.Controls.Add(btnRefresh, 2, 0);
         root.Controls.Add(header, 0, 0);
 
         // 2. 2 Sub-tabs
@@ -132,13 +147,13 @@ public sealed class InpatientAdmissionPage : UserControl
             RowCount = 1,
             Padding = new Padding(0, 6, 0, 4)
         };
-        tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46));
+        tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
 
         string[] titles =
         [
             "1. Chờ chuyển từ Ngoại trú (Có chỉ định BS)",
-            "2. Tiếp nhận nhập viện trực tiếp (Hẹn / Chuyển tuyến / Cấp cứu)"
+            "2. Tiếp nhận trực tiếp (Hẹn / Chuyển tuyến / Cấp cứu)"
         ];
         for (int i = 0; i < 2; i++)
         {
@@ -187,8 +202,8 @@ public sealed class InpatientAdmissionPage : UserControl
         leftCard.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, leftCard.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
 
         var leftLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         leftLayout.Controls.Add(new Label
@@ -197,13 +212,15 @@ public sealed class InpatientAdmissionPage : UserControl
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             ForeColor = ThemeColors.DarkBlue,
             Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
+            UseMnemonic = false
         }, 0, 0);
 
-        var filterRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
-        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165));
+        var filterRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Padding = new Padding(0, 2, 0, 4) };
+        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 155));
         filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
+        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
 
         _cboB1FilterDept = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         _cboB1FilterDept.SelectedIndexChanged += async (_, _) =>
@@ -219,8 +236,9 @@ public sealed class InpatientAdmissionPage : UserControl
                 await LoadPendingOrdersAsync();
             }
         };
-        var btnFindB1 = CreateClassicButton("Tìm", true, 60, 24);
+        var btnFindB1 = CreateClassicButton("Tìm", true, 88, 32);
         btnFindB1.Dock = DockStyle.Fill;
+        btnFindB1.Margin = new Padding(4, 1, 0, 3);
         btnFindB1.Click += async (_, _) => await LoadPendingOrdersAsync();
 
         filterRow.Controls.Add(_cboB1FilterDept, 0, 0);
@@ -234,7 +252,7 @@ public sealed class InpatientAdmissionPage : UserControl
         _gridPendingOrders.ScrollBars = ScrollBars.Both;
         _gridPendingOrders.SelectionChanged += async (_, _) => await OnPendingOrderSelectedAsync();
         _gridPendingOrders.CellClick += async (_, _) => await OnPendingOrderSelectedAsync();
-        leftLayout.Controls.Add(_gridPendingOrders, 0, 2);
+        leftLayout.Controls.Add(DataGridViewHelper.CreateBlueGridFrame(_gridPendingOrders), 0, 2);
 
         leftCard.Controls.Add(leftLayout);
         split.Panel1.Controls.Add(leftCard);
@@ -244,10 +262,10 @@ public sealed class InpatientAdmissionPage : UserControl
         rightCard.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, rightCard.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
 
         var form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 8 };
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 205));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        var infoBox = new Panel { Dock = DockStyle.Fill, Height = 72, BackColor = ThemeColors.SoftBlueSurface, Padding = new Padding(10) };
+        var infoBox = new Panel { Dock = DockStyle.Fill, Height = 80, MinimumSize = new Size(0, 80), BackColor = ThemeColors.SoftBlueSurface, Padding = new Padding(10), Margin = new Padding(0, 0, 0, 8) };
         infoBox.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, infoBox.ClientRectangle, ThemeColors.GridBorder, ButtonBorderStyle.Solid);
         _lblB1PatientInfo = new Label
         {
@@ -284,24 +302,13 @@ public sealed class InpatientAdmissionPage : UserControl
         form.Controls.Add(CreateFieldLabel("Lý do / Ghi chú:"), 0, 6);
         form.Controls.Add(_txtB1Reason, 1, 6);
 
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(0, 10, 0, 4) };
-        _btnB1Confirm = CreateClassicButton("Xác nhận tiếp nhận & Xếp giường", true, 235, 34);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(0, 10, 0, 4) };
+        _btnB1Confirm = CreateClassicButton("Xác nhận tiếp nhận & Xếp giường", true, 360, 40);
         _btnB1Confirm.Enabled = false;
         _btnB1Confirm.Click += async (_, _) => await ConfirmTransferFromOutpatientAsync();
 
-        _btnB1CancelOrder = new Button
-        {
-            Text = "Hủy chờ nhập viện",
-            Width = 160,
-            Height = 34,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.White,
-            ForeColor = ThemeColors.Danger,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            Cursor = Cursors.Hand,
-            Enabled = false
-        };
-        _btnB1CancelOrder.FlatAppearance.BorderColor = ThemeColors.Danger;
+        _btnB1CancelOrder = ClassicPageShell.CreateClassicButton("Hủy chờ nhập viện", 220, ClassicButtonVariant.Danger, AppIcons.Act_Reject);
+        _btnB1CancelOrder.Enabled = false;
         _btnB1CancelOrder.Click += async (_, _) => await CancelSelectedOrderAsync();
 
         actions.Controls.AddRange([_btnB1Confirm, _btnB1CancelOrder]);
@@ -325,22 +332,24 @@ public sealed class InpatientAdmissionPage : UserControl
         leftCard.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, leftCard.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
 
         var leftLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         leftLayout.Controls.Add(new Label
         {
-            Text = "TRA CỨU BỆNH NHÂN ĐÃ ĐĂNG KÝ TẠI LỄ TÂN (CHƯA NẰM VIỆN)",
+            Text = "TRA CỨU BN ĐÃ ĐĂNG KÝ TẠI LỄ TÂN (CHƯA NẰM VIỆN)",
             Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             ForeColor = ThemeColors.DarkBlue,
             Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
+            UseMnemonic = false
         }, 0, 0);
 
-        var searchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        var searchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 2, 0, 4) };
         searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 70));
+        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
 
         _txtB2Search = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Tìm tên bệnh nhân, SĐT, CCCD..." };
         _txtB2Search.KeyDown += async (_, e) =>
@@ -351,8 +360,9 @@ public sealed class InpatientAdmissionPage : UserControl
                 await LoadUnadmittedPatientsAsync();
             }
         };
-        var btnFindB2 = CreateClassicButton("Tìm", true, 66, 24);
+        var btnFindB2 = CreateClassicButton("Tìm", true, 88, 32);
         btnFindB2.Dock = DockStyle.Fill;
+        btnFindB2.Margin = new Padding(4, 1, 0, 3);
         btnFindB2.Click += async (_, _) => await LoadUnadmittedPatientsAsync();
 
         searchRow.Controls.Add(_txtB2Search, 0, 0);
@@ -365,7 +375,7 @@ public sealed class InpatientAdmissionPage : UserControl
         _gridUnadmitted.ScrollBars = ScrollBars.Both;
         _gridUnadmitted.SelectionChanged += (_, _) => OnUnadmittedPatientSelected();
         _gridUnadmitted.CellClick += (_, _) => OnUnadmittedPatientSelected();
-        leftLayout.Controls.Add(_gridUnadmitted, 0, 2);
+        leftLayout.Controls.Add(DataGridViewHelper.CreateBlueGridFrame(_gridUnadmitted), 0, 2);
 
         leftCard.Controls.Add(leftLayout);
         split.Panel1.Controls.Add(leftCard);
@@ -375,10 +385,10 @@ public sealed class InpatientAdmissionPage : UserControl
         rightCard.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, rightCard.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
 
         var form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 10 };
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 205));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        var infoBox = new Panel { Dock = DockStyle.Fill, Height = 64, BackColor = ThemeColors.SoftGreenSurface, Padding = new Padding(10) };
+        var infoBox = new Panel { Dock = DockStyle.Fill, Height = 78, MinimumSize = new Size(0, 78), BackColor = ThemeColors.SoftGreenSurface, Padding = new Padding(10), Margin = new Padding(0, 0, 0, 8) };
         infoBox.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, infoBox.ClientRectangle, ThemeColors.Success, ButtonBorderStyle.Solid);
         _lblB2PatientInfo = new Label
         {
@@ -425,8 +435,8 @@ public sealed class InpatientAdmissionPage : UserControl
         form.Controls.Add(CreateFieldLabel("Chẩn đoán ban đầu:"), 0, 8);
         form.Controls.Add(_txtB2Diagnosis, 1, 8);
 
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(0, 10, 0, 4) };
-        _btnB2Confirm = CreateClassicButton("Tạo hồ sơ nhập viện & Xếp giường", true, 245, 34);
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(0, 10, 0, 4) };
+        _btnB2Confirm = CreateClassicButton("Tạo hồ sơ nhập viện & Xếp giường", true, 370, 40);
         _btnB2Confirm.Enabled = false;
         _btnB2Confirm.Click += async (_, _) => await ConfirmDirectAdmissionAsync();
         actions.Controls.Add(_btnB2Confirm);
@@ -852,18 +862,13 @@ public sealed class InpatientAdmissionPage : UserControl
 
     private static Button CreateClassicButton(string text, bool primary, int width, int height)
     {
-        var btn = new Button
-        {
-            Text = text,
-            Width = width,
-            Height = height,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = primary ? ThemeColors.PrimaryBlue : Color.White,
-            ForeColor = primary ? Color.White : ThemeColors.DarkBlue,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            Cursor = Cursors.Hand
-        };
-        btn.FlatAppearance.BorderColor = primary ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;
+        var btn = ClassicPageShell.CreateClassicButton(
+            text,
+            width,
+            primary ? ClassicButtonVariant.Primary : ClassicButtonVariant.Default);
+        btn.MinimumSize = new Size(width, btn.Height);
+        btn.AutoSize = true;
+        btn.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         return btn;
     }
 

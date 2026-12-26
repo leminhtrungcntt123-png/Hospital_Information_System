@@ -1291,24 +1291,8 @@ public sealed class NurseCashierPage : UserControl
 
     private static Button CreateClassicBtn(string text, bool primary, int width, Image? icon = null)
     {
-        var btn = new Button
-        {
-            Text = text,
-            Width = width,
-            Height = 30,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 9F, primary ? FontStyle.Bold : FontStyle.Regular),
-            BackColor = primary ? ThemeColors.PrimaryBlue : ThemeColors.PanelBackground,
-            ForeColor = primary ? Color.White : ThemeColors.Text,
-            Cursor = Cursors.Hand
-        };
-        btn.FlatAppearance.BorderColor = primary ? ThemeColors.PrimaryBlue : ThemeColors.Border;
-        if (icon != null)
-        {
-            btn.Image = icon;
-            btn.ImageAlign = ContentAlignment.MiddleLeft;
-            btn.TextImageRelation = TextImageRelation.ImageBeforeText;
-        }
+        var btn = new Button { Text = text, Width = width, Height = 30 };
+        UiHelper.ApplyButtonStyle(btn, primary ? ClassicButtonVariant.Primary : ClassicButtonVariant.Default, icon, 30, width);
         return btn;
     }
 

@@ -71,7 +71,8 @@ public enum ScheduleExceptionStatus
 {
     Pending,
     Approved,
-    Rejected
+    Rejected,
+    Expired
 }
 
 public enum SlotStatus
@@ -96,7 +97,9 @@ public enum VisitType
 public enum LabOrderStatus
 {
     Pending,
-    Completed
+    InProgress,
+    Completed,
+    NotPerformed
 }
 
 public enum InvoiceStatus
@@ -177,7 +180,8 @@ public enum AppointmentStatusId
     Cancelled = 7,
     NoShow = 8,
     Expired = 9,
-    RescheduleRequired = 10
+    RescheduleRequired = 10,
+    Skipped = 11
 }
 
 public enum InpatientAdmissionStatus
@@ -192,5 +196,22 @@ public enum BedStatus
     Available,
     Occupied,
     Maintenance
+}
+
+public enum ConfigDataType
+{
+    Int,
+    Decimal,
+    Bool,
+    String
+}
+
+public enum ConfigCategory
+{
+    Booking,
+    Billing,
+    Scheduling,
+    Queue,
+    Medical
 }
 

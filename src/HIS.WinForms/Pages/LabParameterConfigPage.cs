@@ -90,15 +90,9 @@ public sealed class LabParameterConfigPage : UserControl
         _cboService.SelectedIndexChanged += async (_, _) => await LoadParametersAsync();
         filterPanel.Controls.Add(_cboService);
 
-        var btnRefresh = new Button
-        {
-            Text = "Làm mới",
-            Width = 96,
-            Height = 30,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.White,
-            Margin = new Padding(8, 1, 0, 0)
-        };
+        var btnRefresh = new Button { Text = "Làm mới", Width = 112, Height = 30 };
+        UiHelper.ApplyButtonStyle(btnRefresh, ClassicButtonVariant.Default, AppIcons.Act_Refresh, 30, 112);
+        btnRefresh.Margin = new Padding(8, 1, 0, 0);
         btnRefresh.Click += async (_, _) => await LoadParametersAsync();
         filterPanel.Controls.Add(btnRefresh);
         root.Controls.Add(filterPanel, 0, 1);
@@ -109,15 +103,12 @@ public sealed class LabParameterConfigPage : UserControl
             Orientation = Orientation.Vertical,
             FixedPanel = FixedPanel.Panel2
         };
+        bool splitterSized = false;
         body.SizeChanged += (_, _) =>
         {
-            int target = body.Width - 390;
-            int min = body.Panel1MinSize;
-            int max = body.Width - body.Panel2MinSize - body.SplitterWidth;
-            if (max > min && target >= min && target <= max)
-            {
-                body.SplitterDistance = target;
-            }
+            if (splitterSized || body.Width < 700) return;
+            splitterSized = true;
+            body.SplitterDistance = Math.Clamp((int)(body.Width * 0.56), 420, 660);
         };
 
         _grid = new DataGridView
@@ -197,38 +188,16 @@ public sealed class LabParameterConfigPage : UserControl
             AutoSize = true,
             Margin = new Padding(0, 10, 0, 0)
         };
-        _btnSave = new Button
-        {
-            Text = "Lưu chỉ số",
-            Width = 110,
-            Height = 34,
-            BackColor = ThemeColors.PrimaryBlue,
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
-        };
-        _btnSave.FlatAppearance.BorderSize = 0;
+        _btnSave = new Button { Text = "Lưu chỉ số", Width = 128, Height = 34 };
+        UiHelper.ApplyButtonStyle(_btnSave, ClassicButtonVariant.Primary, AppIcons.Act_Save, 34, 128);
         _btnSave.Click += async (_, _) => await SaveParameterAsync();
 
-        _btnNew = new Button
-        {
-            Text = "+ Thêm mới",
-            Width = 100,
-            Height = 34,
-            BackColor = Color.White,
-            FlatStyle = FlatStyle.Flat
-        };
+        _btnNew = new Button { Text = "Thêm mới", Width = 122, Height = 34 };
+        UiHelper.ApplyButtonStyle(_btnNew, ClassicButtonVariant.Default, AppIcons.Act_Add, 34, 122);
         _btnNew.Click += (_, _) => ClearEditor();
 
-        _btnDelete = new Button
-        {
-            Text = "Xóa chỉ số",
-            Width = 96,
-            Height = 34,
-            BackColor = ThemeColors.SoftDangerSurface,
-            ForeColor = ThemeColors.Danger,
-            FlatStyle = FlatStyle.Flat
-        };
+        _btnDelete = new Button { Text = "Xóa chỉ số", Width = 126, Height = 34 };
+        UiHelper.ApplyButtonStyle(_btnDelete, ClassicButtonVariant.Danger, AppIcons.Act_Delete, 34, 126);
         _btnDelete.Click += async (_, _) => await DeleteParameterAsync();
 
         btnFlow.Controls.AddRange([_btnSave, _btnNew, _btnDelete]);

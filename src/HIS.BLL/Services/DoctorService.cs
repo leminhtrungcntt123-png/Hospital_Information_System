@@ -703,18 +703,31 @@ public class DoctorService : IDoctorService
                 o.LabResult != null ? o.LabResult.RecordedAt : null,
                 o.MedicalRecord.PrimaryDiagnosisCode,
                 o.MedicalRecord.PrimaryDiagnosisDesc,
-                o.MedicalRecord.Conclusion))
+                o.MedicalRecord.Conclusion,
+                o.MedicalRecord.Appointment.StatusId))
             .ToListAsync(cancellationToken);
     }
 
-    // Lấy danh sách hồ sơ bệnh án đã hoàn tất của bác sĩ
+    // Lấy danh sách hồ sơ bệnh án đã hoàn tất của bác sĩ (hoặc cả khoa nếu doctorId = 0 và có departmentId)
     public async Task<IReadOnlyList<DoctorCompletedRecordDto>> GetCompletedMedicalRecordsAsync(
         int doctorId,
+        int? departmentId = null,
         CancellationToken cancellationToken = default)
     {
-        return await _context.MedicalRecords
+        var query = _context.MedicalRecords
             .AsNoTracking()
-            .Where(r => r.DoctorId == doctorId && r.Appointment.StatusId == (int)AppointmentStatusId.Completed)
+            .Where(r => r.Appointment.StatusId == (int)AppointmentStatusId.Completed);
+
+        if (doctorId > 0)
+        {
+            query = query.Where(r => r.DoctorId == doctorId);
+        }
+        else if (departmentId.HasValue && departmentId.Value > 0)
+        {
+            query = query.Where(r => r.Doctor.DepartmentId == departmentId.Value);
+        }
+
+        return await query
             .OrderByDescending(r => r.UpdatedAt)
             .Select(r => new DoctorCompletedRecordDto(
                 r.Id,
@@ -730,6 +743,76 @@ public class DoctorService : IDoctorService
                 r.CreatedAt,
                 r.UpdatedAt))
             .ToListAsync(cancellationToken);
+    }
+
+    public async Task<DoctorMedicalRecordDetailDto?> GetMedicalRecordDetailAsync(
+        int medicalRecordId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.MedicalRecords
+            .AsNoTracking()
+            .Where(r => r.Id == medicalRecordId)
+            .Select(r => new DoctorMedicalRecordDetailDto(
+                r.Id,
+                r.AppointmentId,
+                r.Appointment.AppointmentCode,
+                r.Appointment.StatusId,
+                r.Appointment.Patient.FullName,
+                r.Appointment.Patient.DateOfBirth,
+                r.Appointment.Patient.Gender.HasValue ? r.Appointment.Patient.Gender.Value.ToString() : null,
+                r.Doctor.FullName,
+                r.Symptoms,
+                r.ClinicalExamination,
+                r.PrimaryDiagnosisCode,
+                r.PrimaryDiagnosisDesc,
+                r.SecondaryDiagnosis,
+                r.Conclusion,
+                r.Prescriptions.OrderByDescending(p => p.Id).Select(p => p.Note).FirstOrDefault(),
+                r.CreatedAt,
+                r.UpdatedAt,
+                r.LabOrders
+                    .OrderBy(o => o.Id)
+                    .Select(o => new DoctorRecordLabDetailDto(
+                        o.Id,
+                        o.Service.Name,
+                        o.Service.Price,
+                        o.Note,
+                        o.Status,
+                        o.LabResult != null ? o.LabResult.Result : null,
+                        o.LabResult != null ? o.LabResult.ResultFilePath : null,
+                        o.LabResult != null && o.LabResult.PerformedByAccount != null
+                            ? o.LabResult.PerformedByAccount.Username
+                            : null,
+                        o.CreatedAt,
+                        o.LabResult != null ? o.LabResult.RecordedAt : null,
+                        o.LabResult != null
+                            ? o.LabResult.Items
+                                .OrderBy(i => i.Id)
+                                .Select(i => new LabResultItemDto(
+                                    i.Id,
+                                    i.ParameterId,
+                                    i.ParameterName,
+                                    i.Unit,
+                                    i.ReferenceRange,
+                                    i.Value,
+                                    i.IsAbnormal))
+                                .ToList()
+                            : new List<LabResultItemDto>()))
+                    .ToList(),
+                r.Prescriptions
+                    .OrderByDescending(p => p.Id)
+                    .Take(1)
+                    .SelectMany(p => p.PrescriptionItems)
+                    .OrderBy(pi => pi.Id)
+                    .Select(pi => new DoctorRecordPrescriptionItemDto(
+                        pi.MedicationId,
+                        pi.Medication.Name,
+                        pi.Medication.Unit,
+                        pi.Quantity,
+                        pi.Dosage,
+                        pi.UsageInstructions))
+                    .ToList()))
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     private async Task<bool> CanManageLabParametersAsync(int actorAccountId, CancellationToken cancellationToken)
@@ -915,9 +998,9 @@ public class DoctorService : IDoctorService
             return Result.Failure("Forbidden", "Chỉ định này thuộc khoa khác.");
         }
 
-        if (labOrder.Status == LabOrderStatus.Completed || labOrder.LabResult != null)
+        if (labOrder.Status == LabOrderStatus.Completed || labOrder.Status == LabOrderStatus.NotPerformed || labOrder.LabResult != null)
         {
-            return Result.Failure("Conflict", "Phiếu xét nghiệm đã có kết quả, không thể chỉnh sửa để đảm bảo tính pháp lý.");
+            return Result.Failure("Conflict", "Phiếu xét nghiệm đã hoàn tất hoặc đã đóng (Không thực hiện), không thể chỉnh sửa.");
         }
 
         var invoice = labOrder.MedicalRecord.Appointment.Invoice;
@@ -927,6 +1010,12 @@ public class DoctorService : IDoctorService
         }
 
         var now = _timeProvider.GetLocalNow().DateTime;
+        var nowUtc = _timeProvider.GetUtcNow();
+        if (!labOrder.AcceptedAt.HasValue)
+        {
+            labOrder.AcceptedAt = nowUtc;
+            labOrder.AcceptedBy = request.PerformerAccountId;
+        }
         var cleanResult = string.IsNullOrWhiteSpace(request.ResultText) ? string.Empty : request.ResultText.Trim();
         var cleanFilePath = TruncateText(request.ResultFilePath, 500);
 
@@ -954,6 +1043,85 @@ public class DoctorService : IDoctorService
 
         _context.LabResults.Add(labResult);
         labOrder.Status = LabOrderStatus.Completed;
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result.Success();
+    }
+
+    public async Task<Result> AcceptLabOrderAsync(int orderId, int performerAccountId, CancellationToken cancellationToken = default)
+    {
+        var labOrder = await _context.LabOrders
+            .Include(o => o.MedicalRecord).ThenInclude(m => m.Appointment).ThenInclude(a => a.Invoice)
+            .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+
+        if (labOrder == null)
+            return Result.Failure("NotFound", "Không tìm thấy phiếu chỉ định cận lâm sàng.");
+
+        if (labOrder.Status != LabOrderStatus.Pending)
+            return Result.Failure("Conflict", $"Phiếu đang ở trạng thái '{labOrder.Status}', không thể tiếp nhận lại.");
+
+        var invoice = labOrder.MedicalRecord.Appointment.Invoice;
+        if (invoice == null || invoice.Status != InvoiceStatus.Paid)
+            return Result.Failure("PaymentRequired", "Bệnh nhân chưa thanh toán dịch vụ tại quầy Thu ngân nên chưa thể tiếp nhận thực hiện.");
+
+        var nowUtc = _timeProvider.GetUtcNow();
+        labOrder.Status = LabOrderStatus.InProgress;
+        labOrder.AcceptedAt = nowUtc;
+        labOrder.AcceptedBy = performerAccountId;
+
+        _context.AccessLogs.Add(new AccessLog
+        {
+            AccountId = performerAccountId,
+            PatientId = labOrder.MedicalRecord.Appointment.PatientId,
+            MedicalRecordId = labOrder.MedicalRecordId,
+            Action = "ACCEPT_LAB_ORDER",
+            EntityName = nameof(LabOrder),
+            EntityId = labOrder.Id,
+            IsSuccess = true,
+            Severity = "INFO",
+            OccurredAt = DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Unspecified),
+            Details = $"Pending -> InProgress | Người tiếp nhận: #{performerAccountId}"
+        });
+
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result.Success();
+    }
+
+    public async Task<Result> MarkLabOrderNotPerformedAsync(int orderId, int actorAccountId, string reason, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            return Result.Failure("Validation", "Vui lòng nhập lý do không thực hiện dịch vụ cận lâm sàng.");
+
+        var labOrder = await _context.LabOrders
+            .Include(o => o.MedicalRecord).ThenInclude(m => m.Appointment)
+            .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
+
+        if (labOrder == null)
+            return Result.Failure("NotFound", "Không tìm thấy phiếu chỉ định cận lâm sàng.");
+
+        if (labOrder.Status is LabOrderStatus.Completed or LabOrderStatus.NotPerformed)
+            return Result.Failure("Conflict", $"Phiếu đã ở trạng thái '{labOrder.Status}', không thể chuyển sang Không thực hiện.");
+
+        var oldStatus = labOrder.Status;
+        var nowUtc = _timeProvider.GetUtcNow();
+        labOrder.Status = LabOrderStatus.NotPerformed;
+        labOrder.NotPerformedReason = TruncateText(reason.Trim(), 500);
+        labOrder.NotPerformedBy = actorAccountId;
+        labOrder.NotPerformedAt = nowUtc;
+
+        _context.AccessLogs.Add(new AccessLog
+        {
+            AccountId = actorAccountId,
+            PatientId = labOrder.MedicalRecord.Appointment.PatientId,
+            MedicalRecordId = labOrder.MedicalRecordId,
+            Action = "LAB_ORDER_NOT_PERFORMED",
+            EntityName = nameof(LabOrder),
+            EntityId = labOrder.Id,
+            IsSuccess = true,
+            Severity = "INFO",
+            OccurredAt = DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Unspecified),
+            Details = $"{oldStatus} -> NotPerformed | Lý do: {labOrder.NotPerformedReason}"
+        });
+
         await _context.SaveChangesAsync(cancellationToken);
         return Result.Success();
     }

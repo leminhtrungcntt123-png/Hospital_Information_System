@@ -17,7 +17,9 @@ public record DepartmentExceptionItemDto(
     string? ApprovedByName,
     DateTime? ApprovedAt,
     int AffectedAppointmentsCount = 0,
-    IReadOnlyList<AdminOption>? AvailableReplacements = null
+    IReadOnlyList<AdminOption>? AvailableReplacements = null,
+    bool IsUrgent = false,
+    bool IsIncident = false
 );
 
 public record ExceptionApprovalPreviewDto(

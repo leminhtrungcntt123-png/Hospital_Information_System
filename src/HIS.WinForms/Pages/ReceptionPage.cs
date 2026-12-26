@@ -355,13 +355,8 @@ public sealed class ReceptionPage : UserControl
     {
         btn.Text = text;
         btn.Size = new Size(width, 30);
+        UiHelper.ApplyButtonStyle(btn, ClassicButtonVariant.Default, null, 30, width);
         btn.Margin = new Padding(4, 2, 4, 2);
-        btn.FlatStyle = FlatStyle.Flat;
-        btn.BackColor = back;
-        btn.ForeColor = fore;
-        btn.FlatAppearance.BorderSize = bordered ? 1 : 0;
-        if (bordered) btn.FlatAppearance.BorderColor = Theme.LineDark;
-        btn.Cursor = Cursors.Hand;
     }
 
     private void SetBusy(bool busy, string? message = null)

@@ -28,6 +28,17 @@ public class SlotGenerationService : ISlotGenerationService
             return Result.Failure<SlotGenerationResultDto>("INVALID_DATE_RANGE", "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.");
         }
 
+        var today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+        if (endDate < today)
+        {
+            return Result.Failure<SlotGenerationResultDto>("PAST_DATE", "Không thể sinh slot cho khoảng ngày trong quá khứ.");
+        }
+
+        if (startDate < today)
+        {
+            startDate = today;
+        }
+
         var query = _context.DoctorSchedules
             .Include(s => s.Doctor)
             .Include(s => s.Room)

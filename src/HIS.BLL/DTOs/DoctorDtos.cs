@@ -102,7 +102,8 @@ public record DoctorLabOrderDto(
     DateTime? RecordedAt,
     string? PrimaryDiagnosisCode,
     string? PrimaryDiagnosisDesc,
-    string? Conclusion);
+    string? Conclusion,
+    int AppointmentStatusId = 0);
 
 public record DoctorCompletedRecordDto(
     int RecordId,
@@ -231,3 +232,45 @@ public record SaveSurgeryRecordRequest(
     string RecoveryStatus,
     string? RecoveryNotes,
     string? IpAddress = null);
+
+public record DoctorRecordLabDetailDto(
+    int LabOrderId,
+    string ServiceName,
+    decimal ServicePrice,
+    string? OrderNote,
+    HIS.Domain.LabOrderStatus Status,
+    string? ResultText,
+    string? ResultFilePath,
+    string? PerformedByName,
+    DateTime CreatedAt,
+    DateTime? RecordedAt,
+    IReadOnlyList<LabResultItemDto> Items);
+
+public record DoctorRecordPrescriptionItemDto(
+    int MedicationId,
+    string MedicationName,
+    string? Unit,
+    int Quantity,
+    string? Dosage,
+    string? UsageInstructions);
+
+public record DoctorMedicalRecordDetailDto(
+    int RecordId,
+    int AppointmentId,
+    string AppointmentCode,
+    int AppointmentStatusId,
+    string PatientName,
+    DateOnly PatientDateOfBirth,
+    string? PatientGender,
+    string DoctorName,
+    string? Symptoms,
+    string? ClinicalExamination,
+    string? PrimaryDiagnosisCode,
+    string? PrimaryDiagnosisDesc,
+    string? SecondaryDiagnosis,
+    string? Conclusion,
+    string? PrescriptionNote,
+    DateTime CreatedAt,
+    DateTime UpdatedAt,
+    IReadOnlyList<DoctorRecordLabDetailDto> LabOrders,
+    IReadOnlyList<DoctorRecordPrescriptionItemDto> PrescriptionItems);

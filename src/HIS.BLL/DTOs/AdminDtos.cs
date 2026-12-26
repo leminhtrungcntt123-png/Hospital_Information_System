@@ -206,6 +206,17 @@ public record DepartmentVisitStat(
     int Visits,
     decimal Revenue);
 
+public record DoctorKpiRow(
+    int Rank,
+    int DoctorId,
+    string DoctorName,
+    int DepartmentId,
+    string DepartmentName,
+    bool IsParaclinical,
+    int CompletedCount,
+    int TotalAssignedCount,
+    double CompletionRatePct);
+
 public record RevenueBucket(
     string Label,
     string FullLabel,

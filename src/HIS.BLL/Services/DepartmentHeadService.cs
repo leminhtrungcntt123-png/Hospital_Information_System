@@ -84,7 +84,9 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 e.ApprovedByAccount != null ? e.ApprovedByAccount.Username : null,
                 e.ApprovedAt,
                 0,
-                null
+                null,
+                e.IsUrgent,
+                e.IsIncident
             ))
             .ToListAsync(ct);
     }
@@ -156,8 +158,8 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 return Result.Failure("INVALID_STATUS", "Chỉ có thể phê duyệt đề nghị đang ở trạng thái chờ duyệt.");
 
             var today = DateOnly.FromDateTime(LocalNow);
-            if (ex.Date < today)
-                return Result.Failure("PAST_DATE", "Không thể phê duyệt đề nghị đã quá ngày.");
+            if (!ex.IsIncident && await IsExceptionPastDueAsync(ex, today, ct))
+                return Result.Failure("PAST_DATE", "Đơn đã quá thời điểm bắt đầu ca trực, không thể phê duyệt như đơn thông thường.");
 
             if (request.ReplacementDoctorId is > 0)
             {
@@ -387,6 +389,10 @@ public partial class DepartmentHeadService : IDepartmentHeadService
 
             if (ex.Status != ScheduleExceptionStatus.Pending)
                 return Result.Failure("INVALID_STATUS", "Chỉ có thể từ chối đề nghị đang ở trạng thái chờ duyệt.");
+
+            var today = DateOnly.FromDateTime(LocalNow);
+            if (!ex.IsIncident && await IsExceptionPastDueAsync(ex, today, ct))
+                return Result.Failure("PAST_DATE", "Đơn đã quá thời điểm bắt đầu ca trực, không thể từ chối (chỉ xử lý quá hạn thành Expired).");
 
             await using var tx = await _context.Database.BeginTransactionAsync(ct);
             await _context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(11028, 1)", ct);
@@ -1176,5 +1182,35 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 p.Address
             ))
             .ToListAsync(ct);
+    }
+
+    private async Task<bool> IsExceptionPastDueAsync(ScheduleException ex, DateOnly today, CancellationToken ct)
+    {
+        if (ex.Date < today)
+            return true;
+
+        TimeOnly? shiftStart = null;
+        if (ex.ScheduleId.HasValue)
+        {
+            shiftStart = await _context.DoctorSchedules
+                .AsNoTracking()
+                .Where(s => s.Id == ex.ScheduleId.Value)
+                .Select(s => (TimeOnly?)s.StartTime)
+                .FirstOrDefaultAsync(ct);
+        }
+        else if (ex.Shift.HasValue)
+        {
+            shiftStart = await _context.DoctorSchedules
+                .AsNoTracking()
+                .Where(s => s.DoctorId == ex.DoctorId
+                         && s.WorkDate == ex.Date
+                         && s.Shift == ex.Shift.Value
+                         && s.Status != DoctorScheduleStatus.Cancelled
+                         && s.Status != DoctorScheduleStatus.Rejected)
+                .Select(s => (TimeOnly?)s.StartTime)
+                .FirstOrDefaultAsync(ct);
+        }
+
+        return shiftStart.HasValue && ex.Date.ToDateTime(shiftStart.Value) <= LocalNow;
     }
 }

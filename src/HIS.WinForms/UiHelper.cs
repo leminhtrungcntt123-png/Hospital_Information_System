@@ -47,39 +47,22 @@ public static class UiHelper
         btn.FlatStyle = FlatStyle.Flat;
         btn.UseVisualStyleBackColor = false;
         btn.Cursor = Cursors.Hand;
-        btn.Font = variant == ClassicButtonVariant.Default ? BodyFont : BodyBoldFont;
+        btn.Font = BodyBoldFont;
         btn.Height = Math.Max(height, TextRenderer.MeasureText("Ág", btn.Font).Height + 14);
         btn.Padding = new Padding(10, 0, 10, 0);
         btn.Margin = new Padding(0, 2, 6, 2);
         btn.Text = btn.Text.TrimStart();
         btn.TextAlign = ContentAlignment.MiddleCenter;
 
-        (Color back, Color fore, Color border, Color hover, Color down) = variant switch
-        {
-            ClassicButtonVariant.Primary => (
-                ThemeColors.PrimaryBlue, Color.White, ThemeColors.DarkBlue,
-                ThemeColors.SecondaryBlue, ThemeColors.DarkBlue),
-            ClassicButtonVariant.Success => (
-                ThemeColors.Success, Color.White, Color.FromArgb(20, 108, 67),
-                Color.FromArgb(34, 154, 98), Color.FromArgb(20, 108, 67)),
-            ClassicButtonVariant.Danger => (
-                ThemeColors.Danger, Color.White, Color.FromArgb(160, 36, 46),
-                Color.FromArgb(218, 68, 78), Color.FromArgb(160, 36, 46)),
-            ClassicButtonVariant.Warning => (
-                ThemeColors.Warning, Color.White, Color.FromArgb(176, 98, 12),
-                Color.FromArgb(230, 138, 32), Color.FromArgb(176, 98, 12)),
-            _ => (
-                ThemeColors.PanelBackground, ThemeColors.Text, ThemeColors.Border,
-                ThemeColors.SoftBlueSurface, ThemeColors.RibbonLight)
-        };
-
-        btn.BackColor = back;
-        btn.ForeColor = fore;
+        // Unified button style: light blue fill, dark blue text, classic border, and icon.
+        btn.BackColor = ThemeColors.GridHeaderBackground;
+        btn.ForeColor = ThemeColors.DarkBlue;
         btn.FlatAppearance.BorderSize = 1;
-        btn.FlatAppearance.BorderColor = border;
-        btn.FlatAppearance.MouseOverBackColor = hover;
-        btn.FlatAppearance.MouseDownBackColor = down;
+        btn.FlatAppearance.BorderColor = ThemeColors.GridBorder;
+        btn.FlatAppearance.MouseOverBackColor = ThemeColors.RibbonLight;
+        btn.FlatAppearance.MouseDownBackColor = ThemeColors.RibbonDark;
 
+        icon ??= ResolveButtonIcon(btn.Text, variant);
         if (icon != null)
         {
             btn.Image = ResizeIcon(icon, 18);
@@ -97,6 +80,30 @@ public static class UiHelper
         int desiredW = Math.Max(minWidth, textW + btn.Padding.Horizontal + 18 + iconExtra);
         if (btn.Width < desiredW)
             btn.Width = desiredW;
+    }
+
+    private static Image? ResolveButtonIcon(string text, ClassicButtonVariant variant)
+    {
+        if (text.Contains("Làm mới", StringComparison.OrdinalIgnoreCase) || text.Contains("Tải lại", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Refresh;
+        if (text.Contains("Tìm", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Search;
+        if (text.Contains("Xóa", StringComparison.OrdinalIgnoreCase) || text.Contains("Xoá", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Delete;
+        if (text.Contains("Hủy", StringComparison.OrdinalIgnoreCase) || text.Contains("Huỷ", StringComparison.OrdinalIgnoreCase) || text.Contains("Từ chối", StringComparison.OrdinalIgnoreCase) || text.Contains("Không thực hiện", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Reject;
+        if (text.Contains("Đóng", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Close;
+        if (text.Contains("Lưu", StringComparison.OrdinalIgnoreCase) || text.Contains("Cập nhật", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Save;
+        if (text.Contains("Thêm", StringComparison.OrdinalIgnoreCase) || text.Contains("Tạo", StringComparison.OrdinalIgnoreCase) || text.Contains("Mở ca", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Add;
+        if (text.Contains("Sửa", StringComparison.OrdinalIgnoreCase) || text.Contains("Chỉnh", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Edit;
+        if (text.Contains("In ", StringComparison.OrdinalIgnoreCase) || text.Contains("Xuất", StringComparison.OrdinalIgnoreCase) || text.Contains("PDF", StringComparison.OrdinalIgnoreCase) || text.Contains("CSV", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Export;
+        if (text.Contains("Xem", StringComparison.OrdinalIgnoreCase) || text.Contains("Mở", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_View;
+        if (text.Contains("Khóa", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Lock;
+        if (text.Contains("Lọc", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Filter;
+        if (text.Contains("Xác nhận", StringComparison.OrdinalIgnoreCase) || text.Contains("Duyệt", StringComparison.OrdinalIgnoreCase) || text.Contains("Hoàn tất", StringComparison.OrdinalIgnoreCase) || text.Contains("Tiếp nhận", StringComparison.OrdinalIgnoreCase) || text.Contains("Chốt", StringComparison.OrdinalIgnoreCase) || text.Equals("OK", StringComparison.OrdinalIgnoreCase)) return AppIcons.Act_Approve;
+        return variant switch
+        {
+            ClassicButtonVariant.Success => AppIcons.Act_Approve,
+            ClassicButtonVariant.Danger => AppIcons.Act_Reject,
+            ClassicButtonVariant.Warning => AppIcons.Status_Warning,
+            _ => null
+        };
     }
 
     public static void ExportGridToCsv(DataGridView grid, string defaultFileName, IWin32Window owner)
@@ -284,15 +291,18 @@ public static class UiHelper
                 tb.BackColor = tb.ReadOnly ? ThemeColors.ContentBackground : ThemeColors.PanelBackground;
                 tb.ForeColor = ThemeColors.Text;
                 tb.Font = BodyFont;
-                tb.Anchor = AnchorStyles.Left;
-                tb.Margin = new Padding(0, 4, 14, 4);
+                if (tb.Dock == DockStyle.None)
+                {
+                    tb.Anchor = AnchorStyles.Left;
+                    tb.Margin = new Padding(0, 4, 14, 4);
+                }
                 if (tb.ReadOnly) tb.TabStop = false;
                 if (tb.Multiline)
                 {
                     tb.WordWrap = true;
                     if (tb.ScrollBars == ScrollBars.None) tb.ScrollBars = ScrollBars.Vertical;
                 }
-                if (!string.IsNullOrEmpty(tb.PlaceholderText))
+                if (tb.Dock == DockStyle.None && !string.IsNullOrEmpty(tb.PlaceholderText))
                 {
                     int needed = TextRenderer.MeasureText(tb.PlaceholderText, tb.Font).Width + 24;
                     if (tb.Width < needed) tb.Width = Math.Min(380, needed);
@@ -303,11 +313,14 @@ public static class UiHelper
                 cb.BackColor = ThemeColors.PanelBackground;
                 cb.ForeColor = ThemeColors.Text;
                 cb.Font = BodyFont;
-                cb.Anchor = AnchorStyles.Left;
-                cb.Margin = new Padding(0, 4, 14, 4);
+                if (cb.Dock == DockStyle.None)
+                {
+                    cb.Anchor = AnchorStyles.Left;
+                    cb.Margin = new Padding(0, 4, 14, 4);
+                    EnsureComboBoxWidth(cb);
+                }
                 cb.IntegralHeight = false;
                 cb.MaxDropDownItems = 12;
-                EnsureComboBoxWidth(cb);
                 break;
             case DateTimePicker dtp:
                 dtp.Font = BodyFont;
@@ -316,18 +329,27 @@ public static class UiHelper
                 dtp.CalendarTrailingForeColor = SystemColors.GrayText;
                 dtp.CalendarMonthBackground = ThemeColors.PanelBackground;
                 dtp.CalendarForeColor = ThemeColors.Text;
-                dtp.Anchor = AnchorStyles.Left;
-                dtp.Margin = new Padding(0, 4, 14, 4);
-                if (dtp.Format == DateTimePickerFormat.Short && dtp.Width < 135)
-                    dtp.Width = 135;
+                if (dtp.Dock == DockStyle.None)
+                {
+                    dtp.Anchor = AnchorStyles.Left;
+                    dtp.Margin = new Padding(0, 4, 14, 4);
+                    if (dtp.Format == DateTimePickerFormat.Short && dtp.Width < 135)
+                        dtp.Width = 135;
+                }
                 break;
             case Label lbl:
-                lbl.Anchor = AnchorStyles.Left;
-                lbl.Margin = new Padding(2, 4, 6, 4);
+                if (lbl.Dock == DockStyle.None)
+                {
+                    lbl.Anchor = AnchorStyles.Left;
+                    lbl.Margin = new Padding(2, 4, 6, 4);
+                }
                 break;
             case CheckBox chk:
-                chk.Anchor = AnchorStyles.Left;
-                chk.Margin = new Padding(2, 4, 14, 4);
+                if (chk.Dock == DockStyle.None)
+                {
+                    chk.Anchor = AnchorStyles.Left;
+                    chk.Margin = new Padding(2, 4, 14, 4);
+                }
                 break;
         }
     }

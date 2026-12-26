@@ -3,6 +3,7 @@ using System.Data;
 using System.Security.Cryptography;
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
 using HIS.BLL.Options;
 using HIS.DAL;
 using HIS.Domain;
@@ -15,7 +16,8 @@ namespace HIS.BLL.Services;
 public sealed class GuestBookingService(
     AppDbContext db,
     TimeProvider clock,
-    IOptions<BookingOptions> options) : IGuestBookingService
+    IOptions<BookingOptions> options,
+    ISystemConfigurationService? configService = null) : IGuestBookingService
 {
     private DateTime Now => DateTime.SpecifyKind(clock.GetLocalNow().DateTime, DateTimeKind.Unspecified);
     private DateOnly Today => DateOnly.FromDateTime(Now);
@@ -30,7 +32,10 @@ public sealed class GuestBookingService(
             return Result.Failure<IReadOnlyList<DateOnly>>("InvalidDoctor", "Vui lòng chọn bác sĩ hợp lệ.");
         }
 
-        var maxDaysAhead = Math.Max(1, options.Value.SlotGenerationDaysAhead);
+        var daysAhead = configService != null
+            ? await configService.GetIntAsync("BOOKING_SLOT_GENERATION_DAYS_AHEAD", options.Value.SlotGenerationDaysAhead, ct)
+            : options.Value.SlotGenerationDaysAhead;
+        var maxDaysAhead = Math.Max(1, daysAhead);
         var windowDays = Math.Clamp(days, 1, maxDaysAhead + 1);
         var startDate = Today;
         var endDate = Today.AddDays(Math.Min(windowDays - 1, maxDaysAhead));
@@ -138,7 +143,10 @@ public sealed class GuestBookingService(
         DateOnly date,
         CancellationToken ct = default)
     {
-        if (doctorId <= 0 || date < Today || date > Today.AddDays(options.Value.SlotGenerationDaysAhead))
+        var daysAhead = configService != null
+            ? await configService.GetIntAsync("BOOKING_SLOT_GENERATION_DAYS_AHEAD", options.Value.SlotGenerationDaysAhead, ct)
+            : options.Value.SlotGenerationDaysAhead;
+        if (doctorId <= 0 || date < Today || date > Today.AddDays(daysAhead))
         {
             return Result.Failure<IReadOnlyList<GuestBookingSlot>>("InvalidDate", "Chọn bác sĩ và ngày khám trong thời gian bệnh viện đang nhận lịch.");
         }
@@ -282,7 +290,10 @@ public sealed class GuestBookingService(
                     && a.StatusId >= 1 && a.StatusId <= 5
                     && a.Slot != null && a.Slot.StartTime > Now);
 
-                if (await activeByPhone.CountAsync(ct) >= options.Value.MaxActiveAppointmentsPerAccount)
+                var maxActive = configService != null
+                    ? await configService.GetIntAsync("BOOKING_MAX_ACTIVE_APPOINTMENTS", options.Value.MaxActiveAppointmentsPerAccount, ct)
+                    : options.Value.MaxActiveAppointmentsPerAccount;
+                if (await activeByPhone.CountAsync(ct) >= maxActive)
                 {
                     return Result.Failure<GuestBookingReceipt>("DuplicateBooking", "Số điện thoại này đã đạt giới hạn lịch khám đang hiệu lực. Vui lòng kiểm tra mã lịch đã lưu hoặc liên hệ quầy tiếp nhận.");
                 }

@@ -635,6 +635,14 @@ namespace HIS.DAL.Migrations
                             IsTerminal = false,
                             Name = "Cần đặt lại lịch",
                             SortOrder = 10
+                        },
+                        new
+                        {
+                            Id = 11,
+                            Code = "SKIPPED",
+                            IsTerminal = false,
+                            Name = "Bỏ qua lượt",
+                            SortOrder = 11
                         });
                 });
 
@@ -1662,11 +1670,20 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("invoice_id");
 
+                    b.Property<int?>("LabOrderId")
+                        .HasColumnType("integer")
+                        .HasColumnName("lab_order_id");
+
                     b.HasKey("Id")
                         .HasName("pk_invoice_items");
 
                     b.HasIndex("InvoiceId")
                         .HasDatabaseName("ix_invoice_items_invoice_id");
+
+                    b.HasIndex("LabOrderId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_invoice_items_lab_order_id_unique")
+                        .HasFilter("lab_order_id IS NOT NULL");
 
                     b.ToTable("invoice_items", null, t =>
                         {
@@ -1683,6 +1700,14 @@ namespace HIS.DAL.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
 
+                    b.Property<DateTimeOffset?>("AcceptedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("accepted_at");
+
+                    b.Property<int?>("AcceptedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("accepted_by");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp without time zone")
@@ -1692,6 +1717,19 @@ namespace HIS.DAL.Migrations
                     b.Property<int>("MedicalRecordId")
                         .HasColumnType("integer")
                         .HasColumnName("medical_record_id");
+
+                    b.Property<DateTimeOffset?>("NotPerformedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("not_performed_at");
+
+                    b.Property<int?>("NotPerformedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("not_performed_by");
+
+                    b.Property<string>("NotPerformedReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("not_performed_reason");
 
                     b.Property<string>("Note")
                         .HasMaxLength(255)
@@ -1713,15 +1751,21 @@ namespace HIS.DAL.Migrations
                     b.HasKey("Id")
                         .HasName("pk_lab_orders");
 
+                    b.HasIndex("AcceptedBy")
+                        .HasDatabaseName("ix_lab_orders_accepted_by");
+
                     b.HasIndex("MedicalRecordId")
                         .HasDatabaseName("ix_lab_orders_medical_record_id");
+
+                    b.HasIndex("NotPerformedBy")
+                        .HasDatabaseName("ix_lab_orders_not_performed_by");
 
                     b.HasIndex("ServiceId")
                         .HasDatabaseName("ix_lab_orders_service_id");
 
                     b.ToTable("lab_orders", null, t =>
                         {
-                            t.HasCheckConstraint("ck_lab_orders_status", "status IN ('PENDING','COMPLETED')");
+                            t.HasCheckConstraint("ck_lab_orders_status", "status IN ('PENDING','IN_PROGRESS','COMPLETED','NOT_PERFORMED')");
                         });
                 });
 
@@ -2470,6 +2514,18 @@ namespace HIS.DAL.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("doctor_id");
 
+                    b.Property<bool>("IsIncident")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_incident");
+
+                    b.Property<bool>("IsUrgent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_urgent");
+
                     b.Property<string>("Reason")
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)")
@@ -2525,9 +2581,11 @@ namespace HIS.DAL.Migrations
 
                             t.HasCheckConstraint("ck_schedule_exceptions_shift", "shift IN ('MORNING','AFTERNOON')");
 
-                            t.HasCheckConstraint("ck_schedule_exceptions_status", "status IN ('PENDING','APPROVED','REJECTED')");
+                            t.HasCheckConstraint("ck_schedule_exceptions_status", "status IN ('PENDING','APPROVED','REJECTED','EXPIRED')");
 
                             t.HasCheckConstraint("ck_schedule_exceptions_type", "type IN ('LEAVE','TRAINING','SURGERY','SHIFT_SWAP')");
+
+                            t.HasCheckConstraint("ck_schedule_exceptions_urgent_incident", "NOT (is_urgent AND is_incident)");
                         });
                 });
 
@@ -2782,6 +2840,144 @@ namespace HIS.DAL.Migrations
                         .HasDatabaseName("ix_surgery_records_surgeon_id");
 
                     b.ToTable("surgery_records", (string)null);
+                });
+
+            modelBuilder.Entity("HIS.Domain.SystemConfiguration", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("category");
+
+                    b.Property<string>("ConfigKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("config_key");
+
+                    b.Property<string>("ConfigValue")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("config_value");
+
+                    b.Property<string>("DataType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("data_type");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("description");
+
+                    b.Property<bool>("IsEditable")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_editable");
+
+                    b.Property<decimal?>("MaxValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("max_value");
+
+                    b.Property<decimal?>("MinValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("min_value");
+
+                    b.Property<uint>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.Property<string>("Unit")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("unit");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<int?>("UpdatedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_system_configurations");
+
+                    b.HasIndex("ConfigKey")
+                        .IsUnique()
+                        .HasDatabaseName("ix_system_configurations_config_key");
+
+                    b.HasIndex("UpdatedBy")
+                        .HasDatabaseName("ix_system_configurations_updated_by");
+
+                    b.ToTable("system_configurations", (string)null);
+                });
+
+            modelBuilder.Entity("HIS.Domain.SystemConfigurationHistory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<int>("ChangedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("changed_by");
+
+                    b.Property<int>("ConfigurationId")
+                        .HasColumnType("integer")
+                        .HasColumnName("configuration_id");
+
+                    b.Property<string>("NewValue")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("new_value");
+
+                    b.Property<string>("OldValue")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("old_value");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("reason");
+
+                    b.HasKey("Id")
+                        .HasName("pk_system_configuration_histories");
+
+                    b.HasIndex("ChangedBy")
+                        .HasDatabaseName("ix_system_configuration_histories_changed_by");
+
+                    b.HasIndex("ConfigurationId", "ChangedAt")
+                        .HasDatabaseName("ix_sys_config_histories_config_changed_at");
+
+                    b.ToTable("system_configuration_histories", (string)null);
                 });
 
             modelBuilder.Entity("HIS.Domain.VitalSigns", b =>
@@ -3378,17 +3574,37 @@ namespace HIS.DAL.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_invoice_items_invoices_invoice_id");
 
+                    b.HasOne("HIS.Domain.LabOrder", "LabOrder")
+                        .WithMany()
+                        .HasForeignKey("LabOrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_invoice_items_lab_orders_lab_order_id");
+
                     b.Navigation("Invoice");
+
+                    b.Navigation("LabOrder");
                 });
 
             modelBuilder.Entity("HIS.Domain.LabOrder", b =>
                 {
+                    b.HasOne("HIS.Domain.Account", "AcceptedByAccount")
+                        .WithMany()
+                        .HasForeignKey("AcceptedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_lab_orders_accounts_accepted_by");
+
                     b.HasOne("HIS.Domain.MedicalRecord", "MedicalRecord")
                         .WithMany("LabOrders")
                         .HasForeignKey("MedicalRecordId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_lab_orders_medical_records_medical_record_id");
+
+                    b.HasOne("HIS.Domain.Account", "NotPerformedByAccount")
+                        .WithMany()
+                        .HasForeignKey("NotPerformedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_lab_orders_accounts_not_performed_by");
 
                     b.HasOne("HIS.Domain.Service", "Service")
                         .WithMany("LabOrders")
@@ -3397,7 +3613,11 @@ namespace HIS.DAL.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_lab_orders_services_service_id");
 
+                    b.Navigation("AcceptedByAccount");
+
                     b.Navigation("MedicalRecord");
+
+                    b.Navigation("NotPerformedByAccount");
 
                     b.Navigation("Service");
                 });
@@ -3668,6 +3888,38 @@ namespace HIS.DAL.Migrations
                     b.Navigation("Surgeon");
                 });
 
+            modelBuilder.Entity("HIS.Domain.SystemConfiguration", b =>
+                {
+                    b.HasOne("HIS.Domain.Account", "UpdatedByAccount")
+                        .WithMany()
+                        .HasForeignKey("UpdatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_system_configurations_accounts_updated_by");
+
+                    b.Navigation("UpdatedByAccount");
+                });
+
+            modelBuilder.Entity("HIS.Domain.SystemConfigurationHistory", b =>
+                {
+                    b.HasOne("HIS.Domain.Account", "ChangedByAccount")
+                        .WithMany()
+                        .HasForeignKey("ChangedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_system_configuration_histories_accounts_changed_by");
+
+                    b.HasOne("HIS.Domain.SystemConfiguration", "Configuration")
+                        .WithMany("Histories")
+                        .HasForeignKey("ConfigurationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_system_configuration_histories_system_configurations_config");
+
+                    b.Navigation("ChangedByAccount");
+
+                    b.Navigation("Configuration");
+                });
+
             modelBuilder.Entity("HIS.Domain.VitalSigns", b =>
                 {
                     b.HasOne("HIS.Domain.Appointment", "Appointment")
@@ -3923,6 +4175,11 @@ namespace HIS.DAL.Migrations
             modelBuilder.Entity("HIS.Domain.ServiceType", b =>
                 {
                     b.Navigation("Services");
+                });
+
+            modelBuilder.Entity("HIS.Domain.SystemConfiguration", b =>
+                {
+                    b.Navigation("Histories");
                 });
 #pragma warning restore 612, 618
         }
