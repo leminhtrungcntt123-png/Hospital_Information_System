@@ -1,5 +1,4 @@
-using System.Drawing;
-using System.Windows.Forms;
+using System.Globalization;
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
 using HIS.BLL.Interfaces;
@@ -9,9 +8,10 @@ using HIS.Domain;
 namespace HIS.WinForms.Pages.NurseClassic;
 
 /// <summary>
-/// Màn hình Thu ngân Nội trú (T1 & T2):
-/// - T1: Thu Tạm ứng nhập viện (tự động gợi ý định mức theo Khoa & BHYT, lưu lịch sử thu & Thu ngân thu).
-/// - T2: Quyết toán Ra viện Nội trú (tổng hợp tiền giường + dịch vụ - BHYT - tạm ứng -> Thu thêm hoặc Hoàn trả).
+/// Màn hình Thu ngân Nội trú đồng bộ thiết kế toàn chiều rộng giống Ngoại trú:
+/// - Tab 1: Thu Tạm ứng nhập viện (T1) — danh sách đầy đủ + popup Lịch sử phiếu thu & popup Thu tạm ứng (Tiền mặt / VietQR).
+/// - Tab 2: Chờ quyết toán ra viện (T2) — danh sách chờ + popup Chi tiết hóa đơn chuẩn bệnh viện & popup Quyết toán (Tiền mặt / VietQR).
+/// - Tab 3: Lịch sử quyết toán — danh sách đã quyết toán + Xem hóa đơn có dấu ĐÃ QUYẾT TOÁN & In bảng kê.
 /// </summary>
 public sealed class InpatientCashierPage : UserControl
 {
@@ -20,44 +20,43 @@ public sealed class InpatientCashierPage : UserControl
     private readonly int _cashierAccountId;
     private readonly SemaphoreSlim _dbGate = new(1, 1);
 
-    private readonly Button[] _tabButtons = new Button[2];
-    private readonly Panel[] _tabPanels = new Panel[2];
-    private Label _lblShiftBanner = null!;
+    private CashierShiftDto? _currentShift;
+
     private Button _btnOpenShift = null!;
+    private Label _lblShiftInfo = null!;
+    private Label _lblRecordCount = null!;
     private Label _lblStatus = null!;
 
-    // T1: Thu tạm ứng
+    private Button _btnTabT1 = null!;
+    private Button _btnTabT2 = null!;
+    private Button _btnTabT3 = null!;
+    private Panel _tabContainer = null!;
+    private Panel _tabT1Panel = null!;
+    private Panel _tabT2Panel = null!;
+    private Panel _tabT3Panel = null!;
+    private int _activeTab;
+
+    // Tab 1: Thu tạm ứng
     private TextBox _txtT1Search = null!;
     private ComboBox _cboT1StatusFilter = null!;
-    private DataGridView _gridDeposits = null!;
-    private Label _lblT1PatientInfo = null!;
-    private ComboBox _cboDepositType = null!;
-    private NumericUpDown _numDepositAmount = null!;
-    private ComboBox _cboDepositMethod = null!;
-    private TextBox _txtDepositRef = null!;
-    private TextBox _txtDepositNote = null!;
-    private Button _btnCollectDeposit = null!;
-    private DataGridView _gridDepositHistory = null!;
+    private DataGridView _dgvT1 = null!;
+    private Button _btnT1History = null!;
+    private Button _btnT1Collect = null!;
+    private List<InpatientDepositSummaryDto> _t1Rows = [];
 
-    // T2: Quyết toán ra viện
+    // Tab 2: Chờ quyết toán ra viện
     private TextBox _txtT2Search = null!;
-    private CheckBox _chkIncludeSettled = null!;
-    private DataGridView _gridSettlements = null!;
-    private Label _lblT2Breakdown = null!;
-    private Label _lblT2NetDelta = null!;
-    private ComboBox _cboSettleMethod = null!;
-    private TextBox _txtSettleNote = null!;
-    private Button _btnSettle = null!;
+    private DataGridView _dgvT2 = null!;
+    private Button _btnT2Detail = null!;
+    private Button _btnT2Settle = null!;
+    private List<InpatientDischargeSettlementItemDto> _t2Rows = [];
 
-    private List<InpatientDepositSummaryDto> _depositList = [];
-    private List<InpatientDischargeSettlementItemDto> _settlementList = [];
-    private InpatientDepositSummaryDto? _selectedDeposit;
-    private InpatientDischargeSettlementItemDto? _selectedSettlement;
-    private RecordInpatientDepositRequest? _pendingDeposit;
-    private bool _collectingDeposit;
-    private bool _settling;
-    private CashierShiftDto? _currentShift;
-    private bool _suppressSelection;
+    // Tab 3: Lịch sử quyết toán
+    private TextBox _txtT3Search = null!;
+    private DataGridView _dgvT3 = null!;
+    private Button _btnT3Detail = null!;
+    private Button _btnT3Print = null!;
+    private List<InpatientDischargeSettlementItemDto> _t3Rows = [];
 
     public InpatientCashierPage(
         IInpatientService? inpatientService = null,
@@ -73,7 +72,7 @@ public sealed class InpatientCashierPage : UserControl
         Font = ClassicThemeHelper.BodyFont;
 
         BuildLayout();
-        Load += async (_, _) => await RefreshAllAsync();
+        Load += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, RefreshAllAsync, _lblStatus);
     }
 
     private void BuildLayout()
@@ -82,411 +81,342 @@ public sealed class InpatientCashierPage : UserControl
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 4,
             Padding = new Padding(10),
             BackColor = ThemeColors.ContentBackground
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Toolbar + shift
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Tabs
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F)); // Tab body
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Footer
 
-        // 1. Header + Shift bar
-        var header = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(12, 8, 12, 8) };
-        header.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, header.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
+        // 0. Toolbar (matching NurseCashierPage)
+        var (toolbar, toolbarSection) = NursePageHelper.CreateCompactToolbar(root);
+        var btnRefresh = CreateClassicBtn("Làm mới", false, 105, AppIcons.Act_Refresh);
+        btnRefresh.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, RefreshAllAsync, _lblStatus);
 
-        var lblTitle = new Label
-        {
-            Text = "Thu ngân Nội trú — Tạm ứng & Quyết toán ra viện",
-            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
-            ForeColor = ThemeColors.DarkBlue,
-            AutoSize = true,
-            UseMnemonic = false,
-            Location = new Point(12, 6)
-        };
-        _lblShiftBanner = new Label
-        {
-            Text = "Đang kiểm tra ca làm việc thu ngân...",
-            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-            ForeColor = ThemeColors.Warning,
-            AutoSize = true,
-            Location = new Point(12, 30)
-        };
-
-        var btnRefresh = CreateClassicButton("Làm mới", false, 88, 28);
-        btnRefresh.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        btnRefresh.Click += async (_, _) => await RefreshAllAsync();
-
-        _btnOpenShift = CreateClassicButton("Mở ca thu ngân", true, 130, 28);
-        _btnOpenShift.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _btnOpenShift = CreateClassicBtn("Mở ca thu ngân", false, 135, AppIcons.Side_AuditLog);
         _btnOpenShift.Visible = false;
-        _btnOpenShift.Click += async (_, _) => await QuickOpenShiftAsync();
+        _btnOpenShift.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, QuickOpenShiftAsync, _lblStatus);
 
-        _lblStatus = new Label
+        _lblShiftInfo = new Label
         {
-            Text = "",
-            Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
-            ForeColor = ThemeColors.MutedText,
             AutoSize = true,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right
+            Text = "Đang kiểm tra ca làm việc...",
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            ForeColor = ThemeColors.DarkBlue,
+            Margin = new Padding(10, 8, 4, 4)
         };
+        toolbar.Controls.AddRange([btnRefresh, _btnOpenShift, _lblShiftInfo]);
+        toolbarSection.Margin = new Padding(0, 0, 0, 6);
 
-        header.Resize += (_, _) =>
+        // 1. Tab Strip
+        var tabBar = new FlowLayoutPanel
         {
-            btnRefresh.Location = new Point(header.ClientSize.Width - btnRefresh.Width - 12, 12);
-            _btnOpenShift.Location = new Point(btnRefresh.Left - _btnOpenShift.Width - 8, 12);
-            _lblStatus.Location = new Point((_btnOpenShift.Visible ? _btnOpenShift.Left : btnRefresh.Left) - _lblStatus.Width - 12, 18);
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Margin = new Padding(0, 0, 0, 6),
+            BackColor = ThemeColors.ContentBackground
         };
-        header.Controls.AddRange([lblTitle, _lblShiftBanner, _lblStatus, _btnOpenShift, btnRefresh]);
-        root.Controls.Add(header, 0, 0);
+        _btnTabT1 = CreateTabBtn("1. Thu Tạm ứng nhập viện (T1)", true);
+        _btnTabT2 = CreateTabBtn("2. Chờ quyết toán ra viện (T2)", false);
+        _btnTabT3 = CreateTabBtn("3. Lịch sử quyết toán", false);
 
-        // 2. Sub-tabs T1 & T2
-        var tabBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 6, 0, 4) };
-        tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-
-        string[] titles =
-        [
-            "1. Thu Tạm ứng nhập viện (T1)",
-            "2. Quyết toán Ra viện Nội trú (T2)"
-        ];
-        for (int i = 0; i < 2; i++)
+        _btnTabT1.Click += async (_, _) =>
         {
-            int idx = i;
-            var btn = new Button
-            {
-                Text = titles[i],
-                Dock = DockStyle.Fill,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-                UseMnemonic = false,
-                Cursor = Cursors.Hand,
-                Margin = new Padding(i == 0 ? 0 : 6, 0, 0, 0)
-            };
-            btn.Click += (_, _) => SwitchTab(idx);
-            _tabButtons[i] = btn;
-            tabBar.Controls.Add(btn, i, 0);
-        }
+            SwitchTab(0);
+            await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadT1DepositsAsync, _lblStatus);
+        };
+        _btnTabT2.Click += async (_, _) =>
+        {
+            SwitchTab(1);
+            await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadT2PendingSettlementsAsync, _lblStatus);
+        };
+        _btnTabT3.Click += async (_, _) =>
+        {
+            SwitchTab(2);
+            await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadT3SettledHistoryAsync, _lblStatus);
+        };
+        tabBar.Controls.AddRange([_btnTabT1, _btnTabT2, _btnTabT3]);
+
+        // 2. Tab Container
+        _tabContainer = new Panel { Dock = DockStyle.Fill, BackColor = ThemeColors.ContentBackground };
+        _tabT1Panel = BuildT1Panel();
+        _tabT2Panel = BuildT2Panel();
+        _tabT3Panel = BuildT3Panel();
+        _tabT2Panel.Visible = false;
+        _tabT3Panel.Visible = false;
+        _tabContainer.Controls.AddRange([_tabT1Panel, _tabT2Panel, _tabT3Panel]);
+
+        // 3. Footer
+        var footer = NursePageHelper.CreateFooter(out _lblRecordCount, out _lblStatus);
+
+        root.Controls.Add(toolbarSection, 0, 0);
         root.Controls.Add(tabBar, 0, 1);
-
-        // 3. Tab host
-        var host = new Panel { Dock = DockStyle.Fill };
-        _tabPanels[0] = BuildTabT1Deposit();
-        _tabPanels[1] = BuildTabT2Settlement();
-        foreach (var p in _tabPanels)
-        {
-            p.Dock = DockStyle.Fill;
-            p.Visible = false;
-            host.Controls.Add(p);
-        }
-        root.Controls.Add(host, 0, 2);
-
+        root.Controls.Add(_tabContainer, 0, 2);
+        root.Controls.Add(footer, 0, 3);
         Controls.Add(root);
-        SwitchTab(0);
     }
 
-    private Panel BuildTabT1Deposit()
+    private Panel BuildT1Panel()
     {
-        var panel = new Panel { BackColor = ThemeColors.ContentBackground };
-        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = 6 };
-        ConfigureSafeSplitter(split, 540, 320, 420);
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = ThemeColors.ContentBackground };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        // Left: Admitted patients needing/having deposits
-        var leftCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(8) };
-        leftCard.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, leftCard.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
-
-        var leftLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        leftLayout.Controls.Add(new Label
-        {
-            Text = "DANH SÁCH BỆNH NHÂN NỘI TRÚ CẦN / ĐÃ TẠM ỨNG",
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            ForeColor = ThemeColors.DarkBlue,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft
-        }, 0, 0);
-
-        var searchRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
-        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
-        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
-        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
-        _txtT1Search = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Tìm mã NT, tên BN, SĐT..." };
+        _txtT1Search = NursePageHelper.CreateSearchTextBox("Mã nội trú, tên BN, SĐT...", 280);
         _txtT1Search.KeyDown += async (_, e) =>
         {
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                await LoadDepositsAsync();
+                await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadT1DepositsAsync, _lblStatus);
             }
         };
-        _cboT1StatusFilter = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboT1StatusFilter = NursePageHelper.CreateFilterComboBox(190);
         _cboT1StatusFilter.Items.AddRange(["Tất cả đang nằm viện", "Chưa tạm ứng", "Thiếu định mức", "Đã tạm ứng đủ"]);
         _cboT1StatusFilter.SelectedIndex = 0;
-        _cboT1StatusFilter.SelectedIndexChanged += async (_, _) => await LoadDepositsAsync();
-        var btnFind = CreateClassicButton("Tìm", true, 64, 24);
-        btnFind.Dock = DockStyle.Fill;
-        btnFind.Click += async (_, _) => await LoadDepositsAsync();
-        searchRow.Controls.Add(_txtT1Search, 0, 0);
-        searchRow.Controls.Add(_cboT1StatusFilter, 1, 0);
-        searchRow.Controls.Add(btnFind, 2, 0);
-        leftLayout.Controls.Add(searchRow, 0, 1);
+        _cboT1StatusFilter.SelectedIndexChanged += async (_, _) =>
+            await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadT1DepositsAsync, _lblStatus);
 
-        _gridDeposits = new DataGridView { Dock = DockStyle.Fill };
-        DataGridViewHelper.ConfigureGrid(_gridDeposits);
-        _gridDeposits.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
-        _gridDeposits.ScrollBars = ScrollBars.Both;
-        _gridDeposits.SelectionChanged += async (_, _) => await OnDepositRowSelectedAsync();
-        _gridDeposits.CellClick += async (_, _) => await OnDepositRowSelectedAsync();
-        leftLayout.Controls.Add(_gridDeposits, 0, 2);
+        var btnSearch = NursePageHelper.CreateIconFilterButton(AppIcons.Act_Search, "Tìm kiếm");
+        btnSearch.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadT1DepositsAsync, _lblStatus);
 
-        leftCard.Controls.Add(leftLayout);
-        split.Panel1.Controls.Add(leftCard);
+        var filterBar = NursePageHelper.CreateFilterBar();
+        filterBar.Margin = new Padding(0, 0, 0, 6);
+        filterBar.Controls.Add(new Label { Text = "Tìm bệnh nhân nội trú:", AutoSize = true, Margin = new Padding(4, 7, 4, 0), ForeColor = ThemeColors.Text });
+        filterBar.Controls.Add(_txtT1Search);
+        filterBar.Controls.Add(_cboT1StatusFilter);
+        filterBar.Controls.Add(btnSearch);
 
-        // Right: Deposit collection form + History grid
-        var rightCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(10) };
-        rightCard.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, rightCard.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
-
-        var rightLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 318));
-        rightLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        var form = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7 };
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
-        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        form.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-
-        var infoBox = new Panel { Dock = DockStyle.Fill, Height = 64, BackColor = ThemeColors.SoftBlueSurface, Padding = new Padding(8) };
-        infoBox.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, infoBox.ClientRectangle, ThemeColors.GridBorder, ButtonBorderStyle.Solid);
-        _lblT1PatientInfo = new Label
+        _dgvT1 = NursePageHelper.CreateFramedClassicGrid(
+            out var gridHost,
+            new GridColumnSpec("MaNT", 140, 120),
+            new GridColumnSpec("BenhNhan", 175, 140),
+            new GridColumnSpec("Khoa", 150, 120),
+            new GridColumnSpec("Giuong", 90, 80, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("DoiTuong", 105, 90, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("DinhMuc", 120, 100, DataGridViewContentAlignment.MiddleRight),
+            new GridColumnSpec("DaTamUng", 120, 100, DataGridViewContentAlignment.MiddleRight),
+            new GridColumnSpec("TrangThai", 145, 120));
+        _dgvT1.SelectionChanged += (_, _) => UpdateT1Buttons();
+        _dgvT1.CellDoubleClick += async (_, e) =>
         {
-            Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI", 9f),
-            ForeColor = ThemeColors.DarkBlue,
-            Text = "Chọn bệnh nhân nội trú bên trái để thu tạm ứng."
-        };
-        infoBox.Controls.Add(_lblT1PatientInfo);
-        form.Controls.Add(infoBox, 0, 0);
-        form.SetColumnSpan(infoBox, 2);
-
-        _cboDepositType = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-        _cboDepositType.Items.AddRange(["Tạm ứng nhập viện", "Tạm ứng bổ sung"]);
-        _cboDepositType.SelectedIndex = 0;
-
-        _numDepositAmount = new NumericUpDown
-        {
-            Dock = DockStyle.Fill,
-            Minimum = 0,
-            Maximum = 500_000_000,
-            Increment = 100_000,
-            ThousandsSeparator = true,
-            Value = 2_000_000
+            if (e.RowIndex >= 0)
+                await NursePageHelper.RunExclusiveAsync(this, _dbGate, OpenT1CollectDialogAsync, _lblStatus);
         };
 
-        _cboDepositMethod = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-        _cboDepositMethod.Items.AddRange(["Tiền mặt", "Chuyển khoản / VietQR"]);
-        _cboDepositMethod.SelectedIndex = 0;
+        var listSection = NursePageHelper.CreateStandaloneSection("Danh sách bệnh nhân nội trú cần / đã tạm ứng", gridHost);
 
-        _txtDepositRef = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Mã giao dịch ngân hàng (nếu chuyển khoản/thẻ)" };
-        _txtDepositNote = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Ghi chú phiếu thu tạm ứng..." };
-
-        _btnCollectDeposit = CreateClassicButton("Xác nhận thu tạm ứng", true, 195, 32);
-        _btnCollectDeposit.Enabled = false;
-        _btnCollectDeposit.Click += async (_, _) => await CollectDepositAsync();
-
-        form.Controls.Add(CreateFieldLabel("Loại tạm ứng:"), 0, 1);
-        form.Controls.Add(_cboDepositType, 1, 1);
-        form.Controls.Add(CreateFieldLabel("Số tiền thu (VNĐ):"), 0, 2);
-        form.Controls.Add(_numDepositAmount, 1, 2);
-        form.Controls.Add(CreateFieldLabel("Phương thức:"), 0, 3);
-        form.Controls.Add(_cboDepositMethod, 1, 3);
-        form.Controls.Add(CreateFieldLabel("Mã tham chiếu:"), 0, 4);
-        form.Controls.Add(_txtDepositRef, 1, 4);
-        form.Controls.Add(CreateFieldLabel("Ghi chú:"), 0, 5);
-        form.Controls.Add(_txtDepositNote, 1, 5);
-        form.Controls.Add(_btnCollectDeposit, 1, 6);
-
-        rightLayout.Controls.Add(form, 0, 0);
-
-        // Deposit history group
-        var histGroup = new GroupBox
+        var actionBar = new FlowLayoutPanel
         {
-            Text = "Lịch sử phiếu thu tạm ứng (Audit Trail)",
             Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            ForeColor = ThemeColors.DarkBlue,
-            Padding = new Padding(6)
+            AutoSize = true,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(0, 8, 0, 0),
+            BackColor = ThemeColors.ContentBackground
         };
-        _gridDepositHistory = new DataGridView { Dock = DockStyle.Fill };
-        DataGridViewHelper.ConfigureGrid(_gridDepositHistory);
-        _gridDepositHistory.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
-        _gridDepositHistory.ScrollBars = ScrollBars.Both;
-        histGroup.Controls.Add(_gridDepositHistory);
-        rightLayout.Controls.Add(histGroup, 0, 1);
 
-        rightCard.Controls.Add(rightLayout);
-        split.Panel2.Controls.Add(rightCard);
+        _btnT1Collect = CreateClassicBtn("Thu tạm ứng", true, 145, AppIcons.Act_Approve);
+        _btnT1Collect.Enabled = false;
+        _btnT1Collect.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, OpenT1CollectDialogAsync, _lblStatus);
 
-        panel.Controls.Add(split);
+        _btnT1History = CreateClassicBtn("Lịch sử phiếu thu", false, 165, AppIcons.Act_View);
+        _btnT1History.Enabled = false;
+        _btnT1History.Margin = new Padding(0, 0, 8, 0);
+        _btnT1History.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, OpenT1HistoryDialogAsync, _lblStatus);
+
+        actionBar.Controls.AddRange([_btnT1Collect, _btnT1History]);
+
+        panel.Controls.Add(filterBar, 0, 0);
+        panel.Controls.Add(listSection, 0, 1);
+        panel.Controls.Add(actionBar, 0, 2);
         return panel;
     }
 
-    private Panel BuildTabT2Settlement()
+    private Panel BuildT2Panel()
     {
-        var panel = new Panel { BackColor = ThemeColors.ContentBackground };
-        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = 6 };
-        ConfigureSafeSplitter(split, 540, 320, 420);
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = ThemeColors.ContentBackground };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        // Left: Discharged admissions awaiting settlement
-        var leftCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(8) };
-        leftCard.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, leftCard.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
-
-        var leftLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        leftLayout.Controls.Add(new Label
+        _txtT2Search = NursePageHelper.CreateSearchTextBox("Mã nội trú, tên BN...", 320);
+        _txtT2Search.KeyDown += async (_, e) =>
         {
-            Text = "DANH SÁCH HỒ SƠ ĐÃ CÓ CHỈ ĐỊNH XUẤT VIỆN CHỜ QUYẾT TOÁN",
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            ForeColor = ThemeColors.DarkBlue,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft
-        }, 0, 0);
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadT2PendingSettlementsAsync, _lblStatus);
+            }
+        };
+        var btnSearch = NursePageHelper.CreateIconFilterButton(AppIcons.Act_Search, "Tìm kiếm");
+        btnSearch.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadT2PendingSettlementsAsync, _lblStatus);
 
-        var filterRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-        _txtT2Search = new TextBox { Width = 220, PlaceholderText = "Tìm mã NT, tên BN..." };
-        _chkIncludeSettled = new CheckBox { Text = "Hiện cả đã quyết toán", AutoSize = true, Padding = new Padding(6, 4, 6, 0) };
-        _chkIncludeSettled.CheckedChanged += async (_, _) => await LoadSettlementsAsync();
-        var btnFindT2 = CreateClassicButton("Tìm", true, 64, 24);
-        btnFindT2.Click += async (_, _) => await LoadSettlementsAsync();
-        filterRow.Controls.AddRange([_txtT2Search, _chkIncludeSettled, btnFindT2]);
-        leftLayout.Controls.Add(filterRow, 0, 1);
+        var filterBar = NursePageHelper.CreateFilterBar();
+        filterBar.Margin = new Padding(0, 0, 0, 6);
+        filterBar.Controls.Add(new Label { Text = "Tìm hồ sơ xuất viện:", AutoSize = true, Margin = new Padding(4, 7, 4, 0), ForeColor = ThemeColors.Text });
+        filterBar.Controls.Add(_txtT2Search);
+        filterBar.Controls.Add(btnSearch);
 
-        _gridSettlements = new DataGridView { Dock = DockStyle.Fill };
-        DataGridViewHelper.ConfigureGrid(_gridSettlements);
-        _gridSettlements.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
-        _gridSettlements.ScrollBars = ScrollBars.Both;
-        _gridSettlements.SelectionChanged += (_, _) => OnSettlementRowSelected();
-        _gridSettlements.CellClick += (_, _) => OnSettlementRowSelected();
-        leftLayout.Controls.Add(_gridSettlements, 0, 2);
+        _dgvT2 = NursePageHelper.CreateFramedClassicGrid(
+            out var gridHost,
+            new GridColumnSpec("MaNT", 140, 120),
+            new GridColumnSpec("BenhNhan", 170, 140),
+            new GridColumnSpec("Khoa", 140, 115),
+            new GridColumnSpec("NgayNam", 70, 60, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("TongVienPhi", 115, 95, DataGridViewContentAlignment.MiddleRight),
+            new GridColumnSpec("BHYT", 105, 85, DataGridViewContentAlignment.MiddleRight),
+            new GridColumnSpec("DaTamUng", 115, 95, DataGridViewContentAlignment.MiddleRight),
+            new GridColumnSpec("ChenhLech", 145, 120, DataGridViewContentAlignment.MiddleRight));
+        _dgvT2.SelectionChanged += (_, _) => UpdateT2Buttons();
+        _dgvT2.CellDoubleClick += async (_, e) =>
+        {
+            if (e.RowIndex >= 0)
+                await NursePageHelper.RunExclusiveAsync(this, _dbGate, ShowT2InvoiceDetailAsync, _lblStatus);
+        };
 
-        leftCard.Controls.Add(leftLayout);
-        split.Panel1.Controls.Add(leftCard);
+        var listSection = NursePageHelper.CreateStandaloneSection("Danh sách hồ sơ đã có chỉ định xuất viện chờ quyết toán", gridHost);
 
-        // Right: Settlement detail & confirm
-        var rightCard = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(14), AutoScroll = true };
-        rightCard.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, rightCard.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
-
-        var form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 6 };
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
-        form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-
-        var breakdownBox = new Panel { Dock = DockStyle.Fill, Height = 190, BackColor = ThemeColors.SidebarBackground, Padding = new Padding(12) };
-        breakdownBox.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, breakdownBox.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
-        _lblT2Breakdown = new Label
+        var actionBar = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Font = new Font("Consolas", 9.5f),
-            ForeColor = ThemeColors.Text,
-            Text = "Chọn hồ sơ xuất viện bên trái để xem bảng kê quyết toán chi tiết."
+            AutoSize = true,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(0, 8, 0, 0),
+            BackColor = ThemeColors.ContentBackground
         };
-        breakdownBox.Controls.Add(_lblT2Breakdown);
-        form.Controls.Add(breakdownBox, 0, 0);
-        form.SetColumnSpan(breakdownBox, 2);
 
-        _lblT2NetDelta = new Label
-        {
-            Dock = DockStyle.Fill,
-            Height = 40,
-            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
-            ForeColor = ThemeColors.DarkBlue,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Text = "SỐ TIỀN QUYẾT TOÁN: —"
-        };
-        form.Controls.Add(_lblT2NetDelta, 0, 1);
-        form.SetColumnSpan(_lblT2NetDelta, 2);
+        _btnT2Settle = CreateClassicBtn("Quyết toán ra viện", true, 175, AppIcons.Act_Approve);
+        _btnT2Settle.Enabled = false;
+        _btnT2Settle.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, OpenT2SettleDialogAsync, _lblStatus);
 
-        _cboSettleMethod = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-        _cboSettleMethod.Items.AddRange(["Tiền mặt", "Chuyển khoản / VietQR"]);
-        _cboSettleMethod.SelectedIndex = 0;
+        _btnT2Detail = CreateClassicBtn("Chi tiết hóa đơn", false, 160, AppIcons.Act_View);
+        _btnT2Detail.Enabled = false;
+        _btnT2Detail.Margin = new Padding(0, 0, 8, 0);
+        _btnT2Detail.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, ShowT2InvoiceDetailAsync, _lblStatus);
 
-        _txtSettleNote = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Ghi chú biên lai quyết toán / hoàn trả..." };
+        actionBar.Controls.AddRange([_btnT2Settle, _btnT2Detail]);
 
-        var t2BtnRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false };
-        _btnSettle = CreateClassicButton("Xác nhận quyết toán & Hoàn tất", true, 235, 36);
-        _btnSettle.Enabled = false;
-        _btnSettle.Click += async (_, _) => await ConfirmSettlementAsync();
-        var btnPrintSettle = CreateClassicButton("In bảng kê", false, 115, 36);
-        btnPrintSettle.Margin = new Padding(8, 0, 0, 0);
-        btnPrintSettle.Click += (_, _) =>
-        {
-            if (_selectedSettlement != null)
-                CashierQrAndPrintHelper.PrintInpatientSettlement(this, _selectedSettlement, "Thu ngân");
-        };
-        t2BtnRow.Controls.AddRange([_btnSettle, btnPrintSettle]);
-
-        form.Controls.Add(CreateFieldLabel("Phương thức:"), 0, 2);
-        form.Controls.Add(_cboSettleMethod, 1, 2);
-        form.Controls.Add(CreateFieldLabel("Ghi chú:"), 0, 3);
-        form.Controls.Add(_txtSettleNote, 1, 3);
-        form.Controls.Add(t2BtnRow, 1, 4);
-
-        rightCard.Controls.Add(form);
-        split.Panel2.Controls.Add(rightCard);
-
-        panel.Controls.Add(split);
+        panel.Controls.Add(filterBar, 0, 0);
+        panel.Controls.Add(listSection, 0, 1);
+        panel.Controls.Add(actionBar, 0, 2);
         return panel;
+    }
+
+    private Panel BuildT3Panel()
+    {
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = ThemeColors.ContentBackground };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        _txtT3Search = NursePageHelper.CreateSearchTextBox("Mã nội trú, tên BN...", 320);
+        _txtT3Search.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadT3SettledHistoryAsync, _lblStatus);
+            }
+        };
+        var btnSearch = NursePageHelper.CreateIconFilterButton(AppIcons.Act_Search, "Tìm kiếm");
+        btnSearch.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadT3SettledHistoryAsync, _lblStatus);
+
+        var filterBar = NursePageHelper.CreateFilterBar();
+        filterBar.Margin = new Padding(0, 0, 0, 6);
+        filterBar.Controls.Add(new Label { Text = "Tra cứu lịch sử quyết toán:", AutoSize = true, Margin = new Padding(4, 7, 4, 0), ForeColor = ThemeColors.Text });
+        filterBar.Controls.Add(_txtT3Search);
+        filterBar.Controls.Add(btnSearch);
+
+        _dgvT3 = NursePageHelper.CreateFramedClassicGrid(
+            out var gridHost,
+            new GridColumnSpec("MaNT", 140, 120),
+            new GridColumnSpec("BenhNhan", 170, 140),
+            new GridColumnSpec("Khoa", 140, 115),
+            new GridColumnSpec("NgayNam", 70, 60, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("TongVienPhi", 115, 95, DataGridViewContentAlignment.MiddleRight),
+            new GridColumnSpec("BHYT", 105, 85, DataGridViewContentAlignment.MiddleRight),
+            new GridColumnSpec("DaTamUng", 115, 95, DataGridViewContentAlignment.MiddleRight),
+            new GridColumnSpec("TrangThai", 140, 115));
+        _dgvT3.SelectionChanged += (_, _) => UpdateT3Buttons();
+        _dgvT3.CellDoubleClick += async (_, e) =>
+        {
+            if (e.RowIndex >= 0)
+                await NursePageHelper.RunExclusiveAsync(this, _dbGate, ShowT3InvoiceDetailAsync, _lblStatus);
+        };
+
+        var listSection = NursePageHelper.CreateStandaloneSection("Lịch sử quyết toán ra viện nội trú đã hoàn tất", gridHost);
+
+        var actionBar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(0, 8, 0, 0),
+            BackColor = ThemeColors.ContentBackground
+        };
+
+        _btnT3Print = CreateClassicBtn("Xuất hóa đơn (In)", true, 165, AppIcons.Act_Export);
+        _btnT3Print.Enabled = false;
+        _btnT3Print.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, PrintT3InvoiceAsync, _lblStatus);
+
+        _btnT3Detail = CreateClassicBtn("Xem hóa đơn", false, 145, AppIcons.Act_View);
+        _btnT3Detail.Enabled = false;
+        _btnT3Detail.Margin = new Padding(0, 0, 8, 0);
+        _btnT3Detail.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, ShowT3InvoiceDetailAsync, _lblStatus);
+
+        actionBar.Controls.AddRange([_btnT3Print, _btnT3Detail]);
+
+        panel.Controls.Add(filterBar, 0, 0);
+        panel.Controls.Add(listSection, 0, 1);
+        panel.Controls.Add(actionBar, 0, 2);
+        return panel;
+    }
+
+    private void SwitchTab(int index)
+    {
+        _activeTab = index;
+        _tabT1Panel.Visible = index == 0;
+        _tabT2Panel.Visible = index == 1;
+        _tabT3Panel.Visible = index == 2;
+
+        SetTabStyle(_btnTabT1, index == 0);
+        SetTabStyle(_btnTabT2, index == 1);
+        SetTabStyle(_btnTabT3, index == 2);
     }
 
     private async Task RefreshAllAsync()
     {
-        try
-        {
-            await CheckShiftAsync();
-            await LoadDepositsAsync();
-            if (_tabPanels[1].Visible)
-            {
-                await LoadSettlementsAsync();
-            }
-        }
-        catch (Exception ex)
-        {
-            _lblStatus.Text = $"Lỗi tải dữ liệu: {ex.Message}";
-        }
+        await CheckShiftAsync();
+        await LoadT1DepositsAsync();
+        if (_activeTab == 1) await LoadT2PendingSettlementsAsync();
+        if (_activeTab == 2) await LoadT3SettledHistoryAsync();
     }
 
     private async Task CheckShiftAsync()
     {
-        if (_shiftService is null) return;
-        await _dbGate.WaitAsync();
-        try
-        {
-            _currentShift = await _shiftService.GetCurrentShiftAsync(_cashierAccountId);
-        }
-        finally
-        {
-            _dbGate.Release();
-        }
+        if (_shiftService is null || _cashierAccountId <= 0) return;
+        _currentShift = await _shiftService.GetCurrentShiftAsync(_cashierAccountId);
+        if (IsDisposed || Disposing) return;
 
-        if (_currentShift != null)
+        if (_currentShift is not null)
         {
-            _lblShiftBanner.Text = $"Ca thu ngân đang mở: #{_currentShift.Id} (Mở lúc {_currentShift.OpenedAt:dd/MM/yyyy HH:mm} | Thu ngân: {UserSession.Current?.FullName})";
-            _lblShiftBanner.ForeColor = ThemeColors.Success;
+            _lblShiftInfo.Text = $"Ca #{_currentShift.Id} · Mở lúc {_currentShift.OpenedAt:dd/MM/yyyy HH:mm} · {_currentShift.CashierName}";
+            _lblShiftInfo.ForeColor = ThemeColors.Success;
             _btnOpenShift.Visible = false;
         }
         else
         {
-            _lblShiftBanner.Text = "Chưa mở ca thu ngân! Vui lòng bấm 'Mở ca thu ngân' trước khi thu tạm ứng hoặc quyết toán.";
-            _lblShiftBanner.ForeColor = ThemeColors.Danger;
+            _lblShiftInfo.Text = "Chưa mở ca thu ngân! Bấm 'Mở ca thu ngân' trước khi thu tiền.";
+            _lblShiftInfo.ForeColor = ThemeColors.Danger;
             _btnOpenShift.Visible = true;
         }
     }
@@ -494,400 +424,775 @@ public sealed class InpatientCashierPage : UserControl
     private async Task QuickOpenShiftAsync()
     {
         if (_shiftService is null) return;
-        await _dbGate.WaitAsync();
-        try
+        var res = await _shiftService.OpenShiftAsync(new OpenShiftRequest(_cashierAccountId, 0m, "Mở ca thu ngân nội trú"));
+        if (!res.IsSuccess)
         {
-            var res = await _shiftService.OpenShiftAsync(new OpenShiftRequest(_cashierAccountId, 0m, "Mở ca thu ngân nội trú"));
-            if (!res.IsSuccess)
-            {
-                MessageBox.Show(res.Error.Message ?? "Không thể mở ca.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
+            MessageBox.Show(this, res.Error.Message ?? "Không thể mở ca.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
         }
-        finally
-        {
-            _dbGate.Release();
-        }
-
         await CheckShiftAsync();
+        _lblStatus.Text = "Đã mở ca thu ngân.";
     }
 
-    private async Task LoadDepositsAsync()
+    private async Task LoadT1DepositsAsync()
     {
         if (_inpatientService is null) return;
-        await _dbGate.WaitAsync();
-        try
-        {
-            _suppressSelection = true;
-            var allDeposits = (await _inpatientService.GetInpatientDepositListAsync(_txtT1Search.Text)).ToList();
-            _depositList = (_cboT1StatusFilter?.SelectedIndex ?? 0) switch
-            {
-                1 => allDeposits.Where(d => d.TotalDeposited <= 0).ToList(),
-                2 => allDeposits.Where(d => d.TotalDeposited > 0 && d.TotalDeposited < d.SuggestedDeposit).ToList(),
-                3 => allDeposits.Where(d => d.TotalDeposited >= d.SuggestedDeposit).ToList(),
-                _ => allDeposits
-            };
-            _gridDeposits.DataSource = _depositList.Select(d => new
-            {
-                d.AdmissionId,
-                MaNT = d.AdmissionCode,
-                BenhNhan = d.PatientName,
-                Khoa = d.DepartmentName,
-                Giuong = d.RoomBed,
-                DoiTuong = d.HasBhyt ? $"BHYT ({d.BhytCoveragePct:0}%)" : "Viện phí",
-                DinhMuc = $"{d.SuggestedDeposit:N0} đ",
-                DaTamUng = $"{d.TotalDeposited:N0} đ",
-                TrangThai = d.DepositStatus
-            }).ToList();
+        var all = (await _inpatientService.GetInpatientDepositListAsync(_txtT1Search.Text)).ToList();
+        if (IsDisposed || Disposing) return;
 
-            DataGridViewHelper.ApplyFixedColumns(_gridDeposits,
-                ("AdmissionId", "Id", 0, DataGridViewContentAlignment.MiddleLeft),
-                ("MaNT", "Mã nội trú", 120, DataGridViewContentAlignment.MiddleLeft),
-                ("BenhNhan", "Bệnh nhân", 145, DataGridViewContentAlignment.MiddleLeft),
-                ("Khoa", "Khoa", 120, DataGridViewContentAlignment.MiddleLeft),
-                ("Giuong", "Giường", 85, DataGridViewContentAlignment.MiddleCenter),
-                ("DoiTuong", "Đối tượng", 95, DataGridViewContentAlignment.MiddleCenter),
-                ("DinhMuc", "Định mức gợi ý", 115, DataGridViewContentAlignment.MiddleRight),
-                ("DaTamUng", "Đã tạm ứng", 110, DataGridViewContentAlignment.MiddleRight),
-                ("TrangThai", "Trạng thái", 150, DataGridViewContentAlignment.MiddleCenter));
-            if (_gridDeposits.Columns["AdmissionId"] is { } depIdCol) depIdCol.Visible = false;
-            if (_gridDeposits.Rows.Count > 0 && _gridDeposits.Columns["MaNT"] != null)
-            {
-                _gridDeposits.ClearSelection();
-                _gridDeposits.CurrentCell = _gridDeposits.Rows[0].Cells["MaNT"];
-                _gridDeposits.Rows[0].Selected = true;
-            }
-        }
-        finally
+        _t1Rows = (_cboT1StatusFilter.SelectedIndex) switch
         {
-            _suppressSelection = false;
-            _dbGate.Release();
-        }
+            1 => all.Where(d => d.TotalDeposited <= 0).ToList(),
+            2 => all.Where(d => d.TotalDeposited > 0 && d.TotalDeposited < d.SuggestedDeposit).ToList(),
+            3 => all.Where(d => d.TotalDeposited >= d.SuggestedDeposit).ToList(),
+            _ => all
+        };
 
-        await OnDepositRowSelectedAsync();
+        _dgvT1.DataSource = _t1Rows.Select(d => new
+        {
+            MaNT = d.AdmissionCode,
+            BenhNhan = d.PatientName,
+            Khoa = d.DepartmentName,
+            Giuong = d.RoomBed,
+            DoiTuong = d.HasBhyt ? $"BHYT ({d.BhytCoveragePct:0}%)" : "Viện phí",
+            DinhMuc = $"{d.SuggestedDeposit:N0} đ",
+            DaTamUng = $"{d.TotalDeposited:N0} đ",
+            TrangThai = d.DepositStatus
+        }).ToList();
+
+        SetHeader(_dgvT1, "MaNT", "Mã nội trú");
+        SetHeader(_dgvT1, "BenhNhan", "Họ tên bệnh nhân");
+        SetHeader(_dgvT1, "Khoa", "Khoa điều trị");
+        SetHeader(_dgvT1, "Giuong", "Giường");
+        SetHeader(_dgvT1, "DoiTuong", "Đối tượng");
+        SetHeader(_dgvT1, "DinhMuc", "Định mức gợi ý");
+        SetHeader(_dgvT1, "DaTamUng", "Đã tạm ứng");
+        SetHeader(_dgvT1, "TrangThai", "Trạng thái");
+        DataGridViewHelper.ApplySmartColumnSizing(_dgvT1);
+        SelectFirstRow(_dgvT1);
+        UpdateT1Buttons();
+
+        _lblRecordCount.Text = $"Nội trú đang nằm viện: {_t1Rows.Count} hồ sơ";
+        _lblStatus.Text = $"Đã tải {_t1Rows.Count} hồ sơ nội trú.";
     }
 
-    private async Task OnDepositRowSelectedAsync()
+    private async Task LoadT2PendingSettlementsAsync()
     {
-        if (_suppressSelection || _inpatientService is null || _gridDeposits.CurrentRow?.Cells["AdmissionId"]?.Value is not int admId)
+        if (_inpatientService is null) return;
+        var all = await _inpatientService.GetDischargeSettlementsAsync(_txtT2Search.Text, includeSettled: false);
+        if (IsDisposed || Disposing) return;
+
+        _t2Rows = all.Where(x => !x.IsSettled).ToList();
+        _dgvT2.DataSource = _t2Rows.Select(s => new
         {
-            if (!_suppressSelection)
-            {
-                _selectedDeposit = null;
-                _btnCollectDeposit.Enabled = false;
-            }
+            MaNT = s.AdmissionCode,
+            BenhNhan = s.PatientName,
+            Khoa = s.DepartmentName,
+            NgayNam = $"{s.DaysStayed} ngày",
+            TongVienPhi = $"{s.GrossTotal:N0} đ",
+            BHYT = $"{s.InsuranceCovered:N0} đ",
+            DaTamUng = $"{s.TotalDeposited:N0} đ",
+            ChenhLech = s.NetPayableOrRefund > 0
+                ? $"Thu thêm {s.NetPayableOrRefund:N0} đ"
+                : (s.NetPayableOrRefund < 0 ? $"Hoàn trả {Math.Abs(s.NetPayableOrRefund):N0} đ" : "Đã đủ (0 đ)")
+        }).ToList();
+
+        SetHeader(_dgvT2, "MaNT", "Mã nội trú");
+        SetHeader(_dgvT2, "BenhNhan", "Họ tên bệnh nhân");
+        SetHeader(_dgvT2, "Khoa", "Khoa");
+        SetHeader(_dgvT2, "NgayNam", "Số ngày");
+        SetHeader(_dgvT2, "TongVienPhi", "Tổng viện phí");
+        SetHeader(_dgvT2, "BHYT", "BHYT trả");
+        SetHeader(_dgvT2, "DaTamUng", "Đã tạm ứng");
+        SetHeader(_dgvT2, "ChenhLech", "Cần thu / Hoàn trả");
+        DataGridViewHelper.ApplySmartColumnSizing(_dgvT2);
+        SelectFirstRow(_dgvT2);
+        UpdateT2Buttons();
+
+        _lblRecordCount.Text = $"Chờ quyết toán ra viện: {_t2Rows.Count} hồ sơ";
+        _lblStatus.Text = $"Đã tải {_t2Rows.Count} hồ sơ chờ quyết toán.";
+    }
+
+    private async Task LoadT3SettledHistoryAsync()
+    {
+        if (_inpatientService is null) return;
+        var all = await _inpatientService.GetDischargeSettlementsAsync(_txtT3Search.Text, includeSettled: true);
+        if (IsDisposed || Disposing) return;
+
+        _t3Rows = all.Where(x => x.IsSettled).ToList();
+        _dgvT3.DataSource = _t3Rows.Select(s => new
+        {
+            MaNT = s.AdmissionCode,
+            BenhNhan = s.PatientName,
+            Khoa = s.DepartmentName,
+            NgayNam = $"{s.DaysStayed} ngày",
+            TongVienPhi = $"{s.GrossTotal:N0} đ",
+            BHYT = $"{s.InsuranceCovered:N0} đ",
+            DaTamUng = $"{s.TotalDeposited:N0} đ",
+            TrangThai = "Đã quyết toán"
+        }).ToList();
+
+        SetHeader(_dgvT3, "MaNT", "Mã nội trú");
+        SetHeader(_dgvT3, "BenhNhan", "Họ tên bệnh nhân");
+        SetHeader(_dgvT3, "Khoa", "Khoa");
+        SetHeader(_dgvT3, "NgayNam", "Số ngày");
+        SetHeader(_dgvT3, "TongVienPhi", "Tổng viện phí");
+        SetHeader(_dgvT3, "BHYT", "BHYT trả");
+        SetHeader(_dgvT3, "DaTamUng", "Đã tạm ứng");
+        SetHeader(_dgvT3, "TrangThai", "Trạng thái");
+        DataGridViewHelper.ApplySmartColumnSizing(_dgvT3);
+        SelectFirstRow(_dgvT3);
+        UpdateT3Buttons();
+
+        _lblRecordCount.Text = $"Lịch sử quyết toán: {_t3Rows.Count} hồ sơ";
+    }
+
+    private InpatientDepositSummaryDto? GetSelectedT1() =>
+        _dgvT1.CurrentRow != null && _dgvT1.CurrentRow.Index >= 0 && _dgvT1.CurrentRow.Index < _t1Rows.Count
+            ? _t1Rows[_dgvT1.CurrentRow.Index]
+            : null;
+
+    private InpatientDischargeSettlementItemDto? GetSelectedT2() =>
+        _dgvT2.CurrentRow != null && _dgvT2.CurrentRow.Index >= 0 && _dgvT2.CurrentRow.Index < _t2Rows.Count
+            ? _t2Rows[_dgvT2.CurrentRow.Index]
+            : null;
+
+    private InpatientDischargeSettlementItemDto? GetSelectedT3() =>
+        _dgvT3.CurrentRow != null && _dgvT3.CurrentRow.Index >= 0 && _dgvT3.CurrentRow.Index < _t3Rows.Count
+            ? _t3Rows[_dgvT3.CurrentRow.Index]
+            : null;
+
+    private void UpdateT1Buttons()
+    {
+        bool has = GetSelectedT1() != null;
+        _btnT1History.Enabled = has;
+        _btnT1Collect.Enabled = has;
+    }
+
+    private void UpdateT2Buttons()
+    {
+        bool has = GetSelectedT2() != null;
+        _btnT2Detail.Enabled = has;
+        _btnT2Settle.Enabled = has;
+    }
+
+    private void UpdateT3Buttons()
+    {
+        bool has = GetSelectedT3() != null;
+        _btnT3Detail.Enabled = has;
+        _btnT3Print.Enabled = has;
+    }
+
+    private async Task OpenT1HistoryDialogAsync()
+    {
+        var d = GetSelectedT1();
+        if (d == null || _inpatientService == null) return;
+
+        var history = await _inpatientService.GetInpatientDepositHistoryAsync(d.AdmissionId);
+        using var dlg = new Form
+        {
+            Text = $"Lịch sử phiếu thu tạm ứng — {d.PatientName} ({d.AdmissionCode})",
+            StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(820, 480),
+            MinimumSize = new Size(720, 400),
+            BackColor = ThemeColors.ContentBackground
+        };
+
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var banner = NursePageHelper.CreateAutoInfoBanner(out var l1, out var l2, out var l3);
+        l1.Text = $"{d.AdmissionCode} — {d.PatientName} ({d.DepartmentName} | {d.RoomBed})";
+        l2.Text = d.HasBhyt ? $"Đối tượng: BHYT ({d.BhytCoveragePct:0}%)" : "Đối tượng: Viện phí (100%)";
+        l3.Text = $"Định mức gợi ý: {d.SuggestedDeposit:N0} đ   |   Tổng đã tạm ứng: {d.TotalDeposited:N0} đ   |   {d.DepositStatus}";
+        l3.ForeColor = ThemeColors.DarkBlue;
+
+        var grid = NursePageHelper.CreateFramedClassicGrid(
+            out var gridHost,
+            new GridColumnSpec("ThoiGian", 145, 120, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("SoTien", 125, 100, DataGridViewContentAlignment.MiddleRight),
+            new GridColumnSpec("PhuongThuc", 145, 115, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("ThuNgan", 115, 95),
+            new GridColumnSpec("GhiChu", 250, 180));
+        grid.DataSource = history.Select(h => new
+        {
+            ThoiGian = h.PaidAt.ToString("dd/MM/yyyy HH:mm"),
+            SoTien = $"{h.Amount:N0} đ",
+            PhuongThuc = h.PaymentMethod == PaymentMethod.BankTransfer ? "Chuyển khoản / VietQR" : "Tiền mặt",
+            ThuNgan = h.CashierName,
+            GhiChu = h.Note ?? ""
+        }).ToList();
+        SetHeader(grid, "ThoiGian", "Thời gian thu");
+        SetHeader(grid, "SoTien", "Số tiền");
+        SetHeader(grid, "PhuongThuc", "Phương thức");
+        SetHeader(grid, "ThuNgan", "Thu ngân");
+        SetHeader(grid, "GhiChu", "Nội dung phiếu thu");
+        DataGridViewHelper.ApplySmartColumnSizing(grid);
+
+        var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) };
+        var btnClose = CreateClassicBtn("Đóng", false, 100);
+        btnClose.DialogResult = DialogResult.OK;
+        var btnPrintDep = CreateClassicBtn("In phiếu thu tạm ứng", true, 180, AppIcons.Act_Export);
+        btnPrintDep.Margin = new Padding(0, 0, 8, 0);
+        btnPrintDep.Enabled = history.Count > 0;
+        btnPrintDep.Click += (_, _) =>
+        {
+            if (grid.CurrentRow == null || grid.CurrentRow.Index < 0 || grid.CurrentRow.Index >= history.Count) return;
+            var h = history[grid.CurrentRow.Index];
+            CashierQrAndPrintHelper.PrintDepositReceipt(
+                dlg,
+                $"TU-{h.PaymentId:D6}",
+                d.AdmissionCode,
+                d.PatientName,
+                $"Nội trú — {d.DepartmentName} ({d.RoomBed})",
+                h.Amount,
+                h.PaymentMethod == PaymentMethod.BankTransfer ? "Chuyển khoản / VietQR" : "Tiền mặt",
+                h.CashierName,
+                h.PaidAt,
+                h.Note);
+        };
+        btnBar.Controls.AddRange([btnClose, btnPrintDep]);
+
+        root.Controls.Add(banner, 0, 0);
+        root.Controls.Add(gridHost, 0, 1);
+        root.Controls.Add(btnBar, 0, 2);
+        dlg.Controls.Add(root);
+        dlg.AcceptButton = btnClose;
+        dlg.ShowDialog(this);
+    }
+
+    private async Task OpenT1CollectDialogAsync()
+    {
+        var d = GetSelectedT1();
+        if (d == null || _inpatientService == null) return;
+        if (_currentShift == null)
+        {
+            MessageBox.Show(this, "Thu ngân chưa mở ca làm việc. Vui lòng bấm 'Mở ca thu ngân' trước khi thu tạm ứng.",
+                "Chưa mở ca", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        _selectedDeposit = _depositList.FirstOrDefault(d => d.AdmissionId == admId);
-        if (_selectedDeposit is null) return;
-
-        var d = _selectedDeposit;
-        _lblT1PatientInfo.Text =
-            $"{d.AdmissionCode} — {d.PatientName} ({d.DepartmentName} | {d.RoomBed})\r\n" +
-            $"Định mức gợi ý: {d.SuggestedDeposit:N0} đ  |  Đã tạm ứng: {d.TotalDeposited:N0} đ  |  {d.DepositStatus}";
-
-        var remaining = Math.Max(0m, d.SuggestedDeposit - d.TotalDeposited);
-        var suggested = remaining > 0 ? remaining : d.SuggestedDeposit;
-        _numDepositAmount.Value = Math.Clamp(suggested, _numDepositAmount.Minimum, _numDepositAmount.Maximum);
-        _btnCollectDeposit.Enabled = !_collectingDeposit;
-
-        await _dbGate.WaitAsync();
-        try
+        using var dlg = new Form
         {
-            var history = await _inpatientService.GetInpatientDepositHistoryAsync(admId);
-            _gridDepositHistory.DataSource = history.Select(h => new
+            Text = $"Thu tạm ứng nội trú — {d.PatientName} ({d.AdmissionCode})",
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            ClientSize = new Size(640, 470),
+            BackColor = ThemeColors.ContentBackground
+        };
+
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var infoBanner = NursePageHelper.CreateAutoInfoBanner(out var l1, out var l2, out var l3);
+        infoBanner.MinimumSize = new Size(0, 96);
+        l1.Text = $"{d.AdmissionCode} — {d.PatientName} ({d.DepartmentName} | {d.RoomBed})";
+        l2.Text = $"Định mức gợi ý: {d.SuggestedDeposit:N0} đ   |   Đã tạm ứng: {d.TotalDeposited:N0} đ";
+        decimal remainingSuggested = Math.Max(0m, d.SuggestedDeposit - d.TotalDeposited);
+        l3.Text = $"GỢI Ý THU THÊM: {(remainingSuggested > 0 ? remainingSuggested : d.SuggestedDeposit):N0} đ ({d.DepositStatus})";
+        l3.ForeColor = ThemeColors.DarkBlue;
+        l3.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+
+        var form = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 6, BackColor = ThemeColors.PanelBackground, Padding = new Padding(10) };
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+
+        var cboType = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+        cboType.Items.AddRange(["Tạm ứng nhập viện", "Tạm ứng bổ sung"]);
+        cboType.SelectedIndex = d.TotalDeposited > 0 ? 1 : 0;
+
+        var numAmount = new NumericUpDown
+        {
+            Dock = DockStyle.Fill,
+            Minimum = 1000,
+            Maximum = 500_000_000,
+            Increment = 100_000,
+            ThousandsSeparator = true,
+            Value = Math.Clamp(remainingSuggested > 0 ? remainingSuggested : d.SuggestedDeposit, 1000m, 500_000_000m)
+        };
+
+        var cboMethod = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+        cboMethod.Items.AddRange(["Tiền mặt", "Chuyển khoản (VietQR)"]);
+        cboMethod.SelectedIndex = 0;
+
+        var txtCashGiven = new TextBox { Dock = DockStyle.Fill, Text = numAmount.Value.ToString("0") };
+        var lblChange = new Label { AutoSize = true, Text = "0 đ", Font = new Font("Segoe UI", 9.5F, FontStyle.Bold), ForeColor = ThemeColors.Success };
+        var txtNote = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Ghi chú phiếu thu tạm ứng..." };
+
+        form.Controls.Add(new Label { Text = "Loại tạm ứng:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+        form.Controls.Add(cboType, 1, 0);
+        form.Controls.Add(new Label { Text = "Số tiền thu (VNĐ):", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+        form.Controls.Add(numAmount, 1, 1);
+        form.Controls.Add(new Label { Text = "Hình thức thu:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+        form.Controls.Add(cboMethod, 1, 2);
+        form.Controls.Add(new Label { Text = "Tiền khách đưa:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
+        form.Controls.Add(txtCashGiven, 1, 3);
+        form.Controls.Add(new Label { Text = "Tiền thừa trả khách:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
+        form.Controls.Add(lblChange, 1, 4);
+        form.Controls.Add(new Label { Text = "Ghi chú:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 5);
+        form.Controls.Add(txtNote, 1, 5);
+
+        var qrPanel = new Panel { Dock = DockStyle.Fill, BackColor = ThemeColors.PanelBackground, Visible = false, Padding = new Padding(8), MinimumSize = new Size(0, 245) };
+        var picQr = new PictureBox { Size = new Size(220, 220), SizeMode = PictureBoxSizeMode.Zoom, Location = new Point(12, 10) };
+        var lblQrDetails = new Label { Location = new Point(246, 12), Size = new Size(345, 128), Font = new Font("Segoe UI", 9F) };
+        var lblRefCaption = new Label { Text = "Mã tham chiếu CK:", Location = new Point(246, 146), AutoSize = true };
+        var txtRefCode = new TextBox { Location = new Point(246, 170), Width = 340, PlaceholderText = "Mã giao dịch ngân hàng (nếu có)..." };
+        qrPanel.Controls.AddRange([picQr, lblQrDetails, lblRefCaption, txtRefCode]);
+
+        void RecalcCash()
+        {
+            if (decimal.TryParse(txtCashGiven.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out decimal given))
             {
-                ThoiGian = h.PaidAt.ToString("dd/MM/yyyy HH:mm"),
-                SoTien = $"{h.Amount:N0} đ",
-                PhuongThuc = FormatMethod(h.PaymentMethod),
-                ThuNgan = h.CashierName,
-                GhiChu = h.Note ?? ""
-            }).ToList();
-
-            DataGridViewHelper.ApplyFixedColumns(_gridDepositHistory,
-                ("ThoiGian", "Thời gian thu", 135, DataGridViewContentAlignment.MiddleCenter),
-                ("SoTien", "Số tiền", 120, DataGridViewContentAlignment.MiddleRight),
-                ("PhuongThuc", "Phương thức", 115, DataGridViewContentAlignment.MiddleCenter),
-                ("ThuNgan", "Thu ngân", 110, DataGridViewContentAlignment.MiddleLeft),
-                ("GhiChu", "Nội dung phiếu thu", 260, DataGridViewContentAlignment.MiddleLeft));
+                decimal diff = given - numAmount.Value;
+                lblChange.Text = diff >= 0 ? $"{diff:N0} đ" : $"Thiếu {Math.Abs(diff):N0} đ";
+                lblChange.ForeColor = diff >= 0 ? ThemeColors.Success : ThemeColors.Danger;
+            }
+            else
+            {
+                lblChange.Text = "0 đ";
+                lblChange.ForeColor = ThemeColors.MutedText;
+            }
         }
-        finally
+
+        async Task RefreshQrAsync()
         {
-            _dbGate.Release();
+            string content = $"TU {d.AdmissionCode}";
+            lblQrDetails.Text = $"Ngân hàng: {VietQrConfig.BankId}\nSố TK: {VietQrConfig.AccountNo}\nChủ TK: {VietQrConfig.AccountName}\nSố tiền tự động: {numAmount.Value:N0} đ\nNội dung: {content}";
+            await CashierQrAndPrintHelper.LoadQrIntoPictureBoxAsync(picQr, numAmount.Value, content);
         }
-    }
 
-    private async Task CollectDepositAsync()
-    {
-        if (_inpatientService is null || _selectedDeposit is null || _collectingDeposit) return;
-
-        var patientName = _selectedDeposit.PatientName;
-        var req = new RecordInpatientDepositRequest(
-            _selectedDeposit.AdmissionId,
-            _numDepositAmount.Value,
-            ParseMethod(_cboDepositMethod.SelectedIndex),
-            _cboDepositType.SelectedItem?.ToString(),
-            _txtDepositRef.Text,
-            _txtDepositNote.Text);
-        var pending = _pendingDeposit;
-        req = req with { OperationId = pending is not null && (pending with { OperationId = null }) == req
-            ? pending.OperationId : Guid.NewGuid() };
-        _pendingDeposit = req;
-        _collectingDeposit = true;
-        _btnCollectDeposit.Enabled = false;
-        try
+        cboMethod.SelectedIndexChanged += async (_, _) =>
         {
-            await _dbGate.WaitAsync();
-            Result<int> res;
+            bool isQr = cboMethod.SelectedIndex == 1;
+            txtCashGiven.Enabled = !isQr;
+            qrPanel.Visible = isQr;
+            dlg.ClientSize = new Size(640, isQr ? 730 : 470);
+            if (isQr) await RefreshQrAsync();
+        };
+        numAmount.ValueChanged += async (_, _) =>
+        {
+            RecalcCash();
+            if (cboMethod.SelectedIndex == 1) await RefreshQrAsync();
+        };
+        txtCashGiven.TextChanged += (_, _) => RecalcCash();
+
+        var middleHost = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        middleHost.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        middleHost.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        middleHost.Controls.Add(form, 0, 0);
+        middleHost.Controls.Add(qrPanel, 0, 1);
+
+        var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) };
+        var btnConfirm = CreateClassicBtn("Xác nhận thu tạm ứng", true, 210, AppIcons.Act_Approve);
+        btnConfirm.Height = 34;
+        var btnCancel = CreateClassicBtn("Hủy", false, 95);
+        btnCancel.Height = 34;
+        btnCancel.Margin = new Padding(0, 0, 8, 0);
+        btnCancel.DialogResult = DialogResult.Cancel;
+        btnBar.Controls.AddRange([btnConfirm, btnCancel]);
+
+        bool collected = false;
+        var opId = Guid.NewGuid();
+        btnConfirm.Click += async (_, _) =>
+        {
+            bool isQr = cboMethod.SelectedIndex == 1;
+            if (!isQr)
+            {
+                if (!decimal.TryParse(txtCashGiven.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out decimal given) || given < numAmount.Value)
+                {
+                    MessageBox.Show(dlg, "Tiền khách đưa phải lớn hơn hoặc bằng số tiền thu tạm ứng.", "Tiền khách đưa không hợp lệ",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    txtCashGiven.Focus();
+                    return;
+                }
+            }
+
+            btnConfirm.Enabled = false;
             try
             {
-                res = await _inpatientService.RecordInpatientDepositAsync(_cashierAccountId, req);
-            }
-            finally
-            {
-                _dbGate.Release();
-            }
+                var req = new RecordInpatientDepositRequest(
+                    d.AdmissionId,
+                    numAmount.Value,
+                    isQr ? PaymentMethod.BankTransfer : PaymentMethod.Cash,
+                    cboType.SelectedItem?.ToString(),
+                    isQr ? txtRefCode.Text : null,
+                    txtNote.Text)
+                { OperationId = opId };
 
-            _pendingDeposit = null;
-            if (!res.IsSuccess)
-            {
-                MessageBox.Show(res.Error.Message ?? "Không thể thu tạm ứng.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
+                var res = await _inpatientService.RecordInpatientDepositAsync(_cashierAccountId, req);
+                if (!res.IsSuccess)
+                {
+                    MessageBox.Show(dlg, res.Error.Message ?? "Không thể thu tạm ứng.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    btnConfirm.Enabled = true;
+                    return;
+                }
+                collected = true;
+                dlg.DialogResult = DialogResult.OK;
+                dlg.Close();
             }
+            catch (Exception ex)
+            {
+                MessageBox.Show(dlg, ex.Message, "Lỗi thu tạm ứng", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                btnConfirm.Enabled = true;
+            }
+        };
 
-            _txtDepositRef.Clear();
-            _txtDepositNote.Clear();
-            MessageBox.Show($"Đã thu tạm ứng {req.Amount:N0} đ cho bệnh nhân {patientName}.",
-                "Thu tạm ứng thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            await LoadDepositsAsync();
-        }
-        catch (Exception ex)
+        root.Controls.Add(infoBanner, 0, 0);
+        root.Controls.Add(middleHost, 0, 1);
+        root.Controls.Add(btnBar, 0, 2);
+        dlg.Controls.Add(root);
+        dlg.CancelButton = btnCancel;
+        dlg.ShowDialog(this);
+
+        if (collected)
         {
-            if (!IsDisposed && !Disposing) _lblStatus.Text = $"Không tải được kết quả thu tạm ứng: {ex.Message}";
-        }
-        finally
-        {
-            _collectingDeposit = false;
-            if (!IsDisposed && !Disposing) _btnCollectDeposit.Enabled = _selectedDeposit is not null;
+            await LoadT1DepositsAsync();
+            _lblStatus.Text = $"Đã thu tạm ứng {numAmount.Value:N0} đ cho bệnh nhân {d.PatientName}.";
+            var askPrint = MessageBox.Show(
+                this,
+                $"Đã thu tạm ứng {numAmount.Value:N0} đ cho bệnh nhân {d.PatientName}.\n\nBạn có muốn in Phiếu thu tạm ứng ngay không?",
+                "Thu tạm ứng thành công",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (askPrint == DialogResult.Yes)
+            {
+                CashierQrAndPrintHelper.PrintDepositReceipt(
+                    this,
+                    $"TU-{d.AdmissionCode}",
+                    d.AdmissionCode,
+                    d.PatientName,
+                    $"Nội trú — {d.DepartmentName} ({d.RoomBed})",
+                    numAmount.Value,
+                    cboMethod.SelectedIndex == 1 ? "Chuyển khoản / VietQR" : "Tiền mặt",
+                    _currentShift?.CashierName ?? "Thu ngân",
+                    DateTime.Now,
+                    string.IsNullOrWhiteSpace(txtNote.Text) ? cboType.SelectedItem?.ToString() : txtNote.Text.Trim());
+            }
         }
     }
 
-    private async Task LoadSettlementsAsync()
+    private async Task ShowT2InvoiceDetailAsync()
     {
-        if (_inpatientService is null) return;
-        await _dbGate.WaitAsync();
-        try
-        {
-            _settlementList = (await _inpatientService.GetDischargeSettlementsAsync(_txtT2Search.Text, _chkIncludeSettled.Checked)).ToList();
-            _gridSettlements.DataSource = _settlementList.Select(s => new
-            {
-                s.AdmissionId,
-                MaNT = s.AdmissionCode,
-                BenhNhan = s.PatientName,
-                Khoa = s.DepartmentName,
-                SoNgay = s.DaysStayed,
-                TongChiPhi = $"{s.GrossTotal:N0} đ",
-                DaTamUng = $"{s.TotalDeposited:N0} đ",
-                ConLai = s.NetPayableOrRefund >= 0 ? $"Thu thêm {s.NetPayableOrRefund:N0} đ" : $"Hoàn trả {Math.Abs(s.NetPayableOrRefund):N0} đ",
-                TrangThai = s.IsSettled ? "Đã quyết toán" : "Chờ quyết toán"
-            }).ToList();
-
-            DataGridViewHelper.ApplyFixedColumns(_gridSettlements,
-                ("AdmissionId", "Id", 0, DataGridViewContentAlignment.MiddleLeft),
-                ("MaNT", "Mã nội trú", 120, DataGridViewContentAlignment.MiddleLeft),
-                ("BenhNhan", "Bệnh nhân", 145, DataGridViewContentAlignment.MiddleLeft),
-                ("Khoa", "Khoa", 115, DataGridViewContentAlignment.MiddleLeft),
-                ("SoNgay", "Ngày", 55, DataGridViewContentAlignment.MiddleCenter),
-                ("TongChiPhi", "Tổng viện phí", 110, DataGridViewContentAlignment.MiddleRight),
-                ("DaTamUng", "Đã tạm ứng", 110, DataGridViewContentAlignment.MiddleRight),
-                ("ConLai", "Quyết toán", 145, DataGridViewContentAlignment.MiddleRight),
-                ("TrangThai", "Trạng thái", 110, DataGridViewContentAlignment.MiddleCenter));
-            if (_gridSettlements.Columns["AdmissionId"] is { } setIdCol) setIdCol.Visible = false;
-            if (_gridSettlements.Rows.Count > 0 && _gridSettlements.Columns["MaNT"] != null)
-            {
-                _gridSettlements.ClearSelection();
-                _gridSettlements.CurrentCell = _gridSettlements.Rows[0].Cells["MaNT"];
-                _gridSettlements.Rows[0].Selected = true;
-            }
-        }
-        finally
-        {
-            _dbGate.Release();
-        }
-
-        OnSettlementRowSelected();
+        var s = GetSelectedT2();
+        if (s != null) await ShowInpatientInvoiceModalAsync(s);
     }
 
-    private void OnSettlementRowSelected()
+    private async Task ShowT3InvoiceDetailAsync()
     {
-        if (_gridSettlements.CurrentRow?.Cells["AdmissionId"]?.Value is not int admId)
+        var s = GetSelectedT3();
+        if (s != null) await ShowInpatientInvoiceModalAsync(s);
+    }
+
+    private async Task PrintT3InvoiceAsync()
+    {
+        var s = GetSelectedT3();
+        if (s == null || _inpatientService == null) return;
+        var deposits = (await _inpatientService.GetInpatientDepositHistoryAsync(s.AdmissionId)).ToList();
+        var charges = (await _inpatientService.GetInpatientChargesAsync(s.AdmissionId)).ToList();
+        CashierQrAndPrintHelper.PrintInpatientSettlement(this, s, deposits, _currentShift?.CashierName ?? "Thu ngân", charges);
+    }
+
+    private async Task ShowInpatientInvoiceModalAsync(InpatientDischargeSettlementItemDto s)
+    {
+        if (_inpatientService == null) return;
+        var deposits = (await _inpatientService.GetInpatientDepositHistoryAsync(s.AdmissionId)).ToList();
+        var charges = (await _inpatientService.GetInpatientChargesAsync(s.AdmissionId)).ToList();
+
+        using var dlg = new Form
         {
-            _selectedSettlement = null;
-            _lblT2Breakdown.Text = "Không có hồ sơ chờ quyết toán nào được chọn.";
-            _lblT2NetDelta.Text = "SỐ TIỀN QUYẾT TOÁN: —";
-            _btnSettle.Enabled = false;
+            Text = $"Phiếu thu & Bảng kê chi phí Nội trú — {s.PatientName} ({s.AdmissionCode})",
+            StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(920, 760),
+            MinimumSize = new Size(880, 640),
+            BackColor = Color.FromArgb(220, 226, 234)
+        };
+
+        var outer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(8) };
+        outer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        outer.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        outer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var sheetHost = CashierQrAndPrintHelper.BuildInpatientInvoiceSheetControl(s, deposits, _currentShift?.CashierName ?? "Thu ngân", charges);
+
+        var btnBar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(0, 8, 8, 2),
+            BackColor = Color.FromArgb(220, 226, 234)
+        };
+        var btnClose = CreateClassicBtn("Đóng", false, 100);
+        btnClose.DialogResult = DialogResult.OK;
+        var btnPrint = CreateClassicBtn("Xuất hóa đơn (In)", true, 165, AppIcons.Act_Export);
+        btnPrint.Margin = new Padding(0, 0, 8, 0);
+        btnPrint.Click += (_, _) => CashierQrAndPrintHelper.PrintInpatientSettlement(dlg, s, deposits, _currentShift?.CashierName ?? "Thu ngân", charges);
+        btnBar.Controls.AddRange([btnClose, btnPrint]);
+
+        outer.Controls.Add(sheetHost, 0, 0);
+        outer.Controls.Add(btnBar, 0, 1);
+        dlg.Controls.Add(outer);
+        dlg.AcceptButton = btnClose;
+        dlg.ShowDialog(this);
+    }
+
+    private async Task OpenT2SettleDialogAsync()
+    {
+        var s = GetSelectedT2();
+        if (s == null || _inpatientService == null) return;
+        if (_currentShift == null)
+        {
+            MessageBox.Show(this, "Thu ngân chưa mở ca làm việc. Vui lòng bấm 'Mở ca thu ngân' trước khi quyết toán.",
+                "Chưa mở ca", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        _selectedSettlement = _settlementList.FirstOrDefault(s => s.AdmissionId == admId);
-        if (_selectedSettlement is null) return;
-
-        var s = _selectedSettlement;
-        _lblT2Breakdown.Text =
-            $"Hồ sơ: {s.AdmissionCode} — {s.PatientName} ({s.DepartmentName} | {s.RoomBed})\r\n" +
-            $"Thời gian nằm viện: {s.AdmissionDate:dd/MM/yyyy HH:mm} -> {s.DischargeDate:dd/MM/yyyy HH:mm} ({s.DaysStayed} ngày)\r\n" +
-            $"----------------------------------------------------------------\r\n" +
-            $"1. Tiền giường ({s.DaysStayed} ngày x {s.DailyRate:N0} đ): {s.BedFee,16:N0} đ\r\n" +
-            $"2. Dịch vụ / Thuốc phát sinh khác:          {s.OtherServicesFee,16:N0} đ\r\n" +
-            $"3. TỔNG CHI PHÍ VIỆN PHÍ:                   {s.GrossTotal,16:N0} đ\r\n" +
-            $"4. BHYT chi trả ({s.BhytCoveragePct:0}%):                      -{s.InsuranceCovered,15:N0} đ\r\n" +
-            $"5. Bệnh nhân phải thanh toán:               {s.PatientObligation,16:N0} đ\r\n" +
-            $"6. Đã đóng tạm ứng nội trú:                 -{s.TotalDeposited,15:N0} đ";
-
-        if (s.NetPayableOrRefund > 0)
+        using var dlg = new Form
         {
-            _lblT2NetDelta.Text = $"CẦN THU THÊM: {s.NetPayableOrRefund:N0} VNĐ";
-            _lblT2NetDelta.ForeColor = ThemeColors.Danger;
-        }
-        else if (s.NetPayableOrRefund < 0)
+            Text = $"Quyết toán ra viện nội trú — {s.PatientName} ({s.AdmissionCode})",
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            ClientSize = new Size(640, 440),
+            BackColor = ThemeColors.ContentBackground
+        };
+
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var infoBanner = NursePageHelper.CreateAutoInfoBanner(out var l1, out var l2, out var l3);
+        infoBanner.MinimumSize = new Size(0, 98);
+        l1.Text = $"{s.AdmissionCode} — {s.PatientName} ({s.DepartmentName} | {s.RoomBed} | {s.DaysStayed} ngày)";
+        l2.Text = $"Tổng viện phí: {s.GrossTotal:N0} đ   |   BHYT: {s.InsuranceCovered:N0} đ   |   Đã tạm ứng: {s.TotalDeposited:N0} đ";
+        l3.Text = s.NetPayableOrRefund > 0
+            ? $"CẦN THU THÊM: {s.NetPayableOrRefund:N0} đ"
+            : (s.NetPayableOrRefund < 0 ? $"CẦN HOÀN TRẢ BỆNH NHÂN: {Math.Abs(s.NetPayableOrRefund):N0} đ" : "ĐÃ ĐỦ VIỆN PHÍ (0 đ)");
+        l3.ForeColor = s.NetPayableOrRefund > 0 ? ThemeColors.Danger : ThemeColors.Success;
+        l3.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+
+        var form = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 4, BackColor = ThemeColors.PanelBackground, Padding = new Padding(10) };
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
+        form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+
+        var cboMethod = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+        cboMethod.Items.AddRange(["Tiền mặt", "Chuyển khoản (VietQR)"]);
+        cboMethod.SelectedIndex = 0;
+
+        bool needCollectMore = s.NetPayableOrRefund > 0;
+        var txtCashGiven = new TextBox
         {
-            _lblT2NetDelta.Text = $"CẦN HOÀN TRẢ BỆNH NHÂN: {Math.Abs(s.NetPayableOrRefund):N0} VNĐ";
-            _lblT2NetDelta.ForeColor = ThemeColors.Success;
-        }
-        else
+            Dock = DockStyle.Fill,
+            Enabled = needCollectMore,
+            Text = needCollectMore ? s.NetPayableOrRefund.ToString("0") : "0"
+        };
+        var lblChange = new Label { AutoSize = true, Text = "0 đ", Font = new Font("Segoe UI", 9.5F, FontStyle.Bold), ForeColor = ThemeColors.Success };
+        var txtNote = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Ghi chú quyết toán / hoàn trả..." };
+
+        form.Controls.Add(new Label { Text = "Hình thức:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+        form.Controls.Add(cboMethod, 1, 0);
+        form.Controls.Add(new Label { Text = "Tiền khách đưa:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+        form.Controls.Add(txtCashGiven, 1, 1);
+        form.Controls.Add(new Label { Text = "Tiền thừa trả khách:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+        form.Controls.Add(lblChange, 1, 2);
+        form.Controls.Add(new Label { Text = "Ghi chú:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
+        form.Controls.Add(txtNote, 1, 3);
+
+        var qrPanel = new Panel { Dock = DockStyle.Fill, BackColor = ThemeColors.PanelBackground, Visible = false, Padding = new Padding(8), MinimumSize = new Size(0, 245) };
+        var picQr = new PictureBox { Size = new Size(220, 220), SizeMode = PictureBoxSizeMode.Zoom, Location = new Point(12, 10) };
+        var lblQrDetails = new Label { Location = new Point(246, 12), Size = new Size(345, 160), Font = new Font("Segoe UI", 9F) };
+        qrPanel.Controls.AddRange([picQr, lblQrDetails]);
+
+        txtCashGiven.TextChanged += (_, _) =>
         {
-            _lblT2NetDelta.Text = "SỐ DƯ QUYẾT TOÁN: 0 VNĐ (Đã đủ)";
-            _lblT2NetDelta.ForeColor = ThemeColors.PrimaryBlue;
-        }
+            if (!needCollectMore) return;
+            if (decimal.TryParse(txtCashGiven.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out decimal given))
+            {
+                decimal diff = given - s.NetPayableOrRefund;
+                lblChange.Text = diff >= 0 ? $"{diff:N0} đ" : $"Thiếu {Math.Abs(diff):N0} đ";
+                lblChange.ForeColor = diff >= 0 ? ThemeColors.Success : ThemeColors.Danger;
+            }
+            else
+            {
+                lblChange.Text = "0 đ";
+            }
+        };
 
-        _btnSettle.Enabled = !s.IsSettled && !_settling;
-    }
-
-    private async Task ConfirmSettlementAsync()
-    {
-        if (_inpatientService is null || _selectedSettlement is not { IsSettled: false } selected || _settling) return;
-
-        var req = new SettleInpatientDischargeRequest(
-            selected.AdmissionId,
-            ParseMethod(_cboSettleMethod.SelectedIndex),
-            _txtSettleNote.Text);
-
-        _settling = true;
-        _btnSettle.Enabled = false;
-        var settled = false;
-        try
+        cboMethod.SelectedIndexChanged += async (_, _) =>
         {
-            await _dbGate.WaitAsync();
-            Result<SettleInpatientDischargeResultDto> res;
+            bool isQr = cboMethod.SelectedIndex == 1 && needCollectMore;
+            txtCashGiven.Enabled = !isQr && needCollectMore;
+            qrPanel.Visible = isQr;
+            dlg.ClientSize = new Size(640, isQr ? 690 : 440);
+            if (isQr)
+            {
+                string content = $"QT {s.AdmissionCode}";
+                lblQrDetails.Text = $"Ngân hàng: {VietQrConfig.BankId}\nSố TK: {VietQrConfig.AccountNo}\nChủ TK: {VietQrConfig.AccountName}\nSố tiền thu thêm: {s.NetPayableOrRefund:N0} đ\nNội dung: {content}";
+                await CashierQrAndPrintHelper.LoadQrIntoPictureBoxAsync(picQr, s.NetPayableOrRefund, content);
+            }
+        };
+
+        var middleHost = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+        middleHost.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        middleHost.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        middleHost.Controls.Add(form, 0, 0);
+        middleHost.Controls.Add(qrPanel, 0, 1);
+
+        var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) };
+        var btnConfirm = CreateClassicBtn("Xác nhận quyết toán & Hoàn tất", true, 245, AppIcons.Act_Approve);
+        btnConfirm.Height = 34;
+        var btnCancel = CreateClassicBtn("Hủy", false, 95);
+        btnCancel.Height = 34;
+        btnCancel.Margin = new Padding(0, 0, 8, 0);
+        btnCancel.DialogResult = DialogResult.Cancel;
+        btnBar.Controls.AddRange([btnConfirm, btnCancel]);
+
+        bool settled = false;
+        btnConfirm.Click += async (_, _) =>
+        {
+            bool isQr = cboMethod.SelectedIndex == 1;
+            if (needCollectMore && !isQr)
+            {
+                if (!decimal.TryParse(txtCashGiven.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out decimal given) || given < s.NetPayableOrRefund)
+                {
+                    MessageBox.Show(dlg, "Tiền khách đưa phải lớn hơn hoặc bằng số tiền cần thu thêm.", "Tiền khách đưa không hợp lệ",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    txtCashGiven.Focus();
+                    return;
+                }
+            }
+
+            btnConfirm.Enabled = false;
             try
             {
-                res = await _inpatientService.SettleInpatientDischargeAsync(_cashierAccountId, req);
-            }
-            finally
-            {
-                _dbGate.Release();
-            }
-            if (!res.IsSuccess || res.Value is null)
-            {
-                MessageBox.Show(res.Error.Message ?? "Không thể quyết toán.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
+                var req = new SettleInpatientDischargeRequest(
+                    s.AdmissionId,
+                    isQr ? PaymentMethod.BankTransfer : PaymentMethod.Cash,
+                    txtNote.Text);
 
-            var r = res.Value;
-            settled = true;
-            var msg = r.IsRefund
-                ? $"Quyết toán thành công! Đã ghi nhận hoàn trả {r.SettledDelta:N0} đ cho bệnh nhân {selected.PatientName}."
-                : r.SettledDelta == 0
-                    ? $"Đã quyết toán đủ viện phí cho bệnh nhân {selected.PatientName}."
-                    : $"Quyết toán thành công! Đã thu thêm {r.SettledDelta:N0} đ cho bệnh nhân {selected.PatientName}.";
-            MessageBox.Show(msg, "Hoàn tất quyết toán ra viện", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            _txtSettleNote.Clear();
-            await LoadSettlementsAsync();
-        }
-        catch (Exception ex)
+                var res = await _inpatientService.SettleInpatientDischargeAsync(_cashierAccountId, req);
+                if (!res.IsSuccess || res.Value is null)
+                {
+                    MessageBox.Show(dlg, res.Error.Message ?? "Không thể quyết toán.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    btnConfirm.Enabled = true;
+                    return;
+                }
+                settled = true;
+                dlg.DialogResult = DialogResult.OK;
+                dlg.Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(dlg, ex.Message, "Lỗi quyết toán", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                btnConfirm.Enabled = true;
+            }
+        };
+
+        root.Controls.Add(infoBanner, 0, 0);
+        root.Controls.Add(middleHost, 0, 1);
+        root.Controls.Add(btnBar, 0, 2);
+        dlg.Controls.Add(root);
+        dlg.CancelButton = btnCancel;
+        dlg.ShowDialog(this);
+
+        if (settled)
         {
-            if (!IsDisposed && !Disposing) _lblStatus.Text = $"Không tải được kết quả quyết toán: {ex.Message}";
-        }
-        finally
-        {
-            _settling = false;
-            if (!IsDisposed && !Disposing)
-                _btnSettle.Enabled = _selectedSettlement is { IsSettled: false } current &&
-                    (!settled || current.AdmissionId != selected.AdmissionId);
+            await LoadT2PendingSettlementsAsync();
+            SwitchTab(2);
+            await LoadT3SettledHistoryAsync();
+            _lblStatus.Text = $"Đã quyết toán hoàn tất hồ sơ {s.AdmissionCode} ({s.PatientName}).";
+
+            var askPrint = MessageBox.Show(
+                this,
+                $"Đã quyết toán thành công hồ sơ {s.AdmissionCode}.\nHồ sơ đã được chuyển sang Lịch sử quyết toán.\n\nBạn có muốn xuất hóa đơn quyết toán chuẩn bệnh viện ngay không?",
+                "Quyết toán thành công",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (askPrint == DialogResult.Yes)
+            {
+                var updated = _t3Rows.FirstOrDefault(x => x.AdmissionId == s.AdmissionId) ?? (s with { IsSettled = true });
+                var deposits = (await _inpatientService.GetInpatientDepositHistoryAsync(s.AdmissionId)).ToList();
+                var charges = (await _inpatientService.GetInpatientChargesAsync(s.AdmissionId)).ToList();
+                CashierQrAndPrintHelper.PrintInpatientSettlement(this, updated, deposits, _currentShift?.CashierName ?? "Thu ngân", charges);
+            }
         }
     }
 
-    private void SwitchTab(int idx)
-    {
-        for (int i = 0; i < _tabButtons.Length; i++)
-        {
-            bool active = i == idx;
-            _tabPanels[i].Visible = active;
-            _tabButtons[i].BackColor = active ? ThemeColors.PrimaryBlue : Color.White;
-            _tabButtons[i].ForeColor = active ? Color.White : ThemeColors.DarkBlue;
-            _tabButtons[i].FlatAppearance.BorderColor = active ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;
-        }
-
-        if (idx == 1 && IsHandleCreated)
-        {
-            _ = LoadSettlementsAsync();
-        }
-    }
-
-    private static PaymentMethod ParseMethod(int index) => index switch
-    {
-        1 => PaymentMethod.BankTransfer,
-        _ => PaymentMethod.Cash
-    };
-
-    private static string FormatMethod(PaymentMethod method) => method switch
-    {
-        PaymentMethod.BankTransfer => "Chuyển khoản / VietQR",
-        _ => "Tiền mặt"
-    };
-
-    private static Label CreateFieldLabel(string text) => new()
-    {
-        Text = text,
-        Dock = DockStyle.Fill,
-        TextAlign = ContentAlignment.MiddleLeft,
-        ForeColor = ThemeColors.Text,
-        Font = new Font("Segoe UI", 9f, FontStyle.Bold)
-    };
-
-    private static Button CreateClassicButton(string text, bool primary, int width, int height)
+    private static Button CreateClassicBtn(string text, bool primary, int width, Image? icon = null)
     {
         var btn = new Button
         {
             Text = text,
+            UseMnemonic = false,
             Width = width,
-            Height = height,
+            Height = 30,
             FlatStyle = FlatStyle.Flat,
-            BackColor = primary ? ThemeColors.PrimaryBlue : Color.White,
-            ForeColor = primary ? Color.White : ThemeColors.DarkBlue,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 9F, primary ? FontStyle.Bold : FontStyle.Regular),
+            BackColor = primary ? ThemeColors.PrimaryBlue : ThemeColors.PanelBackground,
+            ForeColor = primary ? Color.White : ThemeColors.Text,
             Cursor = Cursors.Hand
         };
-        btn.FlatAppearance.BorderColor = primary ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;
+        btn.FlatAppearance.BorderColor = primary ? ThemeColors.PrimaryBlue : ThemeColors.Border;
+        if (icon != null)
+        {
+            btn.Image = icon;
+            btn.ImageAlign = ContentAlignment.MiddleLeft;
+            btn.TextImageRelation = TextImageRelation.ImageBeforeText;
+        }
         return btn;
     }
 
-    private static void ConfigureSafeSplitter(SplitContainer split, int desiredDistance, int min1, int min2)
+    private static Button CreateTabBtn(string text, bool active)
     {
-        void Apply()
+        var btn = new Button
         {
-            if (split.IsDisposed || !split.IsHandleCreated) return;
-            int total = split.Orientation == Orientation.Vertical ? split.ClientSize.Width : split.ClientSize.Height;
-            if (total <= min1 + min2 + split.SplitterWidth + 10) return;
+            Text = text,
+            UseMnemonic = false,
+            AutoSize = true,
+            MinimumSize = new Size(175, 32),
+            Padding = new Padding(12, 4, 12, 4),
+            Margin = new Padding(0, 0, 6, 0),
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand
+        };
+        SetTabStyle(btn, active);
+        return btn;
+    }
 
-            split.Panel1MinSize = min1;
-            split.Panel2MinSize = min2;
-            int clamped = Math.Max(min1, Math.Min(desiredDistance, total - min2 - split.SplitterWidth));
-            if (split.SplitterDistance != clamped) split.SplitterDistance = clamped;
+    private static void SetTabStyle(Button btn, bool active)
+    {
+        btn.Font = new Font("Segoe UI", 9F, active ? FontStyle.Bold : FontStyle.Regular);
+        btn.BackColor = active ? ThemeColors.PrimaryBlue : ThemeColors.PanelBackground;
+        btn.ForeColor = active ? Color.White : ThemeColors.Text;
+        btn.FlatAppearance.BorderColor = active ? ThemeColors.PrimaryBlue : ThemeColors.Border;
+    }
+
+    private static void SelectFirstRow(DataGridView grid)
+    {
+        if (grid.Rows.Count > 0 && grid.Columns.Count > 0)
+        {
+            grid.ClearSelection();
+            var firstVisible = grid.Columns.Cast<DataGridViewColumn>().FirstOrDefault(c => c.Visible);
+            if (firstVisible != null)
+                grid.CurrentCell = grid.Rows[0].Cells[firstVisible.Index];
+            grid.Rows[0].Selected = true;
         }
+    }
 
-        split.HandleCreated += (_, _) => Apply();
-        split.SizeChanged += (_, _) => Apply();
+    private static void SetHeader(DataGridView grid, string col, string header)
+    {
+        if (grid.Columns.Contains(col))
+            grid.Columns[col]!.HeaderText = header;
     }
 }

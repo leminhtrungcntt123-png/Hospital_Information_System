@@ -422,12 +422,17 @@ public class InpatientService : IInpatientService
             return Result.Failure<int>("APPOINTMENT_NOT_FOUND", "Không tìm thấy lượt khám ngoại trú.");
         }
 
+        if (string.IsNullOrWhiteSpace(request.InitialDiagnosis) &&
+            string.IsNullOrWhiteSpace(appointment.MedicalRecord?.PrimaryDiagnosisDesc) &&
+            string.IsNullOrWhiteSpace(appointment.MedicalRecord?.Conclusion))
+        {
+            return Result.Failure<int>("MISSING_DIAGNOSIS", "Chưa có chẩn đoán bệnh án ngoại trú hoặc chẩn đoán sơ bộ. Vui lòng nhập trước khi tiếp nhận.");
+        }
+
         var diagnosis = !string.IsNullOrWhiteSpace(request.InitialDiagnosis)
             ? request.InitialDiagnosis.Trim()
             : appointment.MedicalRecord?.PrimaryDiagnosisDesc
-              ?? appointment.MedicalRecord?.Conclusion
-              ?? appointment.MedicalRecord?.Symptoms
-              ?? "Theo dõi điều trị nội trú";
+              ?? appointment.MedicalRecord?.Conclusion!;
 
         var createRequest = new CreateAdmissionRequest(
             appointment.PatientId,
@@ -806,6 +811,95 @@ public class InpatientService : IInpatientService
             .ToListAsync(ct);
     }
 
+    public async Task<IReadOnlyList<ServiceOptionDto>> GetServiceOptionsAsync(string? keyword = null, CancellationToken ct = default)
+    {
+        var query = _context.Services
+            .AsNoTracking()
+            .Include(s => s.ServiceType)
+            .Where(s => s.IsActive);
+
+        if (!string.IsNullOrWhiteSpace(keyword))
+        {
+            var term = keyword.Trim().ToLower();
+            query = query.Where(s => s.Name.ToLower().Contains(term));
+        }
+
+        return await query
+            .OrderBy(s => s.Name)
+            .Take(200)
+            .Select(s => new ServiceOptionDto(
+                s.Id,
+                s.Name,
+                s.ServiceType != null ? s.ServiceType.Name : "Dịch vụ CLS",
+                s.Price))
+            .ToListAsync(ct);
+    }
+
+    public async Task<Result<int>> RecordInpatientChargeAsync(
+        int actorAccountId,
+        RecordInpatientChargeRequest request,
+        CancellationToken ct = default)
+    {
+        if (request.AdmissionId <= 0 || request.Quantity <= 0 || request.UnitPrice < 0 || string.IsNullOrWhiteSpace(request.Description))
+        {
+            return Result.Failure<int>("INVALID_CHARGE", "Thông tin chi phí nội trú không hợp lệ.");
+        }
+
+        var admission = await _context.InpatientAdmissions.FirstOrDefaultAsync(a => a.Id == request.AdmissionId, ct);
+        if (admission is null)
+        {
+            return Result.Failure<int>("ADMISSION_NOT_FOUND", "Không tìm thấy hồ sơ nhập viện.");
+        }
+
+        if (admission.Status != InpatientAdmissionStatus.Admitted)
+        {
+            return Result.Failure<int>("ADMISSION_CLOSED", "Hồ sơ nội trú đã kết thúc, không thể phát sinh thêm chi phí.");
+        }
+
+        var now = LocalNow;
+        var invoice = await EnsureInpatientInvoiceAsync(admission, now, ct);
+        var amount = Math.Round(request.Quantity * request.UnitPrice, 0, MidpointRounding.AwayFromZero);
+        var desc = $"{request.Description.Trim()} (x{request.Quantity} @ {request.UnitPrice:N0} đ)";
+        if (desc.Length > 255) desc = desc[..255];
+
+        var item = new InvoiceItem
+        {
+            InvoiceId = invoice.Id,
+            Category = request.Category,
+            Description = desc,
+            Amount = amount
+        };
+        _context.InvoiceItems.Add(item);
+        await _context.SaveChangesAsync(ct);
+        return Result.Success(item.Id);
+    }
+
+    public async Task<IReadOnlyList<InpatientChargeItemDto>> GetInpatientChargesAsync(int admissionId, CancellationToken ct = default)
+    {
+        var admission = await _context.InpatientAdmissions
+            .AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == admissionId, ct);
+        if (admission is null) return Array.Empty<InpatientChargeItemDto>();
+
+        var depApptCode = InpatientBillingScope.AppointmentCode(admission.AdmissionCode);
+        var invoice = await _context.Invoices
+            .AsNoTracking()
+            .Include(i => i.InvoiceItems)
+            .FirstOrDefaultAsync(i => i.Appointment.AppointmentCode == depApptCode, ct);
+        if (invoice is null) return Array.Empty<InpatientChargeItemDto>();
+
+        return invoice.InvoiceItems
+            .Where(i => !IsBedFee(i))
+            .OrderBy(i => i.Id)
+            .Select(i => new InpatientChargeItemDto(
+                i.Id,
+                i.Category,
+                i.Category == InvoiceCategory.Medication ? "Thuốc nội trú" : "Dịch vụ CLS / Thủ thuật",
+                i.Description,
+                i.Amount))
+            .ToList();
+    }
+
     public async Task<IReadOnlyList<InpatientLookupOptionDto>> GetDoctorsForAdmissionAsync(int departmentId, DateOnly date, CancellationToken ct = default)
     {
         var doctors = await _context.Doctors
@@ -881,11 +975,22 @@ public class InpatientService : IInpatientService
 
         var appointment = await _context.Appointments
             .Include(a => a.Patient)
+            .Include(a => a.MedicalRecord)
             .FirstOrDefaultAsync(a => a.Id == request.AppointmentId, ct);
 
         if (appointment is null)
         {
             return Result.Failure<bool>("APPOINTMENT_NOT_FOUND", "Không tìm thấy lượt khám ngoại trú.");
+        }
+
+        if (appointment.MedicalRecord is null || appointment.StatusId != (int)AppointmentStatusId.Completed)
+        {
+            return Result.Failure<bool>("RECORD_INCOMPLETE", "Vui lòng nhập đầy đủ bệnh án ngoại trú và lưu hoàn tất ca khám trước khi chỉ định nhập viện.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(appointment.Reason) && appointment.Reason.Contains(AdmitOrderPrefix, StringComparison.Ordinal))
+        {
+            return Result.Failure<bool>("DUPLICATE_ADMISSION_ORDER", "Lượt khám này đã có chỉ định nhập viện đang chờ Điều dưỡng tiếp nhận. Vui lòng hủy chỉ định cũ trước khi chuyển sang khoa khác.");
         }
 
         var alreadyAdmitted = await _context.InpatientAdmissions
