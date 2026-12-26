@@ -1,21 +1,26 @@
 using System.Diagnostics;
 using HIS.BLL.DTOs;
 using HIS.Domain;
+using HIS.WinForms.Pages.AdminClassic;
 
 namespace HIS.WinForms.Controls;
 
 /// <summary>
-/// Hiển thị toàn bộ kết quả xét nghiệm / CĐHA của một hồ sơ bệnh án dưới dạng các khối thẻ xếp dọc.
+/// Hiển thị toàn bộ kết quả xét nghiệm / CĐHA của một hồ sơ bệnh án dưới dạng các khối thẻ Classic xếp dọc.
 /// Dùng chung cho tab Chỉ định & Kết quả CLS và màn hình Hồ sơ đã hoàn tất.
 /// </summary>
 public sealed class LabResultsViewerControl : Panel
 {
+    private static readonly Font CompactGridFont = new("Segoe UI", 8.5F, FontStyle.Regular);
+    private static readonly Font CompactGridBoldFont = new("Segoe UI", 8.5F, FontStyle.Bold);
+
     public LabResultsViewerControl()
     {
         Dock = DockStyle.Fill;
         AutoScroll = true;
-        BackColor = Theme.Canvas;
-        Padding = new Padding(8);
+        BackColor = ThemeColors.ContentBackground;
+        Font = ClassicThemeHelper.BodyFont;
+        Padding = new Padding(6);
     }
 
     public void BindLabOrders(IReadOnlyList<DoctorRecordLabDetailDto>? labOrders, string? patientHeader = null)
@@ -31,14 +36,17 @@ public sealed class LabResultsViewerControl : Panel
                 Dock = DockStyle.Top,
                 Height = 44,
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Italic),
-                ForeColor = Theme.Muted,
-                TextAlign = ContentAlignment.MiddleLeft
+                ForeColor = ThemeColors.MutedText,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(4, 0, 4, 0),
+                UseMnemonic = false
             });
             ResumeLayout();
             return;
         }
 
-        // Dock.Top xếp ngược thứ tự, nên thêm từ dưới lên để xét nghiệm #1 nằm trên cùng
+        // Dock.Top stacks in reverse order; add from last to first so item #1 appears at the top.
         for (int i = labOrders.Count - 1; i >= 0; i--)
         {
             Controls.Add(BuildLabCard(labOrders[i], i + 1));
@@ -46,15 +54,30 @@ public sealed class LabResultsViewerControl : Panel
 
         if (!string.IsNullOrWhiteSpace(patientHeader))
         {
-            Controls.Add(new Label
+            var headerBar = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 32,
+                Padding = new Padding(10, 0, 10, 0),
+                Margin = new Padding(0, 0, 0, 6),
+                BackColor = ThemeColors.GridHeaderBackground
+            };
+            UiHelper.AttachGradientBackground(headerBar, ThemeColors.RibbonLight, ThemeColors.StatusBarDark);
+            ClassicThemeHelper.AttachPanelBorder(headerBar, ThemeColors.PrimaryBlue, 1);
+            headerBar.Controls.Add(new Label
             {
                 Text = patientHeader,
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-                ForeColor = Theme.Navy,
-                Padding = new Padding(2, 0, 2, 8)
+                Dock = DockStyle.Fill,
+                Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+                ForeColor = ThemeColors.DarkBlue,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true,
+                UseMnemonic = false
             });
+            var spacer = new Panel { Dock = DockStyle.Top, Height = 6, BackColor = Color.Transparent };
+            Controls.Add(spacer);
+            Controls.Add(headerBar);
         }
 
         ResumeLayout();
@@ -62,121 +85,195 @@ public sealed class LabResultsViewerControl : Panel
 
     private Control BuildLabCard(DoctorRecordLabDetailDto lab, int index)
     {
-        var card = new Panel
+        var (statusText, statusColor, performedMeta) = lab.Status switch
+        {
+            LabOrderStatus.Completed => (
+                "Đã trả KQ",
+                ThemeColors.Success,
+                $"Đã trả kết quả lúc {lab.RecordedAt:dd/MM/yyyy HH:mm} · Người thực hiện: {lab.PerformedByName ?? "Khoa CLS"}"),
+            LabOrderStatus.InProgress => ("Đang thực hiện", ThemeColors.PrimaryBlue, null),
+            LabOrderStatus.NotPerformed => ("Không thực hiện", ThemeColors.Danger, null),
+            _ => ("Chờ Khoa CLS", ThemeColors.Warning, null)
+        };
+
+        var card = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            BackColor = Theme.Surface,
-            Padding = new Padding(12),
-            Margin = new Padding(0, 0, 0, 10),
+            BackColor = ThemeColors.PanelBackground,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            BorderStyle = BorderStyle.FixedSingle
-        };
-
-        var stack = new TableLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            AutoSize = true,
             ColumnCount = 1,
-            RowCount = 5
+            RowCount = 2,
+            Padding = new Padding(1),
+            Margin = new Padding(0)
         };
-        stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        card.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
+        card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        ClassicThemeHelper.AttachPanelBorder(card, ThemeColors.PrimaryBlue, 1);
 
-        // Header row: Service name + status
-        var headerFlow = new FlowLayoutPanel
+        var cardHeader = new Panel
         {
             Dock = DockStyle.Top,
-            AutoSize = true,
-            WrapContents = true,
-            Margin = new Padding(0, 0, 0, 6)
+            Height = 30,
+            Padding = new Padding(10, 0, 10, 0),
+            BackColor = ThemeColors.GridHeaderBackground
         };
-        headerFlow.Controls.Add(new Label
+        UiHelper.AttachGradientBackground(cardHeader, ThemeColors.RibbonLight, ThemeColors.StatusBarDark);
+        cardHeader.Paint += (_, e) =>
+        {
+            using var pen = new Pen(ThemeColors.GridBorder);
+            e.Graphics.DrawLine(pen, 0, cardHeader.Height - 1, cardHeader.Width, cardHeader.Height - 1);
+        };
+
+        var lblStatus = new Label
+        {
+            Text = statusText,
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            Font = new Font("Segoe UI", 8.75F, FontStyle.Bold),
+            ForeColor = statusColor,
+            BackColor = Color.Transparent,
+            TextAlign = ContentAlignment.MiddleRight,
+            Padding = new Padding(8, 0, 0, 0),
+            UseMnemonic = false
+        };
+        var lblTitle = new Label
         {
             Text = $"{index}. {lab.ServiceName} ({lab.ServicePrice:N0} đ)",
-            AutoSize = true,
-            Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-            ForeColor = Theme.Navy,
-            Margin = new Padding(0, 2, 10, 0)
-        });
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", 9.5F, FontStyle.Bold),
+            ForeColor = ThemeColors.DarkBlue,
+            BackColor = Color.Transparent,
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
+            UseMnemonic = false
+        };
+        cardHeader.Controls.Add(lblTitle);
+        cardHeader.Controls.Add(lblStatus);
 
-        bool isDone = lab.Status == LabOrderStatus.Completed;
-        headerFlow.Controls.Add(new Label
+        var body = new TableLayoutPanel
         {
-            Text = isDone
-                ? $"✔ Đã trả KQ ({lab.RecordedAt:dd/MM HH:mm} · {lab.PerformedByName ?? "CLS"})"
-                : "⏳ Chờ Khoa CLS thực hiện",
+            Dock = DockStyle.Top,
             AutoSize = true,
-            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
-            ForeColor = isDone ? Theme.Green : Theme.Amber,
-            Margin = new Padding(0, 3, 0, 0)
-        });
-        stack.Controls.Add(headerFlow, 0, 0);
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 0,
+            Padding = new Padding(10, 6, 10, 10),
+            BackColor = ThemeColors.PanelBackground
+        };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+
+        void AddBodyRow(Control c, int? fixedHeight = null)
+        {
+            int r = body.RowCount++;
+            body.RowStyles.Add(fixedHeight.HasValue
+                ? new RowStyle(SizeType.Absolute, fixedHeight.Value)
+                : new RowStyle(SizeType.AutoSize));
+            body.Controls.Add(c, 0, r);
+        }
+
+        if (!string.IsNullOrWhiteSpace(performedMeta))
+        {
+            AddBodyRow(new Label
+            {
+                Text = performedMeta,
+                AutoSize = true,
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Regular),
+                ForeColor = ThemeColors.Success,
+                Margin = new Padding(0, 0, 0, 4),
+                UseMnemonic = false
+            });
+        }
 
         if (!string.IsNullOrWhiteSpace(lab.OrderNote))
         {
-            stack.Controls.Add(new Label
+            AddBodyRow(new Label
             {
                 Text = $"Ghi chú chỉ định: {lab.OrderNote}",
                 AutoSize = true,
-                Font = new Font("Segoe UI", 8.5F, FontStyle.Italic),
-                ForeColor = Theme.Muted,
-                Margin = new Padding(0, 0, 0, 6)
-            }, 0, 1);
+                Font = new Font("Segoe UI", 8.75F, FontStyle.Italic),
+                ForeColor = ThemeColors.MutedText,
+                Margin = new Padding(0, 0, 0, 5),
+                UseMnemonic = false
+            });
         }
 
-        // Parameter table (if structured items exist)
         if (lab.Items.Count > 0)
         {
-            var grid = UiHelpers.CreateGrid();
-            grid.Dock = DockStyle.Top;
+            var grid = ClassicPageShell.CreateClassicGrid();
+            grid.AutoGenerateColumns = false;
             grid.ReadOnly = true;
+            grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             grid.ScrollBars = ScrollBars.Vertical;
-            grid.Height = Math.Min(210, 40 + lab.Items.Count * 36);
-            grid.Margin = new Padding(0, 0, 0, 6);
-            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.ParameterName), HeaderText = "Chỉ số", FillWeight = 34 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.Value), HeaderText = "Kết quả", FillWeight = 22 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.Unit), HeaderText = "Đơn vị", FillWeight = 14 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.ReferenceRange), HeaderText = "Ngưỡng chuẩn", FillWeight = 20 });
-            grid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = nameof(LabResultItemDto.IsAbnormal), HeaderText = "Bất thường", FillWeight = 10 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.ParameterName), HeaderText = "Chỉ số", FillWeight = 34, MinimumWidth = 90 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.Value), HeaderText = "Kết quả", FillWeight = 16, MinimumWidth = 52 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.Unit), HeaderText = "ĐV", FillWeight = 12, MinimumWidth = 40 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabResultItemDto.ReferenceRange), HeaderText = "Ngưỡng", FillWeight = 22, MinimumWidth = 68 });
+            grid.Columns.Add(new DataGridViewCheckBoxColumn { DataPropertyName = nameof(LabResultItemDto.IsAbnormal), HeaderText = "BT", ToolTipText = "Bất thường", FillWeight = 10, MinimumWidth = 36 });
+            grid.DefaultCellStyle.Font = CompactGridFont;
+            grid.AlternatingRowsDefaultCellStyle.Font = CompactGridFont;
+            grid.ColumnHeadersDefaultCellStyle.Font = CompactGridBoldFont;
+            grid.RowTemplate.Height = 26;
+            grid.ColumnHeadersHeight = 28;
             grid.DataSource = lab.Items.ToList();
             grid.CellFormatting += (_, e) =>
             {
                 if (e.RowIndex >= 0 && grid.Rows[e.RowIndex].DataBoundItem is LabResultItemDto item && item.IsAbnormal && e.CellStyle != null)
                 {
-                    e.CellStyle.ForeColor = Theme.Red;
-                    e.CellStyle.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+                    e.CellStyle.ForeColor = ThemeColors.Danger;
+                    e.CellStyle.Font = CompactGridBoldFont;
                 }
             };
-            stack.Controls.Add(grid, 0, 2);
+
+            var gridFrame = DataGridViewHelper.CreateBlueGridFrame(grid);
+            gridFrame.Dock = DockStyle.Top;
+            gridFrame.Height = Math.Min(180, 34 + lab.Items.Count * 28);
+            gridFrame.MinimumSize = new Size(0, gridFrame.Height);
+            gridFrame.Margin = new Padding(0, 0, 0, 6);
+            AddBodyRow(gridFrame, gridFrame.Height + 6);
         }
 
-        // Result text / CLS message
+        bool isDone = lab.Status == LabOrderStatus.Completed;
+        var resultBack = isDone ? ThemeColors.PanelBackground : ThemeColors.ContentBackground;
+        int resultH = lab.Items.Count > 0 ? 54 : 66;
         var txtResult = new TextBox
         {
-            Dock = DockStyle.Top,
+            Dock = DockStyle.Fill,
             Multiline = true,
             ReadOnly = true,
+            BorderStyle = BorderStyle.None,
             ScrollBars = ScrollBars.Vertical,
-            Height = 56,
-            BackColor = Theme.Canvas,
-            Font = new Font("Segoe UI", 9F),
+            BackColor = resultBack,
+            ForeColor = isDone ? ThemeColors.Text : ThemeColors.MutedText,
+            Font = ClassicThemeHelper.BodyFont,
             Text = string.IsNullOrWhiteSpace(lab.ResultText)
                 ? (isDone ? "(Không có nhận xét thêm từ Khoa CLS)" : "(Chưa có kết quả từ Khoa CLS)")
-                : lab.ResultText,
-            Margin = new Padding(0, 0, 0, 6)
+                : lab.ResultText
         };
-        stack.Controls.Add(txtResult, 0, 3);
+        var txtResultWrap = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = resultH,
+            MinimumSize = new Size(0, resultH),
+            BackColor = resultBack,
+            Padding = new Padding(6, 5, 6, 5),
+            Margin = new Padding(0, 0, 0, 4)
+        };
+        ClassicThemeHelper.AttachPanelBorder(txtResultWrap, ThemeColors.GridBorder, 1);
+        txtResultWrap.Controls.Add(txtResult);
+        AddBodyRow(txtResultWrap, resultH + 4);
 
-        // Attachment button
         if (!string.IsNullOrWhiteSpace(lab.ResultFilePath))
         {
             var attachFlow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
-                Margin = new Padding(0)
+                WrapContents = true,
+                Margin = new Padding(0, 2, 0, 0)
             };
-            var btnOpen = UiHelpers.CreateButton("📎 Mở file / Xem ảnh kết quả", Theme.Purple, Color.White, 215, 29);
+            var btnOpen = ClassicPageShell.CreateClassicButton("Mở file / Xem ảnh kết quả", 240, ClassicButtonVariant.Primary, AppIcons.Act_View);
             var stored = lab.ResultFilePath;
             btnOpen.Click += (_, _) => OpenAttachment(stored);
             attachFlow.Controls.Add(btnOpen);
@@ -184,22 +281,26 @@ public sealed class LabResultsViewerControl : Panel
             {
                 Text = Path.GetFileName(stored),
                 AutoSize = true,
-                ForeColor = Theme.Muted,
-                Font = new Font("Segoe UI", 8.5F),
-                Margin = new Padding(8, 7, 0, 0)
+                ForeColor = ThemeColors.MutedText,
+                Font = new Font("Segoe UI", 8.75F),
+                Margin = new Padding(8, 7, 0, 0),
+                UseMnemonic = false
             });
-            stack.Controls.Add(attachFlow, 0, 4);
+            AddBodyRow(attachFlow);
         }
 
-        card.Controls.Add(stack);
+        cardHeader.Margin = new Padding(0);
+        body.Margin = new Padding(0);
+        card.Controls.Add(cardHeader, 0, 0);
+        card.Controls.Add(body, 0, 1);
 
-        // Outer spacer panel for clean card separation with Dock.Top
         var wrapper = new Panel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Padding = new Padding(0, 0, 0, 10)
+            Padding = new Padding(0, 0, 0, 8),
+            BackColor = Color.Transparent
         };
         wrapper.Controls.Add(card);
         return wrapper;

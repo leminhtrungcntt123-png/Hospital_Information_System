@@ -10,19 +10,10 @@ internal static class UiHelpers
         var btn = new Button
         {
             Text = text,
-            Size = new Size(width, height),
-            BackColor = backColor,
-            ForeColor = foreColor,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
-            Cursor = Cursors.Hand,
-            Margin = new Padding(0, 0, 8, 0)
+            Size = new Size(width, height)
         };
-        btn.FlatAppearance.BorderSize = backColor == Theme.Surface ? 1 : 0;
-        if (backColor == Theme.Surface)
-        {
-            btn.FlatAppearance.BorderColor = Theme.Line;
-        }
+        UiHelper.ApplyButtonStyle(btn, ClassicButtonVariant.Default, null, height, width);
+        btn.Margin = new Padding(0, 0, 8, 0);
         return btn;
     }
 

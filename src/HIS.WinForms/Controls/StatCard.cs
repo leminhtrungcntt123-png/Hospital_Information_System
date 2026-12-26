@@ -33,8 +33,9 @@ public class StatCard : Panel
         {
             Text = "—",
             AutoSize = false,
-            Location = new Point(20, 42),
-            Size = new Size(190, 42),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Location = new Point(20, 40),
+            Size = new Size(190, 58),
             Font = new Font("Segoe UI", 22F, FontStyle.Bold),
             ForeColor = Color.FromArgb(23, 38, 59)
         };

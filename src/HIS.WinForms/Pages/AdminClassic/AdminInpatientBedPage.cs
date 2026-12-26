@@ -512,19 +512,8 @@ public sealed class AdminInpatientBedPage : UserControl
 
     private static Button CreateClassicButton(string text, bool primary, int width, int height)
     {
-        var btn = new Button
-        {
-            Text = text,
-            Width = width,
-            Height = height,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = primary ? ThemeColors.PrimaryBlue : Color.White,
-            ForeColor = primary ? Color.White : ThemeColors.DarkBlue,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            UseMnemonic = false,
-            Cursor = Cursors.Hand
-        };
-        btn.FlatAppearance.BorderColor = primary ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;
+        var btn = new Button { Text = text, Width = width, Height = height };
+        UiHelper.ApplyButtonStyle(btn, primary ? ClassicButtonVariant.Primary : ClassicButtonVariant.Default, null, height, width);
         return btn;
     }
 
