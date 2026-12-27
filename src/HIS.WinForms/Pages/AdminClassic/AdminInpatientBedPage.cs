@@ -64,9 +64,20 @@ public sealed class AdminInpatientBedPage : UserControl
         {
             if (started || Parent == null || !IsHandleCreated || IsDisposed) return;
             started = true;
-            await Task.Yield();
-            if (IsDisposed || Parent == null) return;
-            await InitializeAsync();
+            try
+            {
+                await Task.Yield();
+                if (IsDisposed || Parent == null) return;
+                await InitializeAsync();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceError("AdminInpatientBedPage.StartOnce failed: {0}", ex);
+                if (!IsDisposed && !Disposing)
+                {
+                    _bedState.Text = "Không thể tải danh sách giường nội trú. Vui lòng thử làm mới.";
+                }
+            }
         }
         ParentChanged += StartOnce;
         Load += StartOnce;

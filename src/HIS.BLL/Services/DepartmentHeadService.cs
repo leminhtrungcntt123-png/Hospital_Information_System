@@ -143,7 +143,14 @@ public partial class DepartmentHeadService : IDepartmentHeadService
 
         var result = await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
+            _context.ChangeTracker.Clear();
             pendingEmails.Clear();
+            await using var tx = await _context.Database.BeginTransactionAsync(ct);
+            if (_context.Database.IsNpgsql())
+            {
+                await _context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(11028, 1)", ct);
+            }
+
             var ex = await _context.ScheduleExceptions
                 .Include(e => e.Doctor)
                 .FirstOrDefaultAsync(e => e.Id == request.ExceptionId, ct);
@@ -179,9 +186,6 @@ public partial class DepartmentHeadService : IDepartmentHeadService
 
                 ex.ReplacementDoctorId = repDoc.Id;
             }
-
-            await using var tx = await _context.Database.BeginTransactionAsync(ct);
-            await _context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(11028, 1)", ct);
 
             var now = _timeProvider.GetLocalNow().DateTime;
 
@@ -381,6 +385,13 @@ public partial class DepartmentHeadService : IDepartmentHeadService
     {
         return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
+            _context.ChangeTracker.Clear();
+            await using var tx = await _context.Database.BeginTransactionAsync(ct);
+            if (_context.Database.IsNpgsql())
+            {
+                await _context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(11028, 1)", ct);
+            }
+
             var ex = await _context.ScheduleExceptions
                 .Include(e => e.Doctor)
                 .FirstOrDefaultAsync(e => e.Id == request.ExceptionId, ct);
@@ -399,9 +410,6 @@ public partial class DepartmentHeadService : IDepartmentHeadService
             var today = DateOnly.FromDateTime(LocalNow);
             if (!ex.IsIncident && await IsExceptionPastDueAsync(ex, today, ct))
                 return Result.Failure("PAST_DATE", "Đơn đã quá thời điểm bắt đầu ca trực, không thể từ chối (chỉ xử lý quá hạn thành Expired).");
-
-            await using var tx = await _context.Database.BeginTransactionAsync(ct);
-            await _context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(11028, 1)", ct);
 
             ex.Status = ScheduleExceptionStatus.Rejected;
             ex.ApprovedBy = request.DepartmentHeadAccountId;
@@ -750,6 +758,15 @@ public partial class DepartmentHeadService : IDepartmentHeadService
     {
         return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
+            _context.ChangeTracker.Clear();
+            await using var tx = await _context.Database.BeginTransactionAsync(ct);
+            if (_context.Database.IsNpgsql())
+            {
+                await _context.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(11028, 1)", ct);
+                await _context.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT id FROM doctor_schedules WHERE id = {scheduleId} FOR UPDATE", ct);
+            }
+
             var schedule = await _context.DoctorSchedules
                 .Include(s => s.Doctor)
                 .FirstOrDefaultAsync(s => s.Id == scheduleId, ct);
@@ -770,9 +787,16 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                 .Select(s => s.Id)
                 .ToListAsync(ct);
 
-            // 1. Kiểm tra điều kiện an toàn:
-            // Nếu ca khám đã có lịch hẹn ở trạng thái đang khám hoặc đã hoàn thành (status_id IN (3, 4, 5, 6))
-            var ongoingStatuses = new[] { 3, 4, 5, 6 }; // CheckedIn, ReadyForDoctor, InProgress, Completed
+            // 1. Kiểm tra điều kiện an toàn SAU KHI khóa lịch:
+            // Nếu ca khám đã có lịch hẹn ở trạng thái đang tiếp đón/khám/hoàn tất/bỏ qua lượt
+            var ongoingStatuses = new[]
+            {
+                (int)AppointmentStatusId.CheckedIn,
+                (int)AppointmentStatusId.ReadyForDoctor,
+                (int)AppointmentStatusId.InProgress,
+                (int)AppointmentStatusId.Completed,
+                (int)AppointmentStatusId.Skipped
+            };
             var hasOngoing = await _context.Appointments
                 .AnyAsync(a => a.SlotId.HasValue && slotIds.Contains(a.SlotId.Value) && ongoingStatuses.Contains(a.StatusId), ct);
 
@@ -782,13 +806,13 @@ public partial class DepartmentHeadService : IDepartmentHeadService
                     "Không thể hủy ca làm việc vì đã có bệnh nhân tiếp đón, đang khám hoặc đã hoàn tất khám trong ca này.");
             }
 
-            await using var tx = await _context.Database.BeginTransactionAsync(ct);
-
             var now = _timeProvider.GetLocalNow().DateTime;
 
-            // BƯỚC 1: Xử lý appointments bị ảnh hưởng thuộc các slot của schedule_id này
+            // BƯỚC 1: Chỉ chuyển lịch hẹn đang Pending/Confirmed thuộc các slot của schedule_id này
             var affectedAppointments = await _context.Appointments
-                .Where(a => a.SlotId.HasValue && slotIds.Contains(a.SlotId.Value))
+                .Where(a => a.SlotId.HasValue
+                    && slotIds.Contains(a.SlotId.Value)
+                    && (a.StatusId == (int)AppointmentStatusId.Pending || a.StatusId == (int)AppointmentStatusId.Confirmed))
                 .ToListAsync(ct);
 
             foreach (var app in affectedAppointments)
@@ -829,14 +853,33 @@ public partial class DepartmentHeadService : IDepartmentHeadService
             // Ghi nhận cập nhật Bước 1 để tháo toàn bộ slot_id khỏi bảng appointments
             await _context.SaveChangesAsync(ct);
 
-            // BƯỚC 2: Dọn dẹp appointment_slots (DELETE toàn bộ các dòng có schedule_id tương ứng)
-            var slotsToDelete = await _context.AppointmentSlots
+            // BƯỚC 2: Xóa các slot không còn lịch hẹn tham chiếu; giữ slot lịch sử (Cancelled/Expired/NoShow) ở trạng thái Blocked.
+            var slotsToProcess = await _context.AppointmentSlots
                 .Where(s => s.ScheduleId == scheduleId)
                 .ToListAsync(ct);
 
-            if (slotsToDelete.Count > 0)
+            if (slotsToProcess.Count > 0)
             {
-                _context.AppointmentSlots.RemoveRange(slotsToDelete);
+                var referencedSlotIds = await _context.Appointments
+                    .Where(a => a.SlotId.HasValue && slotIds.Contains(a.SlotId.Value))
+                    .Select(a => a.SlotId!.Value)
+                    .Distinct()
+                    .ToHashSetAsync(ct);
+
+                var unreferenced = slotsToProcess.Where(s => !referencedSlotIds.Contains(s.Id)).ToList();
+                var referenced = slotsToProcess.Where(s => referencedSlotIds.Contains(s.Id)).ToList();
+
+                if (unreferenced.Count > 0)
+                {
+                    _context.AppointmentSlots.RemoveRange(unreferenced);
+                }
+                foreach (var s in referenced)
+                {
+                    s.BookedCount = 0;
+                    s.Status = SlotStatus.Blocked;
+                    s.Version++;
+                }
+
                 await _context.SaveChangesAsync(ct);
             }
 
