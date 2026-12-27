@@ -61,7 +61,7 @@ public sealed class CashierQrService(
             prefix = "TU NT";
             if (purpose == CashierQrPurpose.InpatientSettlement)
             {
-                var bills = await inpatient.GetDischargeSettlementsAsync(code, ct: ct);
+                var bills = await inpatient.GetDischargeSettlementsAsync(cashierId, code, ct: ct);
                 var bill = bills.SingleOrDefault(b => b.AdmissionId == recordId && !b.IsSettled);
                 if (bill == null) return InvalidRecord();
                 amount = bill.NetPayableOrRefund;

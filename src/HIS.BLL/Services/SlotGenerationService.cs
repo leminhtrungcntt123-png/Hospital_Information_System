@@ -1,8 +1,11 @@
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Interfaces;
+using HIS.BLL.Options;
 using HIS.DAL;
 using HIS.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace HIS.BLL.Services;
 
@@ -10,11 +13,19 @@ public class SlotGenerationService : ISlotGenerationService
 {
     private readonly AppDbContext _context;
     private readonly TimeProvider _timeProvider;
+    private readonly IOptions<BookingOptions> _bookingOptions;
+    private readonly ISystemConfigurationService? _configService;
 
-    public SlotGenerationService(AppDbContext context, TimeProvider timeProvider)
+    public SlotGenerationService(
+        AppDbContext context,
+        TimeProvider timeProvider,
+        IOptions<BookingOptions>? bookingOptions = null,
+        ISystemConfigurationService? configService = null)
     {
         _context = context;
         _timeProvider = timeProvider;
+        _bookingOptions = bookingOptions ?? Microsoft.Extensions.Options.Options.Create(new BookingOptions());
+        _configService = configService;
     }
 
     public async Task<Result<SlotGenerationResultDto>> GenerateSlotsAsync(
@@ -80,6 +91,7 @@ public class SlotGenerationService : ISlotGenerationService
         int existingCount = 0;
         int exceptionSkippedCount = 0;
 
+        var booking = _configService == null ? _bookingOptions.Value : await _configService.GetBookingOptionsAsync(ct);
         foreach (var s in schedules)
         {
             bool isSkipped = approvedExceptions.Any(e => e.DoctorId == s.DoctorId
@@ -110,7 +122,7 @@ public class SlotGenerationService : ISlotGenerationService
                         RoomId = s.RoomId!.Value,
                         StartTime = cur,
                         EndTime = cur.AddMinutes(duration),
-                        Capacity = 1,
+                        Capacity = Math.Max(1, booking.DefaultSlotCapacity),
                         BookedCount = 0,
                         Status = SlotStatus.Available,
                         Version = 0
@@ -343,6 +355,108 @@ public class SlotGenerationService : ISlotGenerationService
             await _context.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
             return Result<int>.Success(staleVisits.Count);
+        });
+    }
+
+    public async Task<Result<int>> ProcessNoShowsAsync(
+        int? departmentId = null,
+        int? performedByAccountId = null,
+        CancellationToken ct = default)
+    {
+        bool isRetry = false;
+        return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            if (isRetry)
+            {
+                _context.ChangeTracker.Clear();
+            }
+            isRetry = true;
+
+            await using var tx = await _context.Database.BeginTransactionAsync(ct);
+            if (_context.Database.IsNpgsql())
+            {
+                await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(77019, 3)", ct);
+            }
+
+            var now = DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Unspecified);
+            var today = DateOnly.FromDateTime(now);
+
+            var query = _context.Appointments
+                .Include(a => a.Slot)
+                    .ThenInclude(s => s!.Schedule)
+                .Include(a => a.Patient)
+                .Where(a => a.StatusId == (int)AppointmentStatusId.Confirmed
+                         && !a.AppointmentCode.StartsWith("DEP-")
+                         && a.Slot != null);
+
+            if (departmentId.HasValue && departmentId.Value > 0)
+            {
+                query = query.Where(a => a.DepartmentId == departmentId.Value);
+            }
+
+            var confirmedApps = await query.ToListAsync(ct);
+            var noShowApps = confirmedApps
+                .Where(a =>
+                {
+                    var sch = a.Slot?.Schedule;
+                    if (sch == null) return false;
+                    return sch.WorkDate < today || (sch.WorkDate == today && now > today.ToDateTime(sch.EndTime));
+                })
+                .ToList();
+
+            if (noShowApps.Count == 0)
+            {
+                await tx.RollbackAsync(ct);
+                return Result<int>.Success(0);
+            }
+
+            foreach (var app in noShowApps)
+            {
+                if (!AppointmentStateMachine.CanTransition(AppointmentStatusId.Confirmed, AppointmentStatusId.NoShow))
+                {
+                    continue;
+                }
+
+                app.StatusId = (int)AppointmentStatusId.NoShow;
+                app.UpdatedAt = now;
+
+                if (app.Slot != null && app.Slot.BookedCount > 0)
+                {
+                    app.Slot.BookedCount--;
+                    if (app.Slot.Status == SlotStatus.Full)
+                    {
+                        app.Slot.Status = SlotStatus.Available;
+                    }
+                }
+
+                app.Patient.NoShowCount++;
+
+                _context.AppointmentStatusHistories.Add(new AppointmentStatusHistory
+                {
+                    AppointmentId = app.Id,
+                    OldStatusId = (int)AppointmentStatusId.Confirmed,
+                    NewStatusId = (int)AppointmentStatusId.NoShow,
+                    PerformedBy = performedByAccountId,
+                    ChangedAt = now
+                });
+
+                if (app.BookedBy.HasValue)
+                {
+                    _context.Notifications.Add(new Notification
+                    {
+                        AccountId = app.BookedBy.Value,
+                        AppointmentId = app.Id,
+                        Title = "Lịch khám đã chuyển sang Vắng mặt (No-show)",
+                        Content = $"Lịch hẹn {app.AppointmentCode} đã kết thúc ca khám mà chưa tiếp nhận tại quầy.",
+                        IsRead = false,
+                        CreatedAt = now
+                    });
+                }
+            }
+
+            await _context.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return Result<int>.Success(noShowApps.Count);
         });
     }
 }

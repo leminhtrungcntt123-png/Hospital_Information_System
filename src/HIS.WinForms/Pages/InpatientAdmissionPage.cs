@@ -20,6 +20,8 @@ public sealed class InpatientAdmissionPage : UserControl
     private readonly IInpatientService? _inpatientService;
     private readonly IDepartmentService? _departmentService;
     private readonly int _actorAccountId;
+    private readonly bool _isHospitalWide;
+    private int? _scopedDepartmentId;
     private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private readonly Button[] _tabButtons = new Button[2];
@@ -69,6 +71,8 @@ public sealed class InpatientAdmissionPage : UserControl
         _inpatientService = inpatientService;
         _departmentService = departmentService;
         _actorAccountId = actorAccountId > 0 ? actorAccountId : (UserSession.Current?.AccountId ?? 0);
+        _isHospitalWide = UserSession.Current is not null && UserSession.Current.IsAdmin;
+        _scopedDepartmentId = UserSession.Current?.DepartmentId;
 
         Dock = DockStyle.Fill;
         BackColor = ThemeColors.ContentBackground;
@@ -457,24 +461,47 @@ public sealed class InpatientAdmissionPage : UserControl
         try
         {
             _suppressEvents = true;
+            if (!_isHospitalWide && (!_scopedDepartmentId.HasValue || _scopedDepartmentId.Value <= 0))
+            {
+                var nurse = await _inpatientService.ResolveNurseByAccountAsync(_actorAccountId);
+                _scopedDepartmentId = nurse?.DepartmentId;
+            }
+
             if (_departmentService != null)
             {
                 _departments = (await _departmentService.GetDepartmentsAsync()).ToList();
             }
 
             _cboB1FilterDept.Items.Clear();
-            _cboB1FilterDept.Items.Add(new ComboItem(null, "Tất cả khoa nhận"));
             _cboB1Dept.Items.Clear();
             _cboB2Dept.Items.Clear();
 
-            foreach (var d in _departments)
+            if (_isHospitalWide)
             {
-                _cboB1FilterDept.Items.Add(new ComboItem(d.Id, d.Name));
-                _cboB1Dept.Items.Add(new ComboItem(d.Id, d.Name));
-                _cboB2Dept.Items.Add(new ComboItem(d.Id, d.Name));
+                _cboB1FilterDept.Items.Add(new ComboItem(null, "Tất cả khoa nhận"));
+                foreach (var d in _departments)
+                {
+                    _cboB1FilterDept.Items.Add(new ComboItem(d.Id, d.Name));
+                    _cboB1Dept.Items.Add(new ComboItem(d.Id, d.Name));
+                    _cboB2Dept.Items.Add(new ComboItem(d.Id, d.Name));
+                }
+                _cboB1FilterDept.Enabled = true;
+                _cboB1Dept.Enabled = true;
+                _cboB2Dept.Enabled = true;
+            }
+            else if (_scopedDepartmentId.HasValue && _scopedDepartmentId.Value > 0)
+            {
+                var own = _departments.FirstOrDefault(d => d.Id == _scopedDepartmentId.Value);
+                var name = own?.Name ?? UserSession.Current?.DepartmentName ?? $"Khoa #{_scopedDepartmentId.Value}";
+                _cboB1FilterDept.Items.Add(new ComboItem(_scopedDepartmentId.Value, name));
+                _cboB1Dept.Items.Add(new ComboItem(_scopedDepartmentId.Value, name));
+                _cboB2Dept.Items.Add(new ComboItem(_scopedDepartmentId.Value, name));
+                _cboB1FilterDept.Enabled = false;
+                _cboB1Dept.Enabled = false;
+                _cboB2Dept.Enabled = false;
             }
 
-            _cboB1FilterDept.SelectedIndex = 0;
+            if (_cboB1FilterDept.Items.Count > 0) _cboB1FilterDept.SelectedIndex = 0;
             if (_cboB1Dept.Items.Count > 0) _cboB1Dept.SelectedIndex = 0;
             if (_cboB2Dept.Items.Count > 0) _cboB2Dept.SelectedIndex = 0;
             _suppressEvents = false;
@@ -513,8 +540,10 @@ public sealed class InpatientAdmissionPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            var deptId = (_cboB1FilterDept.SelectedItem as ComboItem)?.Id;
-            _pendingOrders = (await _inpatientService.GetPendingOutpatientAdmissionOrdersAsync(deptId, _txtB1Search.Text)).ToList();
+            var deptId = _isHospitalWide
+                ? (_cboB1FilterDept.SelectedItem as ComboItem)?.Id
+                : _scopedDepartmentId;
+            _pendingOrders = (await _inpatientService.GetPendingOutpatientAdmissionOrdersAsync(_actorAccountId, deptId, _txtB1Search.Text)).ToList();
 
             _gridPendingOrders.DataSource = _pendingOrders.Select(o => new
             {
@@ -600,7 +629,7 @@ public sealed class InpatientAdmissionPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            _unadmittedPatients = (await _inpatientService.GetUnadmittedPatientsAsync(_txtB2Search.Text)).ToList();
+            _unadmittedPatients = (await _inpatientService.GetUnadmittedPatientsAsync(_actorAccountId, _txtB2Search.Text)).ToList();
 
             _gridUnadmitted.DataSource = _unadmittedPatients.Select(p => new
             {
@@ -670,7 +699,7 @@ public sealed class InpatientAdmissionPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            var beds = await _inpatientService.GetBedsAsync(deptId.Value, BedStatus.Available);
+            var beds = await _inpatientService.GetBedsAsync(_actorAccountId, deptId.Value, BedStatus.Available);
             cboBed.Items.Clear();
             foreach (var b in beds)
             {

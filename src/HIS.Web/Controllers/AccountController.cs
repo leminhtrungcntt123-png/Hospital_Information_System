@@ -364,7 +364,10 @@ public class AccountController : Controller
             model.FullName,
             model.DateOfBirth,
             model.PhoneNumber,
-            model.Email
+            model.Email,
+            null,
+            null,
+            model.ConsentAccepted
         ), ct);
 
         if (!result.IsSuccess && result.Error.Code != "AUTH_REGISTRATION_CONFLICT")

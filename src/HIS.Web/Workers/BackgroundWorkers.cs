@@ -18,6 +18,7 @@ public class HoldExpirationWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        int minuteTick = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -25,6 +26,12 @@ public class HoldExpirationWorker : BackgroundService
                 using var scope = _scopeFactory.CreateScope();
                 var slotService = scope.ServiceProvider.GetRequiredService<ISlotGenerationService>();
                 await slotService.ExpirePendingHoldsAsync(stoppingToken);
+
+                if (minuteTick % 5 == 0)
+                {
+                    await slotService.ProcessNoShowsAsync(null, null, stoppingToken);
+                    await slotService.ExpireStaleActiveVisitsAsync(stoppingToken);
+                }
             }
             catch (NotImplementedException)
             {
@@ -35,8 +42,8 @@ public class HoldExpirationWorker : BackgroundService
                 _logger.LogError(ex, "Error in HoldExpirationWorker");
             }
 
+            minuteTick = (minuteTick + 1) % 60;
             await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
         }
     }
 }
-

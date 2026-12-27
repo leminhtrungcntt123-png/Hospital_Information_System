@@ -45,7 +45,7 @@ public interface IDepartmentHeadService
     // 3. Phân công ca trực đêm nhân sự
     Task<IReadOnlyList<DepartmentDutyShiftDto>> GetDutyShiftsAsync(int departmentId, CancellationToken ct = default);
     Task<Result<int>> AssignDutyShiftAsync(AssignDutyShiftRequest request, CancellationToken ct = default);
-    Task<Result> DeleteDutyShiftAsync(int dutyShiftId, int departmentId, CancellationToken ct = default);
+    Task<Result> DeleteDutyShiftAsync(int dutyShiftId, int departmentId, int actorAccountId = 0, CancellationToken ct = default);
 
     // 4. Giám sát bệnh án trong khoa
     Task<IReadOnlyList<DepartmentMedicalRecordDto>> GetMedicalRecordsAsync(int departmentId, int viewerAccountId, string? ipAddress = null, CancellationToken ct = default);
@@ -59,6 +59,6 @@ public interface IDepartmentHeadService
     Task<IReadOnlyList<ClinicRoomDto>> GetRoomsInDepartmentAsync(int departmentId, CancellationToken ct = default);
 
     // 7. Danh sách người khám thực tế từ database
-    Task<IReadOnlyList<DepartmentPatientListItemDto>> GetPatientsAsync(int? departmentId = null, CancellationToken ct = default);
+    Task<IReadOnlyList<DepartmentPatientListItemDto>> GetPatientsAsync(int? departmentId = null, int viewerAccountId = 0, CancellationToken ct = default);
 }
 

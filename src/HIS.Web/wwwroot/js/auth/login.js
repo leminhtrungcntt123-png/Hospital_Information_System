@@ -235,6 +235,7 @@ async function handleRegisterSubmit(e) {
     var emailInp = document.getElementById('reg-email');
     var usernameInp = document.getElementById('reg-username');
     var passwordInp = document.getElementById('reg-password');
+    var consentChk = document.getElementById('reg-consent');
 
     var fullname = fullnameInp.value.trim();
     var dob = dobInp.value;
@@ -302,6 +303,16 @@ async function handleRegisterSubmit(e) {
         return;
     }
 
+    if (consentChk && !consentChk.checked) {
+        var consentErr = document.getElementById('reg-consent-error');
+        if (consentErr) {
+            consentErr.textContent = 'Vui lòng đồng ý xử lý dữ liệu cá nhân và dữ liệu sức khỏe theo Luật BVDLCN số 91/2025/QH15.';
+            consentErr.style.display = 'block';
+        }
+        consentChk.focus();
+        return;
+    }
+
     btn.innerHTML = '<span class="his-spinner-inline" aria-hidden="true"></span><span>Đang đăng ký tài khoản...</span>';
     btn.disabled = true;
 
@@ -319,6 +330,7 @@ async function handleRegisterSubmit(e) {
                 email: email || null,
                 username: username,
                 password: password,
+                consentAccepted: consentChk ? Boolean(consentChk.checked) : false,
             }),
         });
 
@@ -348,6 +360,14 @@ async function handleRegisterSubmit(e) {
             } else if (msgLower.includes('email')) {
                 markInputError('reg-email', msg);
                 emailInp.focus();
+                matched = true;
+            } else if (msgLower.includes('dữ liệu') || msgLower.includes('91/2025') || msgLower.includes('đồng ý')) {
+                var consentErr = document.getElementById('reg-consent-error');
+                if (consentErr) {
+                    consentErr.textContent = msg;
+                    consentErr.style.display = 'block';
+                }
+                if (consentChk) consentChk.focus();
                 matched = true;
             } else if (msgLower.includes('họ và tên') || msgLower.includes('bệnh nhân')) {
                 markInputError('reg-fullname', msg);

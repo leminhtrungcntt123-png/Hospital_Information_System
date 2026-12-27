@@ -61,6 +61,7 @@ public sealed class AddRelativeProfileRequest
     public string PhoneNumber { get; set; } = "";
     public string? Email { get; set; }
     public string? MedicalCode { get; set; }
+    public string? NationalId { get; set; }
 }
 
 

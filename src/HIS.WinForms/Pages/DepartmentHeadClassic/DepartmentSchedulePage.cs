@@ -303,7 +303,8 @@ public sealed class DepartmentSchedulePage : UserControl
             TimeOnly.FromDateTime(_dtpEnd.Value),
             (int)_numSlotMinutes.Value,
             status,
-            string.IsNullOrWhiteSpace(_txtNote.Text) ? null : _txtNote.Text.Trim());
+            string.IsNullOrWhiteSpace(_txtNote.Text) ? null : _txtNote.Text.Trim(),
+            _actorId);
 
         var res = await _service.UpsertDoctorScheduleAsync(req);
         if (!res.IsSuccess)

@@ -1,3 +1,4 @@
+using HIS.BLL.Common;
 using HIS.BLL.DTOs;
 using HIS.Domain;
 
@@ -22,6 +23,7 @@ public sealed class WalkInReceptionDialog : Form
 
     private readonly ComboBox _cboSchedule = new();
     private readonly ComboBox _cboPriority = new();
+    private readonly Label _lblAgeSuggestion = new();
     private readonly TextBox _txtReason = new();
     private readonly CheckBox _chkVerified = new();
 
@@ -34,17 +36,18 @@ public sealed class WalkInReceptionDialog : Form
         _schedules = schedules;
         _patients = matchedPatients;
 
-        Text = "Đăng ký khám trực tiếp (Walk-in)";
+        Text = "Đăng ký khám trực tiếp (Walk-in · Nhánh B)";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
         MinimizeBox = false;
-        Size = new Size(640, 640);
+        Size = new Size(680, 700);
         BackColor = ThemeColors.PanelBackground;
         Font = UiHelper.BodyFont;
 
         BuildLayout();
         TogglePatientMode();
+        ApplyAgePrioritySuggestion();
     }
 
     private void BuildLayout()
@@ -52,7 +55,8 @@ public sealed class WalkInReceptionDialog : Form
         var root = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(16),
+            Padding = new Padding(16, 14, 16, 12),
+            AutoScrollMargin = new Size(0, 10),
             ColumnCount = 2,
             AutoScroll = true
         };
@@ -65,13 +69,21 @@ public sealed class WalkInReceptionDialog : Form
         _radExisting.AutoSize = true;
         _radExisting.Enabled = _patients.Count > 0;
         _radExisting.Checked = _patients.Count > 0;
-        _radExisting.CheckedChanged += (_, _) => TogglePatientMode();
+        _radExisting.CheckedChanged += (_, _) =>
+        {
+            TogglePatientMode();
+            ApplyAgePrioritySuggestion();
+        };
 
         _radNew.Text = "Tạo hồ sơ bệnh nhân mới";
         _radNew.AutoSize = true;
         _radNew.Checked = _patients.Count == 0;
         _radNew.Margin = new Padding(16, 0, 0, 0);
-        _radNew.CheckedChanged += (_, _) => TogglePatientMode();
+        _radNew.CheckedChanged += (_, _) =>
+        {
+            TogglePatientMode();
+            ApplyAgePrioritySuggestion();
+        };
 
         modePanel.Controls.AddRange([_radExisting, _radNew]);
         root.Controls.Add(modePanel, 0, 0);
@@ -84,12 +96,14 @@ public sealed class WalkInReceptionDialog : Form
             _cboPatient.Items.Add($"{p.Name} · {p.BirthDate:dd/MM/yyyy} · {p.Phone}");
         }
         if (_cboPatient.Items.Count > 0) _cboPatient.SelectedIndex = 0;
+        _cboPatient.SelectedIndexChanged += (_, _) => ApplyAgePrioritySuggestion();
         AddFullRow(root, 1, "Hồ sơ bệnh nhân", _cboPatient);
 
         // New patient fields
         _dtDob.Format = DateTimePickerFormat.Custom;
         _dtDob.CustomFormat = "dd/MM/yyyy";
         _dtDob.Value = DateTime.Today.AddYears(-25);
+        _dtDob.ValueChanged += (_, _) => ApplyAgePrioritySuggestion();
 
         _cboGender.DropDownStyle = ComboBoxStyle.DropDownList;
         _cboGender.Items.AddRange(["Nam", "Nữ", "Khác"]);
@@ -113,40 +127,72 @@ public sealed class WalkInReceptionDialog : Form
         AddFullRow(root, 6, "Ca khám / Bác sĩ đang trực *", _cboSchedule);
 
         _cboPriority.DropDownStyle = ComboBoxStyle.DropDownList;
-        _cboPriority.Items.AddRange(["0 - Bình thường", "1 - Ưu tiên (Cao tuổi / Trẻ em)", "2 - Ưu tiên cao (Thai phụ / Khuyết tật)", "3 - Cấp cứu"]);
+        foreach (var opt in QueuePriorityRules.Options)
+        {
+            _cboPriority.Items.Add(opt.Label);
+        }
         _cboPriority.SelectedIndex = 0;
-        AddCell(root, 7, 0, "Mức ưu tiên", _cboPriority);
-        AddCell(root, 7, 1, "Lý do khám", _txtReason);
+        AddFullRow(root, 7, "Nhóm ưu tiên (Luật KBCB 2023)", _cboPriority);
+
+        _lblAgeSuggestion.AutoSize = true;
+        _lblAgeSuggestion.MaximumSize = new Size(600, 0);
+        _lblAgeSuggestion.BackColor = ThemeColors.SoftBlueSurface;
+        _lblAgeSuggestion.ForeColor = ThemeColors.DarkBlue;
+        _lblAgeSuggestion.Font = UiHelper.BodyBoldFont;
+        _lblAgeSuggestion.Padding = new Padding(8, 5, 8, 5);
+        _lblAgeSuggestion.Margin = new Padding(2, 2, 2, 6);
+        _lblAgeSuggestion.Visible = false;
+        root.Controls.Add(_lblAgeSuggestion, 0, 8);
+        root.SetColumnSpan(_lblAgeSuggestion, 2);
+
+        AddFullRow(root, 9, "Lý do khám", _txtReason);
 
         _chkVerified.Text = "Đã đối chiếu giấy tờ tùy thân (CCCD / BHYT)";
         _chkVerified.AutoSize = true;
         _chkVerified.Checked = true;
-        _chkVerified.Margin = new Padding(0, 8, 0, 8);
-        root.Controls.Add(_chkVerified, 0, 8);
+        _chkVerified.Margin = new Padding(0, 6, 0, 8);
+        root.Controls.Add(_chkVerified, 0, 10);
         root.SetColumnSpan(_chkVerified, 2);
 
-        // Action buttons
+        // Action buttons pinned at the bottom of the dialog so they stay visible at 125%+ DPI
+        var btnOk = Pages.AdminClassic.ClassicPageShell.CreateClassicButton("Đăng ký & Cấp STT (B)", 195, ClassicButtonVariant.Success, AppIcons.Act_Approve);
+        btnOk.UseMnemonic = false;
+        btnOk.Margin = new Padding(8, 0, 0, 0);
+        btnOk.Click += OnSubmit;
+
+        var btnCancel = Pages.AdminClassic.ClassicPageShell.CreateClassicButton("Hủy", 96, ClassicButtonVariant.Default, AppIcons.Act_Close);
+        btnCancel.Margin = new Padding(0);
+        btnCancel.DialogResult = DialogResult.Cancel;
+
+        var footerPanel = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = Math.Max(56, btnOk.Height + 20),
+            Padding = new Padding(16, 10, 16, 10),
+            BackColor = ThemeColors.StatusBarLight
+        };
+        footerPanel.Paint += (_, e) =>
+        {
+            using var pen = new Pen(ThemeColors.Border);
+            e.Graphics.DrawLine(pen, 0, 0, footerPanel.Width, 0);
+        };
+
         var buttons = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
-            AutoSize = true,
-            Margin = new Padding(0, 10, 0, 0)
+            WrapContents = false,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0)
         };
-
-        var btnOk = Pages.AdminClassic.ClassicPageShell.CreateClassicButton("Đăng ký & Cấp STT", 165, ClassicButtonVariant.Success, AppIcons.Act_Approve);
-        btnOk.Click += OnSubmit;
-
-        var btnCancel = Pages.AdminClassic.ClassicPageShell.CreateClassicButton("Hủy", 90, ClassicButtonVariant.Default, AppIcons.Act_Close);
-        btnCancel.DialogResult = DialogResult.Cancel;
-
         buttons.Controls.AddRange([btnOk, btnCancel]);
-        root.Controls.Add(buttons, 0, 9);
-        root.SetColumnSpan(buttons, 2);
+        footerPanel.Controls.Add(buttons);
 
         AcceptButton = btnOk;
         CancelButton = btnCancel;
         Controls.Add(root);
+        Controls.Add(footerPanel);
+        root.BringToFront();
     }
 
     private void TogglePatientMode()
@@ -156,6 +202,50 @@ public sealed class WalkInReceptionDialog : Form
         foreach (Control c in new Control[] { _txtFullName, _dtDob, _cboGender, _txtPhone, _txtNationalId, _txtAddress, _txtAllergies })
         {
             c.Enabled = !existing;
+        }
+    }
+
+    private void ApplyAgePrioritySuggestion()
+    {
+        DateOnly? dob = null;
+        if (_radExisting.Checked && _patients.Count > 0 && _cboPatient.SelectedIndex >= 0 && _cboPatient.SelectedIndex < _patients.Count)
+        {
+            dob = _patients[_cboPatient.SelectedIndex].BirthDate;
+        }
+        else if (_radNew.Checked)
+        {
+            dob = DateOnly.FromDateTime(_dtDob.Value.Date);
+        }
+
+        if (!dob.HasValue)
+        {
+            _lblAgeSuggestion.Visible = false;
+            return;
+        }
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var age = QueuePriorityRules.CalculateAge(dob.Value, today);
+        var suggested = QueuePriorityRules.SuggestByAge(dob.Value, today);
+
+        if (suggested.Level > 0)
+        {
+            _lblAgeSuggestion.Text = age < 6
+                ? $"Gợi ý ưu tiên theo Luật KBCB 2023: Bệnh nhân {age} tuổi (< 6 tuổi) → tự chọn Mức 2 ({suggested.Reason})."
+                : $"Gợi ý ưu tiên theo Luật KBCB 2023: Bệnh nhân {age} tuổi (≥ 75 tuổi) → tự chọn Mức 1 (có thể nâng Mức 2 nếu suy yếu).";
+            _lblAgeSuggestion.Visible = true;
+
+            for (int i = 0; i < QueuePriorityRules.Options.Count; i++)
+            {
+                if (QueuePriorityRules.Options[i].Category == suggested.Category)
+                {
+                    _cboPriority.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            _lblAgeSuggestion.Visible = false;
         }
     }
 
@@ -169,6 +259,9 @@ public sealed class WalkInReceptionDialog : Form
         }
 
         int scheduleId = _schedules[_cboSchedule.SelectedIndex].Id;
+        var selectedOpt = _cboPriority.SelectedIndex >= 0 && _cboPriority.SelectedIndex < QueuePriorityRules.Options.Count
+            ? QueuePriorityRules.Options[_cboPriority.SelectedIndex]
+            : QueuePriorityRules.Options[0];
 
         if (_radExisting.Checked && _patients.Count > 0 && _cboPatient.SelectedIndex >= 0)
         {
@@ -177,7 +270,8 @@ public sealed class WalkInReceptionDialog : Form
                 PatientId = _patients[_cboPatient.SelectedIndex].Id,
                 ScheduleId = scheduleId,
                 Reason = NullIfEmpty(_txtReason.Text),
-                PriorityLevel = _cboPriority.SelectedIndex,
+                PriorityLevel = selectedOpt.Level,
+                PriorityReason = selectedOpt.DefaultReason,
                 IdentityVerified = _chkVerified.Checked
             };
         }
@@ -206,7 +300,8 @@ public sealed class WalkInReceptionDialog : Form
                 Allergies = NullIfEmpty(_txtAllergies.Text),
                 ScheduleId = scheduleId,
                 Reason = NullIfEmpty(_txtReason.Text),
-                PriorityLevel = _cboPriority.SelectedIndex,
+                PriorityLevel = selectedOpt.Level,
+                PriorityReason = selectedOpt.DefaultReason,
                 IdentityVerified = _chkVerified.Checked
             };
         }
@@ -237,7 +332,7 @@ public sealed class WalkInReceptionDialog : Form
         var lbl = new Label { Text = label, AutoSize = true, Font = UiHelper.BodyBoldFont, ForeColor = ThemeColors.DarkBlue, Location = new Point(2, 0) };
         UiHelper.StyleInputControl(input);
         input.Location = new Point(2, 24);
-        input.Width = 540;
+        input.Width = 580;
         input.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         box.Controls.AddRange([lbl, input]);
         UiHelper.AttachInputBorders(box);

@@ -198,6 +198,26 @@ public enum BedStatus
     Maintenance
 }
 
+public enum QueueStage
+{
+    WaitingNewExam = 0,
+    InConsultation = 1,
+    Skipped = 2,
+    WaitingForLabs = 3,
+    ReadyForResultReview = 4
+}
+
+public enum PriorityCategory
+{
+    Normal = 0,
+    Emergency = 1,
+    UnderSixYears = 2,
+    FrailElderly75Plus = 3,
+    HighRiskPregnantOrSevereDisability = 4,
+    StableElderly75Plus = 5,
+    RoutinePregnantOrDisabilityOrMeritorious = 6
+}
+
 public enum ConfigDataType
 {
     Int,

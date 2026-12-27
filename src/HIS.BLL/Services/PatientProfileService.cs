@@ -1,13 +1,19 @@
+using System.Data;
+using System.Text.RegularExpressions;
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
 using HIS.DAL;
 using HIS.Domain;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace HIS.BLL.Services;
 
 public class PatientProfileService(AppDbContext db, TimeProvider clock) : IPatientProfileService
 {
+    private const int DefaultMaxProfilesPerAccount = 5;
+    private static readonly Regex NationalIdRegex = new(@"^[0-9]{9,12}$", RegexOptions.Compiled);
+    private static readonly Regex PatientCodeLikeRegex = new(@"^(UAT-)?BN[0-9A-Za-z-]+$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static string GetRelationshipLabel(PatientRelationship rel) => rel switch
     {
         PatientRelationship.Self => "Chính tôi",
@@ -148,37 +154,151 @@ public class PatientProfileService(AppDbContext db, TimeProvider clock) : IPatie
         if (string.IsNullOrWhiteSpace(request.PhoneNumber))
             return Result.Failure<int>("InvalidPhone", "Vui lòng nhập số điện thoại người thân.");
 
-        var account = await db.Accounts.FirstOrDefaultAsync(a => a.Id == accountId, ct);
-        if (account == null)
-            return Result.Failure<int>("AccountNotFound", "Không tìm thấy tài khoản.");
+        // Phân biệt rõ mã bệnh nhân và số CCCD/CMND
+        string? normalizedNationalId = null;
+        string? rawNationalId = !string.IsNullOrWhiteSpace(request.NationalId) ? request.NationalId.Trim() : null;
+        string? rawMedicalCode = !string.IsNullOrWhiteSpace(request.MedicalCode) ? request.MedicalCode.Trim() : null;
+
+        if (rawMedicalCode != null && rawNationalId == null)
+        {
+            if (PatientCodeLikeRegex.IsMatch(rawMedicalCode) || rawMedicalCode.Any(char.IsLetter))
+            {
+                return Result.Failure<int>(
+                    "LINK_VERIFICATION_REQUIRED",
+                    "Mã bệnh nhân đã có trên hệ thống cần xác minh quyền liên kết tại quầy tiếp đón, không thể tự tạo hồ sơ mới bằng mã bệnh nhân.");
+            }
+            rawNationalId = rawMedicalCode;
+        }
+        else if (rawMedicalCode != null && (PatientCodeLikeRegex.IsMatch(rawMedicalCode) || rawMedicalCode.Any(char.IsLetter)))
+        {
+            return Result.Failure<int>(
+                "LINK_VERIFICATION_REQUIRED",
+                "Không thể tự liên kết trực tiếp hồ sơ bằng mã bệnh nhân. Vui lòng gửi yêu cầu xác minh quyền liên kết.");
+        }
+
+        if (rawNationalId != null)
+        {
+            if (!NationalIdRegex.IsMatch(rawNationalId))
+            {
+                return Result.Failure<int>(
+                    "INVALID_NATIONAL_ID",
+                    "Số CCCD/CMND phải gồm từ 9 đến 12 chữ số.");
+            }
+            normalizedNationalId = rawNationalId;
+        }
+
+        int maxProfiles = DefaultMaxProfilesPerAccount;
+        var configRow = await db.SystemConfigurations
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.ConfigKey == "BOOKING_MAX_PROFILES_PER_ACCOUNT", ct);
+        if (configRow != null && int.TryParse(configRow.ConfigValue, out var parsedLimit) && parsedLimit >= 1)
+        {
+            maxProfiles = parsedLimit;
+        }
 
         var now = DateTime.SpecifyKind(clock.GetLocalNow().DateTime, DateTimeKind.Unspecified);
+        bool isNpgsql = string.Equals(db.Database.ProviderName, "Npgsql.EntityFrameworkCore.PostgreSQL", StringComparison.Ordinal);
 
-        var relativePatient = new Patient
+        return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            FullName = request.FullName.Trim(),
-            DateOfBirth = request.DateOfBirth,
-            Gender = request.Gender,
-            PhoneNumber = request.PhoneNumber.Trim(),
-            NationalId = string.IsNullOrWhiteSpace(request.MedicalCode) ? null : request.MedicalCode.Trim(),
-            CreatedAt = now
-        };
-        db.Patients.Add(relativePatient);
+            if (isNpgsql)
+                db.ChangeTracker.Clear();
 
-        var rel = request.Relationship == PatientRelationship.Self ? PatientRelationship.Other : request.Relationship;
-        var link = new AccountPatientProfile
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            try
+            {
+                Account? account;
+                if (isNpgsql)
+                {
+                    // Khóa hàng tài khoản để chặn hai phiên đồng thời tranh suất hồ sơ cuối cùng
+                    account = await db.Accounts
+                        .FromSqlInterpolated($"SELECT * FROM accounts WHERE id = {accountId} FOR UPDATE")
+                        .FirstOrDefaultAsync(ct);
+                }
+                else
+                {
+                    account = await db.Accounts.FirstOrDefaultAsync(a => a.Id == accountId, ct);
+                }
+
+                if (account == null)
+                    return Result.Failure<int>("AccountNotFound", "Không tìm thấy tài khoản.");
+
+                if (!account.IsActive)
+                    return Result.Failure<int>("AccountInactive", "Tài khoản đang bị ngừng hoạt động.");
+
+                // Chỉ các liên kết đang hoạt động (Active — gồm chính chủ và người thân) được tính vào định mức
+                int activeCount = await db.AccountPatientProfiles
+                    .CountAsync(l => l.AccountId == accountId && l.Status == LinkStatus.Active, ct);
+
+                if (activeCount >= maxProfiles)
+                {
+                    return Result.Failure<int>(
+                        "PROFILE_LIMIT_EXCEEDED",
+                        $"Tài khoản đã đạt giới hạn tối đa {maxProfiles} hồ sơ đang hoạt động.");
+                }
+
+                if (normalizedNationalId != null)
+                {
+                    bool duplicateNationalId = await db.Patients
+                        .AnyAsync(p => p.NationalId == normalizedNationalId, ct);
+                    if (duplicateNationalId)
+                    {
+                        return Result.Failure<int>(
+                            "DUPLICATE_NATIONAL_ID",
+                            "Số CCCD/CMND đã tồn tại trên hệ thống. Để liên kết hồ sơ sẵn có, vui lòng xác minh quyền liên kết tại quầy tiếp đón.");
+                    }
+                }
+
+                var relativePatient = new Patient
+                {
+                    FullName = request.FullName.Trim(),
+                    DateOfBirth = request.DateOfBirth,
+                    Gender = request.Gender,
+                    PhoneNumber = request.PhoneNumber.Trim(),
+                    NationalId = normalizedNationalId,
+                    CreatedAt = now
+                };
+                db.Patients.Add(relativePatient);
+
+                var rel = request.Relationship == PatientRelationship.Self ? PatientRelationship.Other : request.Relationship;
+                var link = new AccountPatientProfile
+                {
+                    AccountId = account.Id,
+                    Account = account,
+                    Patient = relativePatient,
+                    Relationship = rel,
+                    Status = LinkStatus.Active,
+                    CanViewRecords = rel == PatientRelationship.Child && (DateOnly.FromDateTime(now) < request.DateOfBirth.AddYears(18)),
+                    CreatedBy = account.Id,
+                    CreatedAt = now
+                };
+                db.AccountPatientProfiles.Add(link);
+
+                await db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+                return Result.Success(relativePatient.Id);
+            }
+            catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+            {
+                await transaction.RollbackAsync(ct);
+                return Result.Failure<int>(
+                    "DUPLICATE_NATIONAL_ID",
+                    "Số CCCD/CMND đã tồn tại trên hệ thống. Vui lòng kiểm tra lại hoặc xác minh quyền liên kết tại quầy tiếp đón.");
+            }
+        });
+    }
+
+    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
+    {
+        for (Exception? cur = ex; cur != null; cur = cur.InnerException)
         {
-            Account = account,
-            Patient = relativePatient,
-            Relationship = rel,
-            Status = LinkStatus.Active,
-            CanViewRecords = rel == PatientRelationship.Child && (DateOnly.FromDateTime(now) < request.DateOfBirth.AddYears(18)),
-            CreatedAt = now
-        };
-        db.AccountPatientProfiles.Add(link);
-
-        await db.SaveChangesAsync(ct);
-        return Result.Success(relativePatient.Id);
+            if (cur is PostgresException pg && pg.SqlState == PostgresErrorCodes.UniqueViolation)
+                return true;
+            if (cur.Message.Contains("23505", StringComparison.Ordinal)
+                || cur.Message.Contains("patients_national_id_key", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     public Task<Result<int>> CreateProfileAsync(int accountId, CreateProfileRequest request, CancellationToken ct = default)

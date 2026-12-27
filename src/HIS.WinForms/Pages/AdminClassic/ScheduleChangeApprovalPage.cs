@@ -102,7 +102,7 @@ public sealed class ScheduleChangeApprovalPage : UserControl
             _requests = await _scheduleChangeService.GetRequestsAsync(_actorId);
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (IScheduleChangeService)";
-            _shell.BindWithoutSelection(BindFiltered, ClearDetail);
+            BindFiltered();
         }
         catch (Exception ex)
         {
@@ -128,6 +128,7 @@ public sealed class ScheduleChangeApprovalPage : UserControl
                          (r.Replacement != null && r.Replacement.Contains(kw, StringComparison.OrdinalIgnoreCase))))
             .ToList();
 
+        _shell.Grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _shell.Grid.DataSource = list.Select(r => new
         {
             r.Id,
@@ -136,15 +137,29 @@ public sealed class ScheduleChangeApprovalPage : UserControl
             Ngay = r.Date.ToString("dd/MM/yyyy"),
             Ca = r.Shift,
             Loai = r.Type,
-            TrangThai = r.Status,
+            TrangThai = StatusText(r.Status),
             NguoiThay = r.Replacement ?? "-"
         }).ToList();
         foreach (var (name, header) in new[] { ("Id", "Mã"), ("BacSi", "Bác sĩ"), ("Khoa", "Khoa"), ("Ngay", "Ngày"), ("Ca", "Ca"), ("Loai", "Loại"), ("TrangThai", "Trạng thái"), ("NguoiThay", "Người thay") })
         {
-            if (_shell.Grid.Columns[name] is { } col) col.HeaderText = header;
+            if (_shell.Grid.Columns[name] is { } col)
+            {
+                col.HeaderText = header;
+                col.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
+            }
         }
+        if (list.Count == 0) ClearDetail();
+        else ShowSelectedDetail();
         _shell.RecordCountLabel.Text = $"Tổng số: {list.Count} yêu cầu";
     }
+
+    private static string StatusText(string status) => status.ToUpperInvariant() switch
+    {
+        "PENDING" => "Chờ duyệt",
+        "APPROVED" => "Đã duyệt",
+        "REJECTED" => "Đã từ chối",
+        _ => status
+    };
 
     private void ClearDetail()
     {
@@ -176,7 +191,7 @@ public sealed class ScheduleChangeApprovalPage : UserControl
         _txtDetailDoctor.Text = r.Doctor;
         _txtDetailDepartment.Text = r.Department;
         _txtDetailDateShift.Text = $"{r.Date:dd/MM/yyyy} - Ca: {r.Shift}";
-        _txtDetailTypeStatus.Text = $"{r.Type} | {r.Status}";
+        _txtDetailTypeStatus.Text = $"{r.Type} | {StatusText(r.Status)}";
         _txtDetailReplacement.Text = r.Replacement ?? "(Chưa chỉ định)";
         _txtDetailReason.Text = r.Reason ?? "(Không có)";
     }

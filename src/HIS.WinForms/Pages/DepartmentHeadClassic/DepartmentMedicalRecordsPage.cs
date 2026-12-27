@@ -80,6 +80,18 @@ public sealed class DepartmentMedicalRecordsPage : UserControl
             ("Kết luận:", _txtConclusion)));
 
         _shell.Grid.SelectionChanged += (_, _) => PopulateDetail();
+        DataGridViewHelper.SetColumnSpecs(
+            _shell.Grid,
+            new GridColumnSpec("LoaiHoSo", 75, 90, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("MaHen", 95, 115),
+            new GridColumnSpec("BenhNhan", 145, 160),
+            new GridColumnSpec("Tuoi", 50, 58, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("GioiTinh", 65, 76, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("BacSi", 125, 135),
+            new GridColumnSpec("NgayKham", 110, 135, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("MaICD", 65, 82, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("ChanDoan", 150, 165),
+            new GridColumnSpec("KetLuan", 170, 185));
         Controls.Add(_shell);
     }
 
@@ -151,6 +163,17 @@ public sealed class DepartmentMedicalRecordsPage : UserControl
         }).ToList();
 
         if (_shell.Grid.Columns["RecordId"] != null) _shell.Grid.Columns["RecordId"]!.Visible = false;
+        if (_shell.Grid.Columns["LoaiHoSo"] != null) _shell.Grid.Columns["LoaiHoSo"]!.HeaderText = "Loại hồ sơ";
+        if (_shell.Grid.Columns["MaHen"] != null) _shell.Grid.Columns["MaHen"]!.HeaderText = "Mã phiếu";
+        if (_shell.Grid.Columns["BenhNhan"] != null) _shell.Grid.Columns["BenhNhan"]!.HeaderText = "Bệnh nhân";
+        if (_shell.Grid.Columns["Tuoi"] != null) _shell.Grid.Columns["Tuoi"]!.HeaderText = "Tuổi";
+        if (_shell.Grid.Columns["GioiTinh"] != null) _shell.Grid.Columns["GioiTinh"]!.HeaderText = "Giới tính";
+        if (_shell.Grid.Columns["BacSi"] != null) _shell.Grid.Columns["BacSi"]!.HeaderText = "Bác sĩ";
+        if (_shell.Grid.Columns["NgayKham"] != null) _shell.Grid.Columns["NgayKham"]!.HeaderText = "Ngày khám";
+        if (_shell.Grid.Columns["MaICD"] != null) _shell.Grid.Columns["MaICD"]!.HeaderText = "Mã ICD";
+        if (_shell.Grid.Columns["ChanDoan"] != null) _shell.Grid.Columns["ChanDoan"]!.HeaderText = "Chẩn đoán";
+        if (_shell.Grid.Columns["KetLuan"] != null) _shell.Grid.Columns["KetLuan"]!.HeaderText = "Kết luận";
+        DataGridViewHelper.ApplySmartColumnSizing(_shell.Grid);
         _shell.RecordCountLabel.Text = $"Tổng số: {filtered.Count} bệnh án";
     }
 

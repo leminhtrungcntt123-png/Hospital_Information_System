@@ -537,7 +537,7 @@ public sealed class InpatientCashierPage : UserControl
         try
         {
             _suppressSelection = true;
-            var allDeposits = (await _inpatientService.GetInpatientDepositListAsync(_txtT1Search.Text)).ToList();
+            var allDeposits = (await _inpatientService.GetInpatientDepositListAsync(_cashierAccountId, _txtT1Search.Text)).ToList();
             _depositList = (_cboT1StatusFilter?.SelectedIndex ?? 0) switch
             {
                 1 => allDeposits.Where(d => d.TotalDeposited <= 0).ToList(),
@@ -612,7 +612,7 @@ public sealed class InpatientCashierPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            var history = await _inpatientService.GetInpatientDepositHistoryAsync(admId);
+            var history = await _inpatientService.GetInpatientDepositHistoryAsync(_cashierAccountId, admId);
             if (_selectedDeposit?.AdmissionId != admId) return;
             _gridDepositHistory.DataSource = history.Select(h => new
             {
@@ -707,7 +707,7 @@ public sealed class InpatientCashierPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            _settlementList = (await _inpatientService.GetDischargeSettlementsAsync(_txtT2Search.Text, _chkIncludeSettled.Checked)).ToList();
+            _settlementList = (await _inpatientService.GetDischargeSettlementsAsync(_cashierAccountId, _txtT2Search.Text, _chkIncludeSettled.Checked)).ToList();
             _gridSettlements.DataSource = _settlementList.Select(s => new
             {
                 s.AdmissionId,

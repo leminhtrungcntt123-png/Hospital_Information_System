@@ -1,11 +1,14 @@
 using System.Drawing;
 using System.Windows.Forms;
+using HIS.BLL.Common;
 using HIS.BLL.DTOs;
 using HIS.BLL.Interfaces;
 using HIS.BLL.Services;
 using HIS.Domain;
 using HIS.WinForms.Dialogs;
+using HIS.WinForms.Forms;
 using HIS.WinForms.Pages.AdminClassic;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HIS.WinForms.Pages.DoctorClassic;
 
@@ -20,19 +23,27 @@ public sealed class DoctorConsultationPage : UserControl
     private readonly IDepartmentService? _departmentCatalog;
     private readonly IQueueService? _queueService;
     private readonly IInpatientService? _inpatientService;
+    private readonly IServiceScopeFactory? _scopeFactory;
     private readonly int _actorId;
     private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private DoctorPageHelper.DoctorContext? _ctx;
     private IReadOnlyList<QueuePatientDto> _queue = Array.Empty<QueuePatientDto>();
+    private QueueDisplayForm? _queueDisplayForm;
 
     private Button _btnRefresh = null!;
     private Button _btnCallNext = null!;
+    private Button _btnRecall = null!;
+    private Button _btnSkip = null!;
+    private Button _btnReinsert = null!;
+    private Button _btnResultReview = null!;
     private Button _btnStart = null!;
     private Button _btnRecord = null!;
+    private Button _btnQueueDisplay = null!;
     private Button _btnEmergencyAdmit = null!;
     private DateTimePicker _dtpDate = null!;
     private ComboBox _cboShift = null!;
+    private ComboBox _cboStageFilter = null!;
     private TextBox _txtSearch = null!;
     private DataGridView _dgvQueue = null!;
     private Label _lblDoctorHeader = null!;
@@ -50,7 +61,8 @@ public sealed class DoctorConsultationPage : UserControl
         int actorId,
         IDepartmentService? departmentCatalog = null,
         IQueueService? queueService = null,
-        IInpatientService? inpatientService = null)
+        IInpatientService? inpatientService = null,
+        IServiceScopeFactory? scopeFactory = null)
     {
         _doctorService = doctorService;
         _deptService = deptService;
@@ -59,6 +71,7 @@ public sealed class DoctorConsultationPage : UserControl
         _departmentCatalog = departmentCatalog;
         _queueService = queueService;
         _inpatientService = inpatientService;
+        _scopeFactory = scopeFactory;
         BuildLayout();
         Load += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
     }
@@ -108,16 +121,28 @@ public sealed class DoctorConsultationPage : UserControl
             }
         };
 
-        _btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 110, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
+        _btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 100, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
         _btnRefresh.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
 
-        _btnCallNext = ClassicPageShell.CreateClassicButton("Gọi số tiếp theo", 155, ClassicButtonVariant.Primary, AppIcons.Side_Appointments);
+        _btnCallNext = ClassicPageShell.CreateClassicButton("Gọi số tiếp theo", 145, ClassicButtonVariant.Primary, AppIcons.Side_Appointments);
         _btnCallNext.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, CallNextPatientAsync, _lblStatus);
 
-        _btnStart = ClassicPageShell.CreateClassicButton("Bắt đầu khám", 140, ClassicButtonVariant.Success, AppIcons.Act_Approve);
+        _btnRecall = ClassicPageShell.CreateClassicButton("Gọi lại", 92, ClassicButtonVariant.Default, AppIcons.Act_Refresh);
+        _btnRecall.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, RecallCurrentPatientAsync, _lblStatus);
+
+        _btnSkip = ClassicPageShell.CreateClassicButton("Qua lượt (Skip)", 135, ClassicButtonVariant.Warning, AppIcons.Status_Warning);
+        _btnSkip.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, SkipSelectedPatientAsync, _lblStatus);
+
+        _btnReinsert = ClassicPageShell.CreateClassicButton("Chèn lại gọi nhỡ", 145, ClassicButtonVariant.Success, AppIcons.Act_Add);
+        _btnReinsert.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, ReinsertSelectedPatientAsync, _lblStatus);
+
+        _btnResultReview = ClassicPageShell.CreateClassicButton("Đọc KQ CLS", 118, ClassicButtonVariant.Primary, AppIcons.Act_Approve);
+        _btnResultReview.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, MarkResultReviewSelectedAsync, _lblStatus);
+
+        _btnStart = ClassicPageShell.CreateClassicButton("Bắt đầu khám", 128, ClassicButtonVariant.Success, AppIcons.Act_Approve);
         _btnStart.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, StartSelectedConsultationAsync, _lblStatus);
 
-        _btnRecord = ClassicPageShell.CreateClassicButton("Lập bệnh án & Kê đơn", 185, ClassicButtonVariant.Primary, AppIcons.Act_Add);
+        _btnRecord = ClassicPageShell.CreateClassicButton("Lập bệnh án", 125, ClassicButtonVariant.Primary, AppIcons.Act_Add);
         _btnRecord.Click += async (_, _) => await OpenCreateRecordDialogAsync();
 
         var btnPatientHistory = ClassicPageShell.CreateClassicButton("Lịch sử khám & nội trú", 190, ClassicButtonVariant.Default, AppIcons.Act_View);
@@ -126,6 +151,9 @@ public sealed class DoctorConsultationPage : UserControl
 
         var btnAdmitOrder = ClassicPageShell.CreateClassicButton("Chỉ định nhập viện →", 175, ClassicButtonVariant.Warning, AppIcons.Act_Approve);
         btnAdmitOrder.Click += async (_, _) => await OpenAdmissionOrderDialogAsync();
+
+        _btnQueueDisplay = ClassicPageShell.CreateClassicButton("Màn hình hàng đợi", 155, ClassicButtonVariant.Primary, AppIcons.Side_Appointments);
+        _btnQueueDisplay.Click += (_, _) => OpenQueueDisplay();
 
         _btnEmergencyAdmit = ClassicPageShell.CreateClassicButton("Tiếp nhận Cấp cứu", 165, ClassicButtonVariant.Danger, AppIcons.Act_Approve);
         _btnEmergencyAdmit.Click += async (_, _) => await OpenEmergencyAdmitDialogAsync();
@@ -142,10 +170,15 @@ public sealed class DoctorConsultationPage : UserControl
 
         toolbar.Controls.Add(_btnRefresh);
         toolbar.Controls.Add(_btnCallNext);
+        toolbar.Controls.Add(_btnRecall);
+        toolbar.Controls.Add(_btnSkip);
+        toolbar.Controls.Add(_btnReinsert);
+        toolbar.Controls.Add(_btnResultReview);
         toolbar.Controls.Add(_btnStart);
         toolbar.Controls.Add(_btnRecord);
         toolbar.Controls.Add(btnPatientHistory);
         toolbar.Controls.Add(btnAdmitOrder);
+        toolbar.Controls.Add(_btnQueueDisplay);
         toolbar.Controls.Add(_btnEmergencyAdmit);
 
         var toolbarSection = new Panel
@@ -265,6 +298,19 @@ public sealed class DoctorConsultationPage : UserControl
         _cboShift.SelectedIndex = DateTime.Now.Hour < 12 ? 0 : 1;
         _cboShift.SelectedIndexChanged += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadQueueOnlyAsync, _lblStatus);
 
+        _cboStageFilter = new ComboBox { Width = 175, DropDownStyle = ComboBoxStyle.DropDownList, Font = UiHelper.BodyFont, Margin = new Padding(0, 2, 8, 2) };
+        UiHelper.StyleInputControl(_cboStageFilter);
+        _cboStageFilter.Items.AddRange(new object[]
+        {
+            "Tất cả chờ",
+            "Sẵn sàng khám",
+            "Chờ đọc KQ CLS",
+            "Gọi nhỡ (Skip)",
+            "Đang khám"
+        });
+        _cboStageFilter.SelectedIndex = 0;
+        _cboStageFilter.SelectedIndexChanged += (_, _) => BindQueue();
+
         _txtSearch = new TextBox { Width = 200, Margin = new Padding(0, 2, 8, 2), Font = UiHelper.BodyFont, PlaceholderText = "Tìm mã hẹn, tên BN, số TT..." };
         _txtSearch.TextChanged += (_, _) => BindQueue();
         UiHelper.StyleInputControl(_txtSearch);
@@ -289,6 +335,8 @@ public sealed class DoctorConsultationPage : UserControl
         filterBar.Controls.Add(_dtpDate);
         filterBar.Controls.Add(ClassicPageShell.CreateFilterLabel("Ca khám:"));
         filterBar.Controls.Add(_cboShift);
+        filterBar.Controls.Add(ClassicPageShell.CreateFilterLabel("Nhóm chờ:"));
+        filterBar.Controls.Add(_cboStageFilter);
         filterBar.Controls.Add(ClassicPageShell.CreateFilterLabel("Tìm kiếm:"));
         filterBar.Controls.Add(_txtSearch);
         UiHelper.AttachInputBorders(filterBar);
@@ -421,12 +469,14 @@ public sealed class DoctorConsultationPage : UserControl
     {
         _dgvQueue.Columns.Clear();
         _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "AppointmentId", HeaderText = "ID", Visible = false });
-        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "QueueNumber", HeaderText = "Số TT", Width = 90 });
-        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "AppointmentCode", HeaderText = "Mã lịch hẹn", Width = 140 });
+        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "ExpectedOrder", HeaderText = "#Gọi", Width = 62 });
+        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "QueueNumber", HeaderText = "Số TT", Width = 78 });
+        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "AppointmentCode", HeaderText = "Mã lịch hẹn", Width = 135 });
         _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "PatientName", HeaderText = "Bệnh nhân", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
-        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "Status", HeaderText = "Trạng thái", Width = 130 });
-        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "Priority", HeaderText = "Ưu tiên", Width = 100 });
-        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "CheckedInAt", HeaderText = "Giờ check-in", Width = 150 });
+        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "Tier", HeaderText = "Kênh / Tầng điều phối", Width = 175 });
+        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "Priority", HeaderText = "Ưu tiên", Width = 145 });
+        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "WaitingMinutes", HeaderText = "Chờ (phút)", Width = 92 });
+        _dgvQueue.Columns.Add(new DataGridViewTextBoxColumn { Name = "Status", HeaderText = "Trạng thái", Width = 145 });
     }
 
     private ExamShift SelectedShift => _cboShift.SelectedIndex == 0 ? ExamShift.Morning : ExamShift.Afternoon;
@@ -475,14 +525,31 @@ public sealed class DoctorConsultationPage : UserControl
     private void BindQueue()
     {
         string kw = _txtSearch.Text.Trim();
-        var filtered = string.IsNullOrEmpty(kw)
-            ? _queue
-            : _queue.Where(q =>
+        IEnumerable<QueuePatientDto> filteredEnum = _queue;
+
+        filteredEnum = _cboStageFilter.SelectedIndex switch
+        {
+            1 => filteredEnum.Where(q => q.StatusId == (int)AppointmentStatusId.ReadyForDoctor && q.QueueStage != QueueStage.Skipped),
+            2 => filteredEnum.Where(q => q.StatusId == (int)AppointmentStatusId.InProgress && (q.QueueStage == QueueStage.ReadyForResultReview || q.QueueStage == QueueStage.WaitingForLabs)),
+            3 => filteredEnum.Where(q => q.QueueStage == QueueStage.Skipped && !q.IsReinserted),
+            4 => filteredEnum.Where(q => q.StatusId == (int)AppointmentStatusId.InProgress && q.QueueStage == QueueStage.InConsultation),
+            _ => filteredEnum
+        };
+
+        if (!string.IsNullOrEmpty(kw))
+        {
+            filteredEnum = filteredEnum.Where(q =>
                 q.AppointmentCode.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
                 q.PatientName.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
-                (q.QueueNumber?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+                (q.QueueNumber?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false));
+        }
 
-        _lblWaitingVal.Text = _queue.Count.ToString();
+        var filtered = filteredEnum.ToList();
+
+        _lblWaitingVal.Text = _queue.Count(q =>
+            (q.StatusId == (int)AppointmentStatusId.ReadyForDoctor && q.QueueStage != QueueStage.Skipped)
+            || (q.StatusId == (int)AppointmentStatusId.CheckedIn && q.PriorityLevel >= 3)
+            || (q.StatusId == (int)AppointmentStatusId.InProgress && q.QueueStage == QueueStage.ReadyForResultReview)).ToString();
         _lblPriorityVal.Text = _queue.Count(q => q.PriorityLevel > 0).ToString();
 
         ConfigureQueueColumns();
@@ -490,14 +557,25 @@ public sealed class DoctorConsultationPage : UserControl
 
         foreach (var item in filtered)
         {
+            string orderText = item.ExpectedOrder > 0 ? $"#{item.ExpectedOrder}" : "—";
+            string channelTag = item.Channel == BookingChannel.Web
+                ? (item.IsLateArrival ? "A→B" : "A")
+                : "B";
+            string tierText = string.IsNullOrWhiteSpace(item.TierLabel)
+                ? $"Nhánh {channelTag}"
+                : $"[{channelTag}] {item.TierLabel}";
+            string waitText = item.WaitingMinutes > 0 ? $"{item.WaitingMinutes} phút" : "0 phút";
+
             int idx = _dgvQueue.Rows.Add(
                 item.AppointmentId,
+                orderText,
                 item.QueueNumber ?? "-",
                 item.AppointmentCode,
                 item.PatientName,
-                FormatStatus(item.StatusId),
-                item.PriorityLevel >= 3 ? "CẤP CỨU (3)" : item.PriorityLevel > 0 ? $"Ưu tiên ({item.PriorityLevel})" : "Thường",
-                item.CheckedInAt?.ToString("HH:mm dd/MM/yyyy") ?? "-");
+                tierText,
+                item.PriorityLevel >= 3 ? "CẤP CỨU (3)" : QueuePriorityRules.FormatPriorityLabel(item.PriorityLevel, item.PriorityReason),
+                waitText,
+                FormatStatus(item.StatusId, item.QueueStage, item.IsReinserted));
 
             var row = _dgvQueue.Rows[idx];
             row.DefaultCellStyle.BackColor = item.PriorityLevel >= 3
@@ -508,10 +586,15 @@ public sealed class DoctorConsultationPage : UserControl
 
             var statusCell = row.Cells["Status"];
             var priorityCell = row.Cells["Priority"];
-            statusCell.Style.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
+            var waitCell = row.Cells["WaitingMinutes"];
+            statusCell.Style.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
 
-            if (item.StatusId == (int)AppointmentStatusId.InProgress)
+            if (item.StatusId == (int)AppointmentStatusId.InProgress && item.QueueStage == QueueStage.InConsultation)
                 statusCell.Style.ForeColor = ThemeColors.Success;
+            else if (item.QueueStage == QueueStage.ReadyForResultReview)
+                statusCell.Style.ForeColor = ThemeColors.ChartPurple;
+            else if (item.QueueStage == QueueStage.Skipped)
+                statusCell.Style.ForeColor = ThemeColors.Warning;
             else if (item.StatusId == (int)AppointmentStatusId.ReadyForDoctor)
                 statusCell.Style.ForeColor = ThemeColors.PrimaryBlue;
             else
@@ -522,10 +605,26 @@ public sealed class DoctorConsultationPage : UserControl
                 priorityCell.Style.ForeColor = ThemeColors.Danger;
                 priorityCell.Style.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
             }
-            else if (item.PriorityLevel > 0)
+            else if (item.PriorityLevel == 2)
+            {
+                priorityCell.Style.ForeColor = ThemeColors.Danger;
+                priorityCell.Style.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+            }
+            else if (item.PriorityLevel == 1)
             {
                 priorityCell.Style.ForeColor = ThemeColors.Warning;
-                priorityCell.Style.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
+                priorityCell.Style.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+            }
+
+            if (item.IsAgingTriggered)
+            {
+                waitCell.Style.ForeColor = ThemeColors.Danger;
+                waitCell.Style.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+            }
+            else if (item.IsAgingWarning)
+            {
+                waitCell.Style.ForeColor = ThemeColors.Warning;
+                waitCell.Style.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
             }
         }
 
@@ -537,24 +636,51 @@ public sealed class DoctorConsultationPage : UserControl
     {
         var selected = GetSelectedQueuePatient();
         bool hasDoctor = _doctorService != null && _ctx != null;
-        bool hasReady = _queue.Any(q => q.StatusId == (int)AppointmentStatusId.ReadyForDoctor
-            || (q.StatusId == (int)AppointmentStatusId.CheckedIn && q.PriorityLevel >= 3));
+        bool hasCallable = _queue.Any(q =>
+            (q.StatusId == (int)AppointmentStatusId.ReadyForDoctor && (q.QueueStage != QueueStage.Skipped || q.IsReinserted))
+            || (q.StatusId == (int)AppointmentStatusId.CheckedIn && q.PriorityLevel >= 3)
+            || (q.StatusId == (int)AppointmentStatusId.InProgress && q.QueueStage == QueueStage.ReadyForResultReview));
+        bool hasCurrentInRoom = _queue.Any(q => q.StatusId == (int)AppointmentStatusId.InProgress && q.QueueStage == QueueStage.InConsultation);
 
         _btnRefresh.Enabled = _doctorService != null;
-        _btnCallNext.Enabled = _queueService != null && hasDoctor && hasReady;
-        _btnStart.Enabled = hasDoctor && selected != null && (selected.StatusId == (int)AppointmentStatusId.ReadyForDoctor
-            || (selected.StatusId == (int)AppointmentStatusId.CheckedIn && selected.PriorityLevel >= 3));
+        _btnCallNext.Enabled = _queueService != null && hasDoctor && hasCallable;
+        _btnRecall.Enabled = _queueService != null && hasDoctor && hasCurrentInRoom;
+        _btnSkip.Enabled = _queueService != null && hasDoctor && selected != null &&
+            ((selected.StatusId == (int)AppointmentStatusId.ReadyForDoctor && selected.QueueStage != QueueStage.Skipped)
+             || (selected.StatusId == (int)AppointmentStatusId.InProgress && selected.QueueStage == QueueStage.InConsultation));
+        _btnReinsert.Enabled = _queueService != null && hasDoctor && selected != null &&
+            selected.QueueStage == QueueStage.Skipped && !selected.IsReinserted;
+        _btnResultReview.Enabled = _queueService != null && hasDoctor && selected != null &&
+            selected.StatusId == (int)AppointmentStatusId.InProgress && selected.QueueStage == QueueStage.WaitingForLabs;
+        _btnStart.Enabled = hasDoctor && selected != null &&
+            ((selected.StatusId == (int)AppointmentStatusId.ReadyForDoctor && selected.QueueStage != QueueStage.Skipped)
+             || (selected.StatusId == (int)AppointmentStatusId.CheckedIn && selected.PriorityLevel >= 3));
         _btnRecord.Enabled = hasDoctor && selected != null && selected.StatusId == (int)AppointmentStatusId.InProgress;
+        _btnQueueDisplay.Enabled = _scopeFactory != null;
         _btnEmergencyAdmit.Enabled = hasDoctor;
     }
 
-    private static string FormatStatus(int statusId) => statusId switch
+    private static string FormatStatus(int statusId, QueueStage stage = QueueStage.WaitingNewExam, bool isReinserted = false)
     {
-        (int)AppointmentStatusId.CheckedIn => "Chờ sinh hiệu",
-        (int)AppointmentStatusId.ReadyForDoctor => "Sẵn sàng khám",
-        (int)AppointmentStatusId.InProgress => "Đang khám",
-        _ => "-"
-    };
+        if (statusId == (int)AppointmentStatusId.Skipped) return "Gọi nhỡ (Skip)";
+        if (statusId == (int)AppointmentStatusId.CheckedIn) return "Chờ sinh hiệu";
+        if (statusId == (int)AppointmentStatusId.ReadyForDoctor)
+        {
+            if (stage == QueueStage.Skipped) return "Gọi nhỡ (Skip)";
+            if (isReinserted) return "Chờ gọi (Chèn lại)";
+            return "Sẵn sàng khám";
+        }
+        if (statusId == (int)AppointmentStatusId.InProgress)
+        {
+            return stage switch
+            {
+                QueueStage.WaitingForLabs => "Đang chờ CLS",
+                QueueStage.ReadyForResultReview => "Chờ đọc KQ CLS",
+                _ => "Đang khám"
+            };
+        }
+        return "-";
+    }
 
     private void SelectAppointmentRow(int appointmentId)
     {
@@ -569,6 +695,10 @@ public sealed class DoctorConsultationPage : UserControl
         }
     }
 
+    private int ResolveCurrentRoomId() =>
+        GetSelectedQueuePatient()?.RoomId is > 0 and var selRoom ? selRoom
+        : _queue.Select(q => q.RoomId).FirstOrDefault(r => r > 0);
+
     private async Task CallNextPatientAsync()
     {
         if (_queueService == null)
@@ -577,17 +707,19 @@ public sealed class DoctorConsultationPage : UserControl
             return;
         }
 
-        // Truyền roomId = 0 để QueueService gọi theo bác sĩ đăng nhập (không giới hạn 1 phòng cố định).
-        var res = await _queueService.CallNextPatientAsync(0, _actorId);
-        if (res.IsSuccess)
+        int roomId = ResolveCurrentRoomId();
+        var res = await _queueService.CallNextPatientDetailAsync(roomId, _actorId);
+        if (res.IsSuccess && res.Value != null)
         {
+            var called = res.Value;
             await LoadQueueOnlyAsync();
-            var called = _queue.FirstOrDefault(q => q.StatusId == (int)AppointmentStatusId.InProgress);
-            if (called != null) SelectAppointmentRow(called.AppointmentId);
-            string msg = called != null
-                ? $"Đã gọi số {called.QueueNumber ?? res.Value.ToString()} — {called.PatientName} ({called.AppointmentCode}) vào phòng khám."
-                : $"Đã gọi số thứ tự {res.Value} vào phòng khám.";
-            _lblStatus.Text = msg;
+            // Bổ sung #2: chọn đúng dòng vừa gọi theo AppointmentId trả về từ CallNextPatientDetailAsync
+            SelectAppointmentRow(called.AppointmentId);
+
+            string tierText = QueueDispatchPolicy.GetTierLabel(called.DispatchTier);
+            string roomPart = string.IsNullOrWhiteSpace(called.RoomNumber) ? "" : $" vào phòng {called.RoomNumber}";
+            string msg = $"Đã gọi số {called.QueueNumber} — {called.PatientFullName} ({called.AppointmentCode}){roomPart}.\nTầng điều phối: {tierText}.";
+            _lblStatus.Text = $"Đã gọi {called.QueueNumber} — {called.PatientFullName} ({tierText}).";
             MessageBox.Show(this, msg, "Gọi số thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         else
@@ -596,6 +728,117 @@ public sealed class DoctorConsultationPage : UserControl
             _lblStatus.Text = $"Không thể gọi số: {err}";
             MessageBox.Show(this, err, "Không thể gọi số", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
+    }
+
+    private async Task RecallCurrentPatientAsync()
+    {
+        if (_queueService == null) return;
+        int roomId = ResolveCurrentRoomId();
+        var res = await _queueService.RecallCurrentPatientAsync(roomId, _actorId);
+        if (res.IsSuccess && res.Value != null)
+        {
+            var called = res.Value;
+            SelectAppointmentRow(called.AppointmentId);
+            string msg = $"Đã gọi lại số {called.QueueNumber} — {called.PatientFullName} (lần {called.RecallCount}). Màn hình phòng chờ sẽ phát tín hiệu nhắc.";
+            _lblStatus.Text = msg;
+            MessageBox.Show(this, msg, "Gọi lại thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        else
+        {
+            MessageBox.Show(this, res.Error.Message, "Không thể gọi lại", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
+
+    private async Task SkipSelectedPatientAsync()
+    {
+        if (_queueService == null) return;
+        var selected = GetSelectedQueuePatient();
+        if (selected == null)
+        {
+            MessageBox.Show(this, "Vui lòng chọn bệnh nhân cần chuyển sang danh sách Gọi nhỡ (Skip).", "Chưa chọn bệnh nhân",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            this,
+            $"Chuyển số {selected.QueueNumber ?? selected.AppointmentCode} ({selected.PatientName}) sang danh sách Gọi nhỡ (Skip)?\nKhi bệnh nhân quay lại, bấm 'Chèn lại gọi nhỡ' để xếp vào luồng B sau 2 lượt.",
+            "Xác nhận qua lượt (Skip)",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+        if (confirm != DialogResult.Yes) return;
+
+        var res = await _queueService.SkipPatientAsync(selected.AppointmentId, _actorId);
+        if (res.IsSuccess)
+        {
+            _lblStatus.Text = $"Đã chuyển {selected.QueueNumber} ({selected.PatientName}) sang danh sách Gọi nhỡ.";
+            await LoadQueueOnlyAsync();
+        }
+        else
+        {
+            MessageBox.Show(this, res.Error.Message, "Không thể qua lượt", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private async Task ReinsertSelectedPatientAsync()
+    {
+        if (_queueService == null) return;
+        var selected = GetSelectedQueuePatient();
+        if (selected == null) return;
+
+        var res = await _queueService.ReinsertSkippedPatientAsync(selected.AppointmentId, _actorId);
+        if (res.IsSuccess)
+        {
+            _lblStatus.Text = $"Đã chèn lại {selected.QueueNumber} ({selected.PatientName}) vào luồng B (sau 2 lượt gọi).";
+            await LoadQueueOnlyAsync();
+            SelectAppointmentRow(selected.AppointmentId);
+        }
+        else
+        {
+            MessageBox.Show(this, res.Error.Message, "Không thể chèn lại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private async Task MarkResultReviewSelectedAsync()
+    {
+        if (_queueService == null) return;
+        var selected = GetSelectedQueuePatient();
+        if (selected == null) return;
+
+        var res = await _queueService.MarkReadyForResultReviewAsync(selected.AppointmentId, _actorId);
+        if (res.IsSuccess)
+        {
+            _lblStatus.Text = $"Đã đưa {selected.QueueNumber} ({selected.PatientName}) vào hàng chờ đọc kết quả CLS (Tầng 3a).";
+            await LoadQueueOnlyAsync();
+            SelectAppointmentRow(selected.AppointmentId);
+        }
+        else
+        {
+            MessageBox.Show(this, res.Error.Message, "Không thể đưa vào đọc KQ CLS", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void OpenQueueDisplay()
+    {
+        if (_scopeFactory == null)
+        {
+            MessageBox.Show(this, "Chưa cấu hình IServiceScopeFactory để mở màn hình hàng đợi.", "Thông báo",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (_queueDisplayForm != null && !_queueDisplayForm.IsDisposed)
+        {
+            _queueDisplayForm.BringToFront();
+            _queueDisplayForm.Focus();
+            return;
+        }
+
+        int? roomId = ResolveCurrentRoomId() is > 0 and var r ? r : null;
+        int? deptId = _ctx?.DepartmentId > 0 ? _ctx.DepartmentId : null;
+        _queueDisplayForm = new QueueDisplayForm(_scopeFactory, deptId, roomId);
+        _queueDisplayForm.FormClosed += (_, _) => _queueDisplayForm = null;
+        _queueDisplayForm.Show();
     }
 
     private QueuePatientDto? GetSelectedQueuePatient()

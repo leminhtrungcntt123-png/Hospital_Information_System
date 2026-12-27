@@ -184,7 +184,14 @@ public sealed class WeeklyScheduleBoardPage : UserControl
                 })
                 .ToList();
 
+            _shell.Grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
             _shell.Grid.DataSource = rows;
+            foreach (var (key, title) in new[] { ("TruongKhoa", "Trưởng khoa"), ("CongBo", "Công bố"),
+                         ("BacSiDaXep", "BS đăng ký / tổng"), ("CaDaDuyet", "Ca đã duyệt"),
+                         ("CaThieuNguoi", "Ca thiếu người"), ("ChoDuyet", "Chờ duyệt") })
+                if (_shell.Grid.Columns[key] is { } col) col.HeaderText = title;
+            foreach (DataGridViewColumn column in _shell.Grid.Columns)
+                column.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
             _shell.RecordCountLabel.Text = $"Tổng số: {rows.Count} khoa (Tuần {weekStart:dd/MM} - {weekEnd:dd/MM})";
             _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (GetSchedulingBoardAsync) — Nhấp đúp 1 khoa để xem Lưới TKB tuần";
         }

@@ -64,16 +64,21 @@ public class FamilyProfilesController(IPatientProfileService profileService) : C
     [HttpPost]
     [Authorize(Policy = "PatientOnly")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> AddRelative([FromBody] AddRelativeProfileRequest request, CancellationToken ct)
+    public async Task<IActionResult> AddRelative([FromBody] AddRelativeProfileRequest? request, CancellationToken ct)
     {
         if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var accountId) || accountId <= 0)
         {
             return Unauthorized(new { message = "Vui lòng đăng nhập lại." });
         }
 
+        if (request == null)
+        {
+            return BadRequest(new { message = "Dữ liệu hồ sơ người thân không hợp lệ." });
+        }
+
         var result = await profileService.AddRelativeProfileAsync(accountId, request, ct);
         return result.IsSuccess
             ? Ok(new { success = true, patientId = result.Value, message = "Đã thêm thông tin người thân thành công." })
-            : BadRequest(new { message = result.Error.Message });
+            : BadRequest(new { code = result.Error.Code, message = result.Error.Message });
     }
 }

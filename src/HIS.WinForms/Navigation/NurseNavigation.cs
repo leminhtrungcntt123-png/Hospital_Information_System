@@ -1,8 +1,10 @@
 using HIS.BLL.Interfaces;
+using HIS.BLL.Options;
 using HIS.BLL.Services;
 using HIS.WinForms.Pages;
 using HIS.WinForms.Pages.NurseClassic;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace HIS.WinForms.Navigation;
 
@@ -45,14 +47,14 @@ public static class NurseNavigation
             new("nurse-work", "Công việc hôm nay", new AdminNavItem[]
             {
                 new("nurse-dashboard", "Bàn làm việc", sp => new NurseDashboardPage(Svc<INurseDashboardService>(sp), actorId), AppIcons.Side_Dashboard),
-                new("nurse-reception", "Tiếp đón & Gọi số", sp => new NurseReceptionPage(Svc<IReceptionService>(sp), actorId), AppIcons.Side_Appointments),
+                new("nurse-reception", "Tiếp đón & Gọi số", sp => new NurseReceptionPage(Svc<IReceptionService>(sp), actorId, Svc<IServiceScopeFactory>(sp)), AppIcons.Side_Appointments),
                 new("nurse-vitals", "Đo sinh hiệu ngoại trú", sp => new NurseVitalSignsPage(Svc<IVitalSignsService>(sp), actorId), AppIcons.Kpi_Patients)
             }, AppIcons.Nav_Overview),
             new("nurse-inpatient-grp", "Điều trị Nội trú", new AdminNavItem[]
             {
                 new("nurse-inpatient-admit", "Tiếp nhận & Xếp giường", sp => new InpatientAdmissionPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp), actorId), AppIcons.Side_Appointments),
                 new("nurse-inpatient-treatment", "Hồ sơ điều trị & Sinh hiệu NT", sp => new InpatientTreatmentPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp), actorId), AppIcons.Side_AuditLog),
-                new("nurse-bed-map", "Sơ đồ giường bệnh", sp => new InpatientBedMapPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp)), AppIcons.Side_Rooms)
+                new("nurse-bed-map", "Sơ đồ giường bệnh", sp => new InpatientBedMapPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp), null, actorId), AppIcons.Side_Rooms)
             }, AppIcons.Nav_Schedule),
             new("nurse-records", "Hồ sơ người khám", new AdminNavItem[]
             {

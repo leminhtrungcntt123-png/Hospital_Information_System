@@ -37,6 +37,7 @@ public sealed class NurseVitalSignsPage : UserControl
     private TextBox _txtSpo2 = null!;
     private TextBox _txtHeight = null!;
     private Button _btnSave = null!;
+    private Button _btnInlineSave = null!;
 
     private IReadOnlyList<VitalSignsQueueItemDto> _items = Array.Empty<VitalSignsQueueItemDto>();
     private VitalSignsQueueItemDto? _selected;
@@ -77,7 +78,13 @@ public sealed class NurseVitalSignsPage : UserControl
 
         _btnSave = ClassicPageShell.CreateClassicButton("Lưu sinh hiệu", 135, ClassicButtonVariant.Success, AppIcons.Act_Save);
         _btnSave.Enabled = false;
-        _btnSave.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, SaveVitalsAsync, _lblStatus);
+        _btnSave.Click += async (_, _) =>
+        {
+            var target = _selected;
+            if (target == null || _dbGate.CurrentCount == 0) return;
+            await NursePageHelper.RunExclusiveAsync(this, _dbGate,
+                () => ReferenceEquals(target, _selected) ? SaveVitalsAsync() : Task.CompletedTask, _lblStatus);
+        };
 
         toolbar.Controls.Add(btnRefresh);
         toolbar.Controls.Add(_btnSave);
@@ -127,7 +134,7 @@ public sealed class NurseVitalSignsPage : UserControl
             new GridColumnSpec("Phong", 70, 55),
             new GridColumnSpec("TrangThai", 145, 115),
             new GridColumnSpec("SinhHieu", 80, 68));
-        _dgvQueue.SelectionChanged += (_, _) =>
+        _dgvQueue.CurrentCellChanged += (_, _) =>
         {
             if (!_suppressSelectionChanged) OnGridSelectionChanged();
         };
@@ -155,7 +162,7 @@ public sealed class NurseVitalSignsPage : UserControl
         var container = new Panel
         {
             Dock = DockStyle.Fill,
-            AutoScroll = false,
+            AutoScroll = true,
             Padding = new Padding(10, 8, 10, 8),
             BackColor = ThemeColors.PanelBackground
         };
@@ -171,17 +178,17 @@ public sealed class NurseVitalSignsPage : UserControl
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
 
-        var (editorToolbar, editorToolbarSection) = NursePageHelper.CreateCompactToolbar(layout);
+        var (editorToolbar, editorToolbarSection) = NursePageHelper.CreateCompactToolbar();
         editorToolbarSection.Margin = new Padding(2, 0, 2, 6);
-        var btnInlineSave = ClassicPageShell.CreateClassicButton("Lưu & Chuyển bác sĩ", 175, ClassicButtonVariant.Success, AppIcons.Act_Save);
-        btnInlineSave.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, SaveVitalsAsync, _lblStatus);
+        _btnInlineSave = ClassicPageShell.CreateClassicButton("Lưu & Chuyển bác sĩ", 175, ClassicButtonVariant.Success, AppIcons.Act_Save);
+        _btnInlineSave.Enabled = false;
+        _btnInlineSave.Click += (_, _) => _btnSave.PerformClick();
         var btnClearInputs = ClassicPageShell.CreateClassicButton("Xóa trắng", 105, ClassicButtonVariant.Default, AppIcons.Act_Close);
         btnClearInputs.Click += (_, _) => ClearNumericInputs();
-        editorToolbar.Controls.Add(btnInlineSave);
+        editorToolbar.Controls.Add(_btnInlineSave);
         editorToolbar.Controls.Add(btnClearInputs);
 
-        layout.Controls.Add(editorToolbarSection, 0, 0);
-        layout.SetColumnSpan(editorToolbarSection, 2);
+        editorToolbarSection.Dock = DockStyle.Top;
 
         var infoBox = NursePageHelper.CreateAutoInfoBanner(out _lblPatientTitle, out _lblPatientMeta, out _lblRecordedInfo);
         infoBox.Margin = new Padding(0, 0, 0, 6);
@@ -227,7 +234,24 @@ public sealed class NurseVitalSignsPage : UserControl
 
         UiHelper.AttachInputBorders(layout);
         container.Controls.Add(layout);
-        return container;
+        var host = new Panel { Dock = DockStyle.Fill, BackColor = ThemeColors.PanelBackground };
+        host.Controls.Add(container);
+        host.Controls.Add(editorToolbarSection);
+        var fields = layout.Controls.OfType<TableLayoutPanel>().Where(c => layout.GetRow(c) is >= 2 and <= 5).ToArray();
+        container.ClientSizeChanged += (_, _) =>
+        {
+            int columns = container.ClientSize.Width < TextRenderer.MeasureText("HA tâm trương (mmHg) *", UiHelper.BodyBoldFont).Width * 2 + 72 ? 1 : 2;
+            if (layout.GetColumnSpan(infoBox) == columns) return;
+            layout.SuspendLayout();
+            layout.ColumnStyles[1].Width = columns == 1 ? 0 : 50;
+            layout.SetColumnSpan(infoBox, columns);
+            for (int i = 0; i < fields.Length; i++)
+                layout.SetCellPosition(fields[i], new TableLayoutPanelCellPosition(i % columns, 2 + i / columns));
+            layout.SetRow(_lblBmiValue, 2 + fields.Length / columns);
+            layout.SetColumnSpan(_lblBmiValue, columns);
+            layout.ResumeLayout(true);
+        };
+        return host;
     }
 
     private static TextBox CreateVitalInput()
@@ -341,6 +365,8 @@ public sealed class NurseVitalSignsPage : UserControl
 
             if (selectAppointmentId.HasValue)
             {
+                _dgvQueue.ClearSelection();
+                _dgvQueue.CurrentCell = null;
                 foreach (DataGridViewRow r in _dgvQueue.Rows)
                 {
                     if (r.Cells["AppointmentId"].Value is int id && id == selectAppointmentId.Value)
@@ -404,13 +430,13 @@ public sealed class NurseVitalSignsPage : UserControl
         }
 
         UpdateBmiPreview();
-        _btnSave.Enabled = true;
+        _btnSave.Enabled = _btnInlineSave.Enabled = true;
     }
 
     private void ClearForm()
     {
         _selected = null;
-        _btnSave.Enabled = false;
+        _btnSave.Enabled = _btnInlineSave.Enabled = false;
         _lblPatientTitle.Text = "Chưa chọn bệnh nhân";
         _lblPatientMeta.Text = "Chọn một lượt khám ở bảng bên trái để nhập sinh hiệu.";
         _lblRecordedInfo.Text = string.Empty;
@@ -447,7 +473,10 @@ public sealed class NurseVitalSignsPage : UserControl
 
     private async Task SaveVitalsAsync()
     {
-        if (_vitalSignsService == null || _selected == null) return;
+        var selected = _selected;
+        if (_vitalSignsService == null || selected == null ||
+            !NursePageHelper.TryGetSelectedRowId(_dgvQueue, "AppointmentId", out int id) ||
+            id != selected.AppointmentId) return;
 
         if (!TryParseInt(_txtPulse.Text, out var pulse)
             || !TryParseInt(_txtSysBp.Text, out var sys)
@@ -465,7 +494,7 @@ public sealed class NurseVitalSignsPage : UserControl
 
         var req = new RecordVitalSignsRequest
         {
-            AppointmentId = _selected.AppointmentId,
+            AppointmentId = selected.AppointmentId,
             Pulse = pulse,
             SystolicBp = sys,
             DiastolicBp = dia,
@@ -484,18 +513,30 @@ public sealed class NurseVitalSignsPage : UserControl
             return;
         }
 
-        var res = await _vitalSignsService.RecordOrUpdateAsync(_staffAccountId, req);
-        if (IsDisposed || Disposing) return;
-
-        if (!res.IsSuccess)
+        _btnSave.Enabled = _btnInlineSave.Enabled = _dgvQueue.Enabled = _txtSearch.Enabled = false;
+        try
         {
-            MessageBox.Show(this, res.Error.Message, "Không thể lưu sinh hiệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            _lblStatus.Text = res.Error.Message;
-            return;
-        }
+            var res = await _vitalSignsService.RecordOrUpdateAsync(_staffAccountId, req);
+            if (IsDisposed || Disposing) return;
 
-        _lblStatus.Text = $"Đã lưu sinh hiệu cho {_selected.PatientName}.";
-        await LoadQueueAsync(_selected.AppointmentId);
+            if (!res.IsSuccess)
+            {
+                MessageBox.Show(this, res.Error.Message, "Không thể lưu sinh hiệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _lblStatus.Text = res.Error.Message;
+                return;
+            }
+
+            _lblStatus.Text = $"Đã lưu sinh hiệu cho {selected.PatientName}.";
+            await LoadQueueAsync(selected.AppointmentId);
+        }
+        finally
+        {
+            if (!IsDisposed)
+            {
+                _dgvQueue.Enabled = _txtSearch.Enabled = true;
+                _btnSave.Enabled = _btnInlineSave.Enabled = _selected != null;
+            }
+        }
     }
 
     private static bool TryParseInt(string text, out int? value)

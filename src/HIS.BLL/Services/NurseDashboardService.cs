@@ -154,12 +154,12 @@ public sealed class NurseDashboardService(
                 p.Gender == Gender.Male ? "Nam" : (p.Gender == Gender.Female ? "Nữ" : "Khác"),
                 p.PhoneNumber,
                 p.NationalId,
-                p.Appointments.Count(a => a.DepartmentId == nurse.DepartmentId),
-                p.Appointments.Where(a => a.DepartmentId == nurse.DepartmentId)
+                p.Appointments.Count(a => a.DepartmentId == nurse.DepartmentId && !a.AppointmentCode.StartsWith("DEP-")),
+                p.Appointments.Where(a => a.DepartmentId == nurse.DepartmentId && !a.AppointmentCode.StartsWith("DEP-"))
                     .OrderByDescending(a => a.CreatedAt)
                     .Select(a => (DateTime?)a.CreatedAt)
                     .FirstOrDefault(),
-                p.Appointments.Where(a => a.DepartmentId == nurse.DepartmentId)
+                p.Appointments.Where(a => a.DepartmentId == nurse.DepartmentId && !a.AppointmentCode.StartsWith("DEP-"))
                     .OrderByDescending(a => a.CreatedAt)
                     .Select(a => (int?)a.StatusId)
                     .FirstOrDefault()

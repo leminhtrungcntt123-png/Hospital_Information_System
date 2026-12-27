@@ -82,7 +82,8 @@ public record UpsertDoctorScheduleRequest(
     TimeOnly EndTime,
     int SlotDurationMinutes,
     DoctorScheduleStatus Status = DoctorScheduleStatus.Approved,
-    string? DoctorNote = null
+    string? DoctorNote = null,
+    int ActorAccountId = 0
 );
 
 public record DepartmentDutyShiftDto(
