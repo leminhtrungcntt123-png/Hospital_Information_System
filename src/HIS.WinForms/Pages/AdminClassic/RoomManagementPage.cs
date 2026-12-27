@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
@@ -5,7 +6,7 @@ using LegacyDepartmentService = HIS.BLL.Services.IDepartmentService;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
-public class RoomManagementPage : UserControl
+public class RoomManagementPage : OperationPage
 {
     private readonly IHospitalCatalogService? _catalog;
     private readonly LegacyDepartmentService? _deptService;
@@ -35,14 +36,18 @@ public class RoomManagementPage : UserControl
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 105, ClassicButtonVariant.Default, AppIcons.Act_Refresh);
         var btnExport = ClassicPageShell.CreateClassicButton("Xuất Excel", 130, ClassicButtonVariant.Success, AppIcons.Act_Export);
 
-        btnAdd.Click += async (_, _) => await UpsertRoomAsync(null);
+        btnAdd.Click += async (_, _) => await RunPageAsync(() => UpsertRoomAsync(null), _shell.ConnectionStatusLabel);
         btnEdit.Click += async (_, _) =>
         {
-            if (_shell.Grid.CurrentRow?.DataBoundItem is AdminRoomRow r) await UpsertRoomAsync(r);
+            if (_shell.Grid.CurrentRow?.DataBoundItem is AdminRoomRow r) await RunPageAsync(() => UpsertRoomAsync(r), _shell.ConnectionStatusLabel);
             else MessageBox.Show("Vui lòng chọn phòng cần sửa.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
-        btnDel.Click += async (_, _) => await DeleteSelectedAsync();
-        btnRefresh.Click += async (_, _) => { ClearEditor(); await LoadDataAsync(); };
+        btnDel.Click += async (_, _) => await RunPageAsync(DeleteSelectedAsync, _shell.ConnectionStatusLabel);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(() =>
+        {
+            ClearEditor();
+            return LoadDataAsync();
+        }, _shell.ConnectionStatusLabel);
         btnExport.Click += (_, _) => UiHelper.ExportGridToCsv(_shell.Grid, "phong-kham", this);
         _shell.ToolbarPanel.Controls.AddRange(new Control[] { btnAdd, btnEdit, btnDel, btnRefresh, btnExport });
 
@@ -67,7 +72,7 @@ public class RoomManagementPage : UserControl
         _cmbDept = new ComboBox { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(4), Font = UiHelper.BodyFont };
         _cmbDept.SelectedIndexChanged += async (_, _) =>
         {
-            if (!_suppressFilter) await LoadRoomsOnlyAsync();
+            if (!_suppressFilter) await SelectLatestAsync(_cmbDept, LoadRoomsOnlyAsync, _shell.ConnectionStatusLabel);
         };
         _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Từ khóa:"));
         _shell.FilterPanel.Controls.Add(_txtSearch);
@@ -75,7 +80,7 @@ public class RoomManagementPage : UserControl
         _shell.FilterPanel.Controls.Add(_cmbDept);
 
         Controls.Add(_shell);
-        Load += async (_, _) => await LoadDataAsync();
+        Load += async (_, _) => await RunPageAsync(LoadDataAsync, _shell.ConnectionStatusLabel);
     }
 
     private async Task LoadDataAsync()
@@ -86,7 +91,7 @@ public class RoomManagementPage : UserControl
         {
             if (_deptService != null)
             {
-                _depts = (await _deptService.GetDepartmentsAsync()).ToList();
+                _depts = (await CurrentAsync(Service(_deptService).GetDepartmentsAsync(cancellationToken: ReadToken))).ToList();
                 if (IsDisposed || Disposing) return;
                 var items = new List<DepartmentListItemDto> { new(0, "-- Tất cả khoa --", "") };
                 items.AddRange(_depts);
@@ -101,7 +106,7 @@ public class RoomManagementPage : UserControl
             }
             await LoadRoomsOnlyCoreAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _suppressFilter = false;
             if (IsDisposed || Disposing) return;
@@ -138,11 +143,11 @@ public class RoomManagementPage : UserControl
         try
         {
             int? deptId = _cmbDept.SelectedValue is int id && id > 0 ? id : null;
-            _rows = await _catalog.GetRoomsAsync(deptId);
+            _rows = await CurrentAsync(Service(_catalog).GetRoomsAsync(deptId, ct: ReadToken));
             if (IsDisposed || Disposing) return;
             _shell.BindWithoutSelection(ApplyFilter, ClearEditor);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi tải phòng: {ex.Message}";
@@ -208,23 +213,23 @@ public class RoomManagementPage : UserControl
             var req = new CreateRoomRequest { DepartmentId = deptId, RoomName = name, RoomNumber = num };
             if (existing == null)
             {
-                await _catalog.CreateRoomAsync(req);
+                await CurrentAsync(Service(_catalog).CreateRoomAsync(req));
                 ClearEditor();
             }
             else
             {
-                await _catalog.UpdateRoomAsync(existing.Id, req);
+                await CurrentAsync(Service(_catalog).UpdateRoomAsync(existing.Id, req));
             }
             await LoadRoomsOnlyAsync();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested) { MessageBox.Show(this, ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task DeleteSelectedAsync()
     {
         if (_catalog == null || _shell.Grid.CurrentRow?.DataBoundItem is not AdminRoomRow r) return;
         if (MessageBox.Show($"Xóa phòng '{r.RoomName}'?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        try { await _catalog.DeleteRoomAsync(r.Id); await LoadRoomsOnlyAsync(); }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        try { await CurrentAsync(Service(_catalog).DeleteRoomAsync(r.Id)); await LoadRoomsOnlyAsync(); }
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested) { MessageBox.Show(ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 }

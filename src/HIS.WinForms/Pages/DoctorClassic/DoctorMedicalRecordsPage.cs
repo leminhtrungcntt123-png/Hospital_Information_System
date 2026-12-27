@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
@@ -10,14 +11,13 @@ namespace HIS.WinForms.Pages.DoctorClassic;
 /// <summary>
 /// Trang theo dõi hồ sơ bệnh án và hoàn tất chẩn đoán/kê đơn sau kết quả cận lâm sàng.
 /// </summary>
-public sealed class DoctorMedicalRecordsPage : UserControl
+public sealed class DoctorMedicalRecordsPage : OperationPage
 {
     private readonly IDoctorService? _doctorService;
     private readonly IDepartmentHeadService? _deptService;
     private readonly IHospitalCatalogService? _catalogService;
     private readonly IDepartmentService? _departmentCatalog;
     private readonly int _actorId;
-    private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private DoctorPageHelper.DoctorContext? _ctx;
     private IReadOnlyList<DepartmentMedicalRecordDto> _all = Array.Empty<DepartmentMedicalRecordDto>();
@@ -41,22 +41,22 @@ public sealed class DoctorMedicalRecordsPage : UserControl
         _actorId = actorId;
         _departmentCatalog = departmentCatalog;
         BuildLayout();
-        Load += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
+        Load += async (_, _) => await RunPageAsync(LoadDataAsync, _lblStatus);
     }
 
     private void BuildLayout()
     {
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 105, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
-        btnRefresh.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadDataAsync, _lblStatus);
 
         var btnView = ClassicPageShell.CreateClassicButton("Xem chi tiết", 125, ClassicButtonVariant.Default, AppIcons.Act_View);
         btnView.Click += (_, _) => ShowSelectedDetail();
 
         var btnComplete = ClassicPageShell.CreateClassicButton("Hoàn tất sau CLS", 155, ClassicButtonVariant.Success, AppIcons.Act_Approve);
-        btnComplete.Click += async (_, _) => await OpenCompleteAfterLabsDialogAsync();
+        btnComplete.Click += async (_, _) => await RunPageAsync(OpenCompleteAfterLabsDialogAsync, _lblStatus);
 
         var btnSurgery = ClassicPageShell.CreateClassicButton("Phẫu thuật & Hồi phục", 175, ClassicButtonVariant.Primary, AppIcons.Act_Edit);
-        btnSurgery.Click += async (_, _) => await OpenSurgeryRecoveryDialogAsync();
+        btnSurgery.Click += async (_, _) => await RunPageAsync(OpenSurgeryRecoveryDialogAsync, _lblStatus);
 
         _chkMineOnly = new CheckBox
         {
@@ -100,14 +100,15 @@ public sealed class DoctorMedicalRecordsPage : UserControl
         }
 
         _lblStatus.Text = "Đang tải danh sách bệnh án...";
-        _ctx = await DoctorPageHelper.ResolveDoctorContextAsync(_doctorService, _deptService, _actorId, _departmentCatalog);
+        _ctx = await CurrentAsync(DoctorPageHelper.ResolveDoctorContextAsync(
+            Service(_doctorService), Service(_deptService), _actorId, Service(_departmentCatalog), ReadToken));
         if (_ctx == null || _ctx.DepartmentId <= 0)
         {
             _lblStatus.Text = "Không xác định được khoa của bác sĩ.";
             return;
         }
 
-        _all = await _deptService.GetMedicalRecordsAsync(_ctx.DepartmentId, _actorId);
+        _all = await CurrentAsync(Service(_deptService).GetMedicalRecordsAsync(_ctx.DepartmentId, _actorId, ct: ReadToken));
         BindGrid();
         _lblStatus.Text = $"Đã tải {_all.Count} hồ sơ bệnh án thuộc khoa {_ctx.DepartmentName}.";
     }
@@ -231,11 +232,11 @@ public sealed class DoctorMedicalRecordsPage : UserControl
             return;
         }
 
-        using var dlg = new SurgeryRecoveryDialog(_doctorService, _actorId, _ctx.DoctorId, rec);
+        using var dlg = new SurgeryRecoveryDialog(Service(_doctorService), _actorId, _ctx.DoctorId, rec);
         dlg.ShowDialog(this);
         if (dlg.HasChanges)
         {
-            await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
+            await LoadDataAsync();
         }
     }
 
@@ -252,10 +253,7 @@ public sealed class DoctorMedicalRecordsPage : UserControl
         IReadOnlyList<AdminMedicationRow> medications = Array.Empty<AdminMedicationRow>();
         if (_catalogService != null)
         {
-            await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
-            {
-                medications = (await _catalogService.GetMedicationsAsync()).Where(m => m.IsActive).ToList();
-            }, _lblStatus);
+            medications = (await CurrentAsync(Service(_catalogService).GetMedicationsAsync(ct: ReadToken))).Where(m => m.IsActive).ToList();
         }
 
         var wa = Screen.FromControl(this).WorkingArea;
@@ -629,18 +627,15 @@ public sealed class DoctorMedicalRecordsPage : UserControl
             PrescriptionItems = rxItems
         };
 
-        await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
+        var res = await CurrentAsync(Service(_doctorService).CompleteRecordAfterLabsAsync(req));
+        if (res.IsSuccess)
         {
-            var res = await _doctorService.CompleteRecordAfterLabsAsync(req);
-            if (res.IsSuccess)
-            {
-                _lblStatus.Text = $"Đã hoàn tất bệnh án #{rec.RecordId}.";
-                await LoadDataAsync();
-            }
-            else
-            {
-                _lblStatus.Text = $"Không thể hoàn tất: {res.Error}";
-            }
-        }, _lblStatus);
+            _lblStatus.Text = $"Đã hoàn tất bệnh án #{rec.RecordId}.";
+            await LoadDataAsync();
+        }
+        else
+        {
+            _lblStatus.Text = $"Không thể hoàn tất: {res.Error}";
+        }
     }
 }

@@ -1,9 +1,10 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.Services;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
-public sealed class RevenueReportPage : UserControl
+public sealed class RevenueReportPage : OperationPage
 {
     private readonly IAdminReportService? _reportService;
     private readonly int _actorId;
@@ -21,7 +22,7 @@ public sealed class RevenueReportPage : UserControl
         _actorId = actorId;
 
         BuildLayout();
-        Load += async (_, _) => await LoadReportAsync();
+        Load += async (_, _) => await RunPageAsync(LoadReportAsync, _shell.ConnectionStatusLabel);
     }
 
     private void BuildLayout()
@@ -33,8 +34,8 @@ public sealed class RevenueReportPage : UserControl
 
         var btnView = ClassicPageShell.CreateClassicButton("Xem báo cáo", 130, ClassicButtonVariant.Primary, AppIcons.Act_Search);
         var btnExport = ClassicPageShell.CreateClassicButton("Xuất báo cáo", 130, ClassicButtonVariant.Primary, AppIcons.Act_Export);
-        btnView.Click += async (_, _) => await LoadReportAsync();
-        btnExport.Click += async (_, _) => await ExportAsync();
+        btnView.Click += async (_, _) => await RunPageAsync(LoadReportAsync, _shell.ConnectionStatusLabel);
+        btnExport.Click += async (_, _) => await RunPageAsync(ExportAsync, _shell.ConnectionStatusLabel);
         _shell.ToolbarPanel.Controls.AddRange(new Control[] { btnView, btnExport });
 
         _dtpFrom = new DateTimePicker { Format = DateTimePickerFormat.Short, Width = 145, Margin = new Padding(4), Value = DateTime.Today.AddDays(-14) };
@@ -99,7 +100,7 @@ public sealed class RevenueReportPage : UserControl
         _isLoading = true;
         try
         {
-            var report = await _reportService.GetRevenueAsync(_actorId, from, to);
+            var report = await CurrentAsync(Service(_reportService).GetRevenueAsync(_actorId, from, to, ct: ReadToken));
             if (IsDisposed || Disposing) return;
             var days = report?.Days ?? [];
 
@@ -122,7 +123,7 @@ public sealed class RevenueReportPage : UserControl
             _shell.RecordCountLabel.Text = $"Tổng số: {days.Count} ngày";
             _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (GetRevenueAsync)";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi: {ex.Message}";
@@ -153,14 +154,15 @@ public sealed class RevenueReportPage : UserControl
 
         try
         {
-            var bytes = await _reportService.ExportRevenueAsync(
+            var bytes = await CurrentAsync(Service(_reportService).ExportRevenueAsync(
                 _actorId,
                 DateOnly.FromDateTime(_dtpFrom.Value.Date),
-                DateOnly.FromDateTime(_dtpTo.Value.Date));
+                DateOnly.FromDateTime(_dtpTo.Value.Date), ct: ReadToken));
             await File.WriteAllBytesAsync(sfd.FileName, bytes);
+            ReadToken.ThrowIfCancellationRequested();
             MessageBox.Show(this, "Xuất báo cáo thành công.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             MessageBox.Show(this, ex.Message, "Lỗi xuất báo cáo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }

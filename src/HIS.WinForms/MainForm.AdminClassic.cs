@@ -25,7 +25,6 @@ public partial class MainForm
 
     private readonly List<Button> _adminSidebarButtons = new();
     private AdminNavItem? _activeAdminItem;
-    private IServiceScope? _currentPageScope;
 
     private void EnsureAdminClassicShell()
     {
@@ -81,7 +80,7 @@ public partial class MainForm
         _adminGroups = DepartmentNavigationBuilder.BuildGroups(_session, _serviceProvider);
 
         RenderTopNavButtons();
-        _ = RefreshDatabaseStatusAsync();
+        _ = _shellLifetime.RunAsync(RefreshDatabaseStatusAsync);
     }
 
     private void BuildAdminTopNav()
@@ -225,7 +224,7 @@ public partial class MainForm
             var controls = new List<Control> { btnHome };
 
             var btnSecurity = MakeTopBtn("Đổi mật khẩu", AppIcons.Top_Security);
-            btnSecurity.Click += async (_, _) => await ShowChangeOwnPasswordDialogAsync();
+            btnSecurity.Click += async (_, _) => await _shellLifetime.RunAsync(ShowChangeOwnPasswordDialogAsync);
             controls.Add(btnSecurity);
 
             var btnLogout = MakeTopBtn("Đăng xuất", AppIcons.Top_Logout);
@@ -235,7 +234,6 @@ public partial class MainForm
             btnLogout.Click += (_, _) =>
             {
                 LogoutRequested = true;
-                _session?.SignOut();
                 Close();
             };
             controls.Add(btnLogout);
@@ -409,15 +407,8 @@ public partial class MainForm
                 clockTimer.Stop();
 
                 // Xóa ngay hồ sơ/màn hình đang mở trước khi báo phiên hết hiệu lực
-                if (_currentPage != null)
-                {
-                    contentHostPanel.Controls.Remove(_currentPage);
-                    _currentPage.Dispose();
-                    _currentPage = null;
-                }
+                RetireCurrentPage();
                 contentHostPanel.Controls.Clear();
-                _currentPageScope?.Dispose();
-                _currentPageScope = null;
 
                 _session.SignOut();
                 MessageBox.Show(
@@ -465,27 +456,7 @@ public partial class MainForm
         RevealActiveItem();
         Text = $"Hệ thống quản lý phòng khám - {item.Title}";
 
-        var nextScope = _serviceProvider?.CreateScope();
-        var page = item.CreatePage(nextScope?.ServiceProvider ?? _serviceProvider);
-        ShowPage(page);
-
-        var prevScope = _currentPageScope;
-        _currentPageScope = nextScope;
-        if (prevScope != null)
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(3000);
-                    prevScope.Dispose();
-                }
-                catch
-                {
-                    // Ignore if already disposed or an in-flight read finished late.
-                }
-            });
-        }
+        ShowPage(item.CreatePage);
         return true;
     }
 
@@ -521,7 +492,8 @@ public partial class MainForm
     private async Task ShowChangeOwnPasswordDialogAsync()
     {
         if (!await EnsureDesktopSessionStillValidAsync()) return;
-        var staffService = _serviceProvider?.GetService<HIS.BLL.Services.IStaffService>();
+        using var scope = _serviceProvider?.CreateScope();
+        var staffService = scope?.ServiceProvider.GetService<HIS.BLL.Services.IStaffService>();
         if (staffService == null || _session?.User == null)
         {
             MessageBox.Show(this, "Không xác định được tài khoản đang đăng nhập.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
