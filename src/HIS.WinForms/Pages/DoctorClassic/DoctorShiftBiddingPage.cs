@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
@@ -9,13 +10,12 @@ namespace HIS.WinForms.Pages.DoctorClassic;
 /// <summary>
 /// Trang xem lưới nhu cầu phòng khám và đăng ký/hủy đấu thầu ca trực của bác sĩ.
 /// </summary>
-public sealed class DoctorShiftBiddingPage : UserControl
+public sealed class DoctorShiftBiddingPage : OperationPage
 {
     private readonly IDoctorService? _doctorService;
     private readonly IDepartmentHeadService? _deptService;
     private readonly IDepartmentService? _departmentCatalog;
     private readonly int _actorId;
-    private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private DoctorPageHelper.DoctorContext? _ctx;
     private IReadOnlyList<SchedulingPeriodDto> _periods = Array.Empty<SchedulingPeriodDto>();
@@ -38,22 +38,22 @@ public sealed class DoctorShiftBiddingPage : UserControl
         _actorId = actorId;
         _departmentCatalog = departmentCatalog;
         BuildLayout();
-        Load += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadPeriodsAsync, _lblStatus);
+        Load += async (_, _) => await RunPageAsync(LoadPeriodsAsync, _lblStatus);
     }
 
     private void BuildLayout()
     {
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 105, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
-        btnRefresh.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadPeriodsAsync, _lblStatus);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadPeriodsAsync, _lblStatus);
 
         var btnBid = ClassicPageShell.CreateClassicButton("Đăng ký ca", 120, ClassicButtonVariant.Success, AppIcons.Act_Add);
-        btnBid.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, RegisterSelectedBidAsync, _lblStatus);
+        btnBid.Click += async (_, _) => await RunPageAsync(RegisterSelectedBidAsync, _lblStatus);
 
         var btnCancelBid = ClassicPageShell.CreateClassicButton("Hủy đăng ký", 125, ClassicButtonVariant.Danger, AppIcons.Act_Reject);
-        btnCancelBid.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, CancelSelectedBidAsync, _lblStatus);
+        btnCancelBid.Click += async (_, _) => await RunPageAsync(CancelSelectedBidAsync, _lblStatus);
 
         _cboPeriod = new ComboBox { Width = 420, DropDownStyle = ComboBoxStyle.DropDownList, Font = UiHelper.BodyFont };
-        _cboPeriod.SelectedIndexChanged += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDemandGridAsync, _lblStatus);
+        _cboPeriod.SelectionChangeCommitted += async (_, _) => await RunPageAsync(LoadDemandGridAsync, _lblStatus);
 
         _txtNote = new TextBox { Width = 220, Font = UiHelper.BodyFont, PlaceholderText = "Ghi chú đăng ký ca (tùy chọn)..." };
         UiHelper.StyleInputControl(_txtNote);
@@ -84,14 +84,15 @@ public sealed class DoctorShiftBiddingPage : UserControl
             return;
         }
 
-        _ctx = await DoctorPageHelper.ResolveDoctorContextAsync(_doctorService, _deptService, _actorId, _departmentCatalog);
+        _ctx = await CurrentAsync(DoctorPageHelper.ResolveDoctorContextAsync(
+            Service(_doctorService), Service(_deptService), _actorId, Service(_departmentCatalog), ReadToken));
         if (_ctx == null || _ctx.DepartmentId <= 0)
         {
             _lblStatus.Text = "Không xác định được khoa của bác sĩ.";
             return;
         }
 
-        _periods = await _deptService.GetSchedulingPeriodsAsync(_ctx.DepartmentId);
+        _periods = await CurrentAsync(Service(_deptService).GetSchedulingPeriodsAsync(_ctx.DepartmentId, ct: ReadToken));
         _cboPeriod.Items.Clear();
         foreach (var p in _periods)
         {
@@ -102,6 +103,7 @@ public sealed class DoctorShiftBiddingPage : UserControl
         {
             int openIdx = _periods.ToList().FindIndex(p => p.IsOpenForBidding);
             _cboPeriod.SelectedIndex = openIdx >= 0 ? openIdx : 0;
+            await LoadDemandGridAsync();
         }
         else
         {
@@ -117,7 +119,7 @@ public sealed class DoctorShiftBiddingPage : UserControl
             return;
 
         var period = _periods[_cboPeriod.SelectedIndex];
-        _gridData = await _deptService.GetDepartmentDemandGridAsync(_ctx.DepartmentId, period.Id);
+        _gridData = await CurrentAsync(Service(_deptService).GetDepartmentDemandGridAsync(_ctx.DepartmentId, period.Id, ct: ReadToken));
 
         ConfigureColumns();
         _dgv.Rows.Clear();
@@ -177,12 +179,12 @@ public sealed class DoctorShiftBiddingPage : UserControl
         }
 
         var period = _periods[_cboPeriod.SelectedIndex];
-        var res = await _deptService.RegisterShiftBidAsync(new RegisterShiftBidRequest(
+        var res = await CurrentAsync(Service(_deptService).RegisterShiftBidAsync(new RegisterShiftBidRequest(
             _ctx.DoctorId,
             period.Id,
             cell.WorkDate,
             cell.Shift,
-            string.IsNullOrWhiteSpace(_txtNote.Text) ? null : _txtNote.Text.Trim()));
+            string.IsNullOrWhiteSpace(_txtNote.Text) ? null : _txtNote.Text.Trim())));
 
         if (res.IsSuccess)
         {
@@ -212,7 +214,7 @@ public sealed class DoctorShiftBiddingPage : UserControl
             return;
         }
 
-        var res = await _deptService.CancelShiftBidAsync(_ctx.DoctorId, myBid.ScheduleId);
+        var res = await CurrentAsync(Service(_deptService).CancelShiftBidAsync(_ctx.DoctorId, myBid.ScheduleId));
         if (res.IsSuccess)
         {
             _lblStatus.Text = $"Đã hủy đăng ký {DepartmentHeadPageHelper.FormatShift(cell.Shift)} ngày {cell.WorkDate:dd/MM/yyyy}.";

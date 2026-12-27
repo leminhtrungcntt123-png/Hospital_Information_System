@@ -4,12 +4,16 @@ using System.Threading.RateLimiting;
 using HIS.BLL;
 using HIS.DAL;
 using HIS.DAL.Seed;
+using HIS.Web.Common;
 using HIS.Web.Data;
+using HIS.Web.Services;
 using HIS.Web.Workers;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Options;
 
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
@@ -19,9 +23,25 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHisDataAccess(builder.Configuration);
 builder.Services.AddHisBusiness(builder.Configuration);
 builder.Services.AddMemoryCache();
+builder.Services.AddDataProtection();
+builder.Services.Configure<ChatbotOptions>(builder.Configuration.GetSection(ChatbotOptions.SectionName));
+builder.Services.AddSingleton<IChatJwtService, ChatJwtService>();
+builder.Services.AddSingleton<IChatSessionService, ChatSessionService>();
+builder.Services.AddScoped<ITriageRuleProvider, TriageRuleProvider>();
+builder.Services.AddHttpClient("HospitalChatbot", (sp, client) =>
+{
+    var chatbot = sp.GetRequiredService<IOptions<ChatbotOptions>>().Value;
+    client.BaseAddress = new Uri(chatbot.BaseUrl, UriKind.Absolute);
+    client.Timeout = TimeSpan.FromSeconds(Math.Clamp(chatbot.TimeoutSeconds, 1, 120));
+})
+.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    UseCookies = false,
+    AllowAutoRedirect = false
+});
 builder.Services.ConfigureOptions<HIS.Web.Common.AccountStatusCookieOptions>();
 
-// Cookie Authentication
+// Cookie Authentication (default scheme) + HospitalChatBearer for chatbot read APIs
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
@@ -34,12 +54,46 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
             : CookieSecurePolicy.Always;
         options.SlidingExpiration = true;
         options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
-    });
+        options.Events.OnRedirectToLogin = context =>
+        {
+            if (context.Request.Path.StartsWithSegments("/api"))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return Task.CompletedTask;
+            }
+            context.Response.Redirect(context.RedirectUri);
+            return Task.CompletedTask;
+        };
+        options.Events.OnRedirectToAccessDenied = context =>
+        {
+            if (context.Request.Path.StartsWithSegments("/api"))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return Task.CompletedTask;
+            }
+            context.Response.Redirect(context.RedirectUri);
+            return Task.CompletedTask;
+        };
+    })
+    .AddScheme<AuthenticationSchemeOptions, HospitalChatBearerHandler>(
+        HospitalChatBearerDefaults.AuthenticationScheme, _ => { });
 
 // Authorization Policies (Cổng Bệnh nhân)
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("PatientOnly", policy => policy.RequireClaim(ClaimTypes.Role, "PATIENT"));
+    options.AddPolicy(HospitalChatBearerDefaults.ReadPolicyName, policy =>
+    {
+        policy.AddAuthenticationSchemes(HospitalChatBearerDefaults.AuthenticationScheme);
+        policy.RequireAuthenticatedUser();
+        policy.RequireClaim("role", "PATIENT");
+        policy.RequireAssertion(context =>
+        {
+            var scopes = context.User.FindAll("scope")
+                .SelectMany(c => c.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+            return scopes.Contains(HospitalChatBearerDefaults.RequiredScope, StringComparer.Ordinal);
+        });
+    });
 });
 
 // MVC & Antiforgery

@@ -1,0 +1,53 @@
+@inject HIS.Web.Services.IChatSessionService ChatSessionService
+@if (User.Identity?.IsAuthenticated == true && User.IsInRole("PATIENT"))
+{
+    <div id="his-chatbot-root"
+         class="his-chatbot-root"
+         data-chat-url="/api/chat"
+         data-session-url="/api/chat/session"
+         data-session-token="@ChatSessionService.IssueProtectedToken(User)"
+         data-login-stamp="@ChatSessionService.GetLoginStamp(User)">
+        <button type="button"
+                id="his-chatbot-toggle"
+                class="his-chatbot-toggle"
+                aria-expanded="false"
+                aria-controls="his-chatbot-panel">
+            <span>Trợ lý MediCare</span>
+        </button>
+
+        <section id="his-chatbot-panel"
+                 class="his-chatbot-panel"
+                 aria-label="Trợ lý hỗ trợ bệnh nhân"
+                 hidden>
+            <header class="his-chatbot-header">
+                <div>
+                    <strong>Trợ lý MediCare</strong>
+                    <small>Hỗ trợ tra cứu lịch &amp; gợi ý đặt khám</small>
+                </div>
+                <div class="his-chatbot-header-actions">
+                    <button type="button" id="his-chatbot-new" class="his-chatbot-new" title="Bắt đầu cuộc trò chuyện mới">Hội thoại mới</button>
+                    <button type="button" id="his-chatbot-close" class="his-chatbot-close" aria-label="Đóng trợ lý">×</button>
+                </div>
+            </header>
+
+            <div id="his-chatbot-messages" class="his-chatbot-messages" aria-live="polite">
+                <div class="his-chat-msg his-chat-msg--bot">
+                    <div class="his-chat-bubble">Xin chào! Tôi có thể hỗ trợ bạn xem hồ sơ, lịch hẹn hoặc gợi ý chuyên khoa phù hợp.</div>
+                </div>
+            </div>
+
+            <form id="his-chatbot-form" class="his-chatbot-form" method="post" action="/api/chat">
+                @Html.AntiForgeryToken()
+                <label for="his-chatbot-input" class="sr-only">Nhập câu hỏi của bạn</label>
+                <input id="his-chatbot-input"
+                       name="message"
+                       type="text"
+                       maxlength="4000"
+                       autocomplete="off"
+                       placeholder="Ví dụ: Xem lịch của tôi..."
+                       required />
+                <button type="submit" id="his-chatbot-send" class="btn primary">Gửi</button>
+            </form>
+        </section>
+    </div>
+}

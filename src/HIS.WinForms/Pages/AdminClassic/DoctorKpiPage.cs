@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Interfaces;
@@ -11,13 +12,12 @@ namespace HIS.WinForms.Pages.AdminClassic;
 /// hoặc số phiếu xét nghiệm đã trả kết quả (Cận lâm sàng).
 /// Admin chọn khoa bất kỳ hoặc toàn viện; Trưởng khoa chỉ xem được khoa mình phụ trách.
 /// </summary>
-public sealed class DoctorKpiPage : UserControl
+public sealed class DoctorKpiPage : OperationPage
 {
     private readonly IAdminReportService? _reportService;
     private readonly IDepartmentService? _departmentService;
     private readonly IDepartmentHeadService? _headService;
     private readonly UserSession? _session;
-    private readonly UiDbGate _dbGate = new();
 
     private ClassicPageShell _shell = null!;
     private DateTimePicker _dtpFrom = null!;
@@ -43,7 +43,7 @@ public sealed class DoctorKpiPage : UserControl
         _session = session;
 
         BuildLayout();
-        Load += async (_, _) => await _dbGate.RunAsync(InitializeAndLoadAsync);
+        Load += async (_, _) => await RunPageAsync(InitializeAndLoadAsync, _shell.ConnectionStatusLabel);
     }
 
     private void BuildLayout()
@@ -71,7 +71,7 @@ public sealed class DoctorKpiPage : UserControl
         _cboDepartment.SelectedIndexChanged += async (_, _) =>
         {
             if (!_isInitializing)
-                await _dbGate.RunAsync(LoadKpiAsync);
+                await SelectLatestAsync(_cboDepartment, LoadKpiAsync, _shell.ConnectionStatusLabel);
         };
 
         _txtSearch = new TextBox
@@ -84,7 +84,7 @@ public sealed class DoctorKpiPage : UserControl
         _txtSearch.TextChanged += (_, _) => BindKpi();
 
         var btnLoad = ClassicPageShell.CreateClassicButton("Xem KPI", 110, ClassicButtonVariant.Primary, AppIcons.Act_Filter);
-        btnLoad.Click += async (_, _) => await _dbGate.RunAsync(LoadKpiAsync);
+        btnLoad.Click += async (_, _) => await SelectLatestAsync(_cboDepartment, LoadKpiAsync, _shell.ConnectionStatusLabel);
 
         _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Từ ngày:"));
         _shell.FilterPanel.Controls.Add(_dtpFrom);
@@ -114,7 +114,7 @@ public sealed class DoctorKpiPage : UserControl
         try
         {
             var depts = _departmentService != null
-                ? await _departmentService.GetDepartmentsAsync()
+                ? await CurrentAsync(Service(_departmentService).GetDepartmentsAsync(cancellationToken: ReadToken))
                 : Array.Empty<DepartmentListItemDto>();
 
             if (IsDisposed || Disposing) return;
@@ -130,7 +130,7 @@ public sealed class DoctorKpiPage : UserControl
             else
             {
                 _lockedDeptId = _headService != null
-                    ? await _headService.ResolveDepartmentIdByAccountIdAsync(actorId)
+                    ? await CurrentAsync(Service(_headService).ResolveDepartmentIdByAccountIdAsync(actorId, ct: ReadToken))
                     : 0;
                 if (IsDisposed || Disposing) return;
 
@@ -184,13 +184,13 @@ public sealed class DoctorKpiPage : UserControl
 
         try
         {
-            _rows = await _reportService.GetDoctorKpiAsync(actorId, deptId, from, to);
+            _rows = await CurrentAsync(Service(_reportService).GetDoctorKpiAsync(actorId, deptId, from, to, ct: ReadToken));
             if (IsDisposed || Disposing) return;
 
             BindKpi();
             _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (GetDoctorKpiAsync)";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi: {ex.Message}";

@@ -27,6 +27,23 @@ public class DepartmentService : IDepartmentService
             .ToListAsync(cancellationToken);
     }
 
+    // Lấy danh sách chuyên khoa lâm sàng có bác sĩ và phòng khám đang hoạt động để đặt lịch trực tuyến
+    public async Task<IReadOnlyList<DepartmentListItemDto>> GetBookableClinicalDepartmentsAsync(CancellationToken cancellationToken = default)
+    {
+        return await _context.Departments
+            .AsNoTracking()
+            .Where(d => d.DepartmentType == DepartmentType.Clinical
+                && d.Doctors.Any(doc => doc.Account.IsActive && doc.Account.Role.Code == "DOCTOR")
+                && d.Rooms.Any(r => r.IsActive))
+            .OrderBy(d => d.Name)
+            .ThenBy(d => d.Id)
+            .Select(d => new DepartmentListItemDto(
+                d.Id,
+                d.Name,
+                d.Description ?? ""))
+            .ToListAsync(cancellationToken);
+    }
+
     // Lấy danh sách phòng khám theo chuyên khoa
     public async Task<IReadOnlyList<ClinicRoomDto>> GetRoomsByDepartmentAsync(int departmentId, CancellationToken cancellationToken = default)
     {

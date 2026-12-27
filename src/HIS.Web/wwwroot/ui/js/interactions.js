@@ -70,6 +70,12 @@ function bindEvents() {
                 accountMenu();
                 break;
             case 'logout':
+                try {
+                    window.sessionStorage.removeItem('his_chat_session_token');
+                    window.sessionStorage.removeItem('his_chat_login_stamp');
+                } catch {
+                    // ignore
+                }
                 document.getElementById('his-server-logout').requestSubmit();
                 break;
             case 'close':

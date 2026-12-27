@@ -1,0 +1,189 @@
+.his-chatbot-root {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 1050;
+    font-family: inherit;
+}
+
+.his-chatbot-toggle {
+    background: #079bc9;
+    color: #fff;
+    border: none;
+    border-radius: 999px;
+    padding: 12px 18px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(7, 155, 201, 0.35);
+}
+
+.his-chatbot-toggle:hover {
+    background: #0683aa;
+}
+
+.his-chatbot-panel {
+    width: min(380px, calc(100vw - 24px));
+    max-height: min(560px, calc(100vh - 90px));
+    display: flex;
+    flex-direction: column;
+    background: #fff;
+    border: 1px solid #d5eaf3;
+    border-radius: 14px;
+    box-shadow: 0 16px 40px rgba(15, 45, 70, 0.18);
+    overflow: hidden;
+    margin-bottom: 10px;
+}
+
+.his-chatbot-panel[hidden] {
+    display: none;
+}
+
+.his-chatbot-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px;
+    background: #079bc9;
+    color: #fff;
+}
+
+.his-chatbot-header small {
+    display: block;
+    font-size: 12px;
+    opacity: 0.9;
+}
+
+.his-chatbot-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.his-chatbot-new {
+    background: rgba(255, 255, 255, 0.18);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.his-chatbot-new:hover {
+    background: rgba(255, 255, 255, 0.28);
+}
+
+.his-chatbot-close {
+    background: transparent;
+    border: none;
+    color: #fff;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 4px;
+}
+
+.his-chatbot-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    background: #f6fbfe;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.his-chat-msg {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.his-chat-msg--user {
+    align-items: flex-end;
+}
+
+.his-chat-msg--bot {
+    align-items: flex-start;
+}
+
+.his-chat-bubble {
+    max-width: 88%;
+    padding: 9px 12px;
+    border-radius: 12px;
+    font-size: 14px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.his-chat-msg--user .his-chat-bubble {
+    background: #079bc9;
+    color: #fff;
+}
+
+.his-chat-msg--bot .his-chat-bubble {
+    background: #fff;
+    color: #15334d;
+    border: 1px solid #d5eaf3;
+}
+
+.his-chat-card {
+    max-width: 92%;
+    background: #fff;
+    border: 1px solid #cbe4ee;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 13px;
+    color: #15334d;
+}
+
+.his-chat-card-title {
+    font-weight: 700;
+    color: #007d9f;
+    margin-bottom: 4px;
+}
+
+.his-chat-card-row {
+    margin: 2px 0;
+}
+
+.his-chat-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-width: 92%;
+}
+
+.his-chat-action-btn {
+    background: #e9f7fc;
+    color: #006c8a;
+    border: 1px solid #9bd7ea;
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.his-chat-action-btn:hover {
+    background: #d7f0f9;
+}
+
+.his-chatbot-form {
+    display: flex;
+    gap: 8px;
+    padding: 10px;
+    border-top: 1px solid #d5eaf3;
+    background: #fff;
+}
+
+.his-chatbot-form input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid #c3dce7;
+    border-radius: 8px;
+    font-size: 14px;
+}

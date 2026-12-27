@@ -4,6 +4,7 @@ using HIS.BLL.Interfaces;
 using HIS.BLL.Security;
 using HIS.BLL.Services;
 using HIS.WinForms.Controls;
+using HIS.WinForms.Infrastructure;
 using HIS.WinForms.Pages;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -56,6 +57,14 @@ public partial class MainForm : Form
         _session = session;
 
         InitializeComponent();
+        Disposed += (_, _) =>
+        {
+            // Direct disposal (including Designer hosts) can bypass FormClosing.
+            if (_closing) return;
+            _closing = true;
+            _ = _shellLifetime.StopAsync();
+            RetireCurrentPage();
+        };
         DoubleBuffered = true;
         KeyPreview = true;
 
@@ -272,7 +281,6 @@ public partial class MainForm : Form
                 return;
             }
 
-            _session?.SignOut();
             LogoutRequested = true;
             Close();
         };
@@ -317,11 +325,13 @@ public partial class MainForm : Form
             return;
         }
 
-        var page = new DashboardPage(_serviceProvider, _session);
-        page.NavigateRequested += OpenView;
-
         SetActiveNav(btnNavDashboard);
-        ShowPage(page);
+        ShowPage(sp =>
+        {
+            var page = new DashboardPage(sp, _session);
+            page.NavigateRequested += OpenView;
+            return page;
+        });
     }
 
     private void ShowReceptionPage()
@@ -331,15 +341,16 @@ public partial class MainForm : Form
             return;
         }
 
-        var service = _serviceProvider?.GetService<IReceptionService>();
-        if (service is null || _session is null || _session.AccountId <= 0)
+        if (_serviceProvider is null || _session is null || _session.AccountId <= 0)
         {
             ShowPlaceholder("reception", "Tiếp đón & Hàng đợi", "Cần đăng nhập và kết nối cơ sở dữ liệu.");
             return;
         }
 
         SetActiveNav(btnNavReception);
-        ShowPage(new ReceptionPage(service, _session.AccountId));
+        ShowPage(sp => sp?.GetService<IReceptionService>() is { } service
+            ? new ReceptionPage(service, _session.AccountId)
+            : new PlaceholderPage("Tiếp đón & Hàng đợi", "Cần đăng nhập và kết nối cơ sở dữ liệu."));
     }
 
     private void ShowVitalSignsPage()
@@ -349,15 +360,16 @@ public partial class MainForm : Form
             return;
         }
 
-        var service = _serviceProvider?.GetService<IVitalSignsService>();
-        if (service is null || _session is null || _session.AccountId <= 0)
+        if (_serviceProvider is null || _session is null || _session.AccountId <= 0)
         {
             ShowPlaceholder("nurse", "Điều dưỡng & Sinh hiệu", "Cần đăng nhập và kết nối cơ sở dữ liệu.");
             return;
         }
 
         SetActiveNav(btnNavInpatient);
-        ShowPage(new VitalSignsPage(service, _session.AccountId));
+        ShowPage(sp => sp?.GetService<IVitalSignsService>() is { } service
+            ? new VitalSignsPage(service, _session.AccountId)
+            : new PlaceholderPage("Điều dưỡng & Sinh hiệu", "Cần đăng nhập và kết nối cơ sở dữ liệu."));
     }
 
     private void ShowInpatientManagement()
@@ -373,12 +385,13 @@ public partial class MainForm : Form
             return;
         }
 
-        var inpatientService = _serviceProvider?.GetService<IInpatientService>();
-        var departmentService = _serviceProvider?.GetService<IDepartmentService>();
         int actorId = _session?.AccountId ?? 0;
 
         SetActiveNav(btnNavInpatient);
-        ShowPage(new InpatientTreatmentPage(inpatientService, departmentService, actorId));
+        ShowPage(sp => new InpatientTreatmentPage(
+            sp?.GetService<IInpatientService>(),
+            sp?.GetService<IDepartmentService>(),
+            actorId));
     }
     private void ShowPlaceholder(string key, string title, string subtitle)
     {
@@ -389,20 +402,20 @@ public partial class MainForm : Form
         }
 
         SetActiveNav(GetNavButton(key));
-        ShowPage(new PlaceholderPage(title, subtitle));
+        ShowPage(_ => new PlaceholderPage(title, subtitle));
     }
 
     private void ShowConsultationPage()
     {
         if (!EnsureAccess(RolePermissions.Examination) || _serviceProvider == null || _session == null) return;
         SetActiveNav(btnNavExamination);
-        ShowPage(new ConsultationPage(
-            _serviceProvider.GetRequiredService<IDoctorService>(),
-            _serviceProvider.GetRequiredService<IQueueService>(),
-            _serviceProvider.GetRequiredService<IVitalSignsService>(),
-            _serviceProvider.GetRequiredService<IHospitalCatalogService>(),
-            _serviceProvider.GetRequiredService<IDepartmentService>(),
-            _serviceProvider.GetRequiredService<IDepartmentHeadService>(),
+        ShowPage(sp => new ConsultationPage(
+            sp!.GetRequiredService<IDoctorService>(),
+            sp!.GetRequiredService<IQueueService>(),
+            sp!.GetRequiredService<IVitalSignsService>(),
+            sp!.GetRequiredService<IHospitalCatalogService>(),
+            sp!.GetRequiredService<IDepartmentService>(),
+            sp!.GetRequiredService<IDepartmentHeadService>(),
             _session));
     }
 
@@ -410,12 +423,12 @@ public partial class MainForm : Form
     {
         if (!EnsureAccess(RolePermissions.Scheduling) || _serviceProvider == null || _session == null) return;
         SetActiveNav(_btnNavScheduling);
-        ShowPage(new SchedulingPage(
-            _serviceProvider.GetRequiredService<IDepartmentHeadService>(),
-            _serviceProvider.GetRequiredService<IDoctorService>(),
-            _serviceProvider.GetRequiredService<IDepartmentService>(),
-            _serviceProvider.GetRequiredService<ISlotGenerationService>(),
-            _serviceProvider.GetRequiredService<IScheduleChangeService>(),
+        ShowPage(sp => new SchedulingPage(
+            sp!.GetRequiredService<IDepartmentHeadService>(),
+            sp!.GetRequiredService<IDoctorService>(),
+            sp!.GetRequiredService<IDepartmentService>(),
+            sp!.GetRequiredService<ISlotGenerationService>(),
+            sp!.GetRequiredService<IScheduleChangeService>(),
             _session));
     }
 
@@ -423,9 +436,9 @@ public partial class MainForm : Form
     {
         if (!EnsureAccess(RolePermissions.Examination) || _serviceProvider == null || _session == null) return;
         SetActiveNav(_btnNavCompletedRecords);
-        ShowPage(new CompletedRecordsPage(
-            _serviceProvider.GetRequiredService<IDoctorService>(),
-            _serviceProvider.GetRequiredService<IDepartmentHeadService>(),
+        ShowPage(sp => new CompletedRecordsPage(
+            sp!.GetRequiredService<IDoctorService>(),
+            sp!.GetRequiredService<IDepartmentHeadService>(),
             _session));
     }
 
@@ -433,9 +446,9 @@ public partial class MainForm : Form
     {
         if (!EnsureAccess(RolePermissions.Examination) || _serviceProvider == null || _session == null) return;
         SetActiveNav(_btnNavParaclinical);
-        ShowPage(new ParaclinicalPage(
-            _serviceProvider.GetRequiredService<IDoctorService>(),
-            _serviceProvider.GetRequiredService<IHospitalCatalogService>(),
+        ShowPage(sp => new ParaclinicalPage(
+            sp!.GetRequiredService<IDoctorService>(),
+            sp!.GetRequiredService<IHospitalCatalogService>(),
             _session));
     }
 
@@ -443,51 +456,127 @@ public partial class MainForm : Form
     {
         if (!EnsureAccess(RolePermissions.Staff) || _serviceProvider == null) return;
         SetActiveNav(null);
-        ShowPage(new StaffPage(_serviceProvider.GetRequiredService<IStaffService>()));
+        ShowPage(sp => new StaffPage(sp!.GetRequiredService<IStaffService>()));
     }
 
     private void ShowDepartmentPage()
     {
         if (!EnsureAccess(RolePermissions.Department) || _serviceProvider == null) return;
         SetActiveNav(null);
-        ShowPage(new DepartmentPage(_serviceProvider.GetRequiredService<IDepartmentService>()));
+        ShowPage(sp => new DepartmentPage(sp!.GetRequiredService<IDepartmentService>()));
     }
 
     private void ShowCatalogPage()
     {
         if (!EnsureAccess(RolePermissions.Catalog) || _serviceProvider == null) return;
         SetActiveNav(null);
-        ShowPage(new CatalogPage(
-            _serviceProvider.GetRequiredService<IHospitalCatalogService>(),
-            _serviceProvider.GetRequiredService<IDepartmentService>()));
+        ShowPage(sp => new CatalogPage(
+            sp!.GetRequiredService<IHospitalCatalogService>(),
+            sp!.GetRequiredService<IDepartmentService>()));
     }
 
     private void ShowReportsPage()
     {
         if (!EnsureAccess(RolePermissions.Reports) || _serviceProvider == null || _session == null) return;
         SetActiveNav(btnNavReports);
-        ShowPage(new ReportsPage(_serviceProvider.GetRequiredService<IAdminReportService>(), _session));
+        ShowPage(sp => new ReportsPage(sp!.GetRequiredService<IAdminReportService>(), _session));
     }
 
-    private void ShowPage(UserControl page)
+    private readonly PageLifetime _shellLifetime = new();
+    private readonly List<Task> _retiring = [];
+    private IServiceScope? _currentPageScope;
+    private PageServices? _pageServices;
+    private bool _closing;
+    private bool _canClose;
+
+    private void ShowPage(Func<IServiceProvider?, UserControl> createPage)
     {
+        if (_closing || IsDisposed || Disposing) return;
+        var scope = _serviceProvider?.CreateScope();
+        var services = scope == null ? null : new PageServices(scope.ServiceProvider);
+        UserControl page;
+        try
+        {
+            page = createPage(services);
+            if (page is OperationPage operationPage && scope != null)
+                operationPage.Runner = scope.ServiceProvider.GetRequiredService<IUiOperationRunner>();
+        }
+        catch
+        {
+            scope?.Dispose();
+            throw;
+        }
+
         contentHostPanel.SuspendLayout();
         try
         {
-            if (_currentPage != null)
-            {
-                contentHostPanel.Controls.Remove(_currentPage);
-                _currentPage.Dispose();
-            }
-
+            RetireCurrentPage();
             _currentPage = page;
+            _currentPageScope = scope;
+            _pageServices = services;
             page.Dock = DockStyle.Fill;
             contentHostPanel.Controls.Add(page);
+        }
+        catch
+        {
+            RetireCurrentPage();
+            throw;
         }
         finally
         {
             contentHostPanel.ResumeLayout();
         }
+    }
+
+    private void RetireCurrentPage()
+    {
+        if (_currentPage is not { } page) return;
+        var scope = _currentPageScope;
+        var services = _pageServices;
+        _currentPage = null;
+        _currentPageScope = null;
+        _pageServices = null;
+        if (!contentHostPanel.IsDisposed) contentHostPanel.Controls.Remove(page);
+        _retiring.RemoveAll(task => task.IsCompleted);
+        _retiring.Add(ReleasePageAsync(page, scope, services));
+    }
+
+    private static async Task ReleasePageAsync(UserControl page, IServiceScope? scope, PageServices? services)
+    {
+        try
+        {
+            if (page is OperationPage operations) await operations.Lifetime.StopAsync();
+            if (services != null) await services.DrainAsync();
+            page.Dispose();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError(ex.ToString());
+        }
+        finally
+        {
+            scope?.Dispose();
+        }
+    }
+
+    protected override async void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_canClose)
+        {
+            base.OnFormClosing(e);
+            return;
+        }
+
+        e.Cancel = true;
+        if (_closing) return;
+        _closing = true;
+        Enabled = false;
+        RetireCurrentPage();
+        await _shellLifetime.StopAsync();
+        await Task.WhenAll(_retiring);
+        if (LogoutRequested) _session?.SignOut();
+        _canClose = true;
+        if (!IsDisposed && IsHandleCreated) BeginInvoke(Close);
     }
 
     private void OpenView(string view)

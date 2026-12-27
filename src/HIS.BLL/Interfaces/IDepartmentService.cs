@@ -7,6 +7,9 @@ public interface IDepartmentService
     // Lấy danh sách chuyên khoa phòng
     Task<IReadOnlyList<DepartmentListItemDto>> GetDepartmentsAsync(CancellationToken cancellationToken = default);
 
+    // Lấy danh sách chuyên khoa lâm sàng có bác sĩ và phòng khám đang hoạt động để đặt lịch trực tuyến
+    Task<IReadOnlyList<DepartmentListItemDto>> GetBookableClinicalDepartmentsAsync(CancellationToken cancellationToken = default);
+
     // Lấy danh sách phòng khám theo chuyên khoa
     Task<IReadOnlyList<ClinicRoomDto>> GetRoomsByDepartmentAsync(int departmentId, CancellationToken cancellationToken = default);
 

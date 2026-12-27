@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.Services;
@@ -7,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
-public sealed class AdminDashboardPage : UserControl
+public sealed class AdminDashboardPage : OperationPage
 {
     private readonly IAdminReportService? _reportService;
     private readonly int _actorId;
@@ -36,7 +37,7 @@ public sealed class AdminDashboardPage : UserControl
         _serviceProvider = serviceProvider;
 
         BuildLayout();
-        Load += async (_, _) => await LoadDataAsync();
+        Load += async (_, _) => await RunPageAsync(LoadDataAsync, _lblStatus);
     }
 
     private void BuildLayout()
@@ -324,7 +325,7 @@ public sealed class AdminDashboardPage : UserControl
         var btnRefresh = new Button { Text = "Làm mới", AutoSize = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
         UiHelper.ApplyButtonStyle(btnRefresh, ClassicButtonVariant.Default, AppIcons.Act_Refresh, height: 28, minWidth: 96);
         btnRefresh.Height = Math.Max(_dtFrom.PreferredSize.Height, 28);
-        btnRefresh.Click += async (_, _) => await LoadRevenueChartAsync();
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadRevenueChartAsync, _lblStatus);
 
         UiHelper.StyleInputControl(_dtFrom);
         UiHelper.StyleInputControl(_dtTo);
@@ -459,17 +460,16 @@ public sealed class AdminDashboardPage : UserControl
             _lblStatus.Text = "Đang tải dữ liệu tổng quan...";
             if (_serviceProvider != null)
             {
-                using var scope = _serviceProvider.CreateScope();
-                var db = scope.ServiceProvider.GetService<AppDbContext>();
+                var db = Service(_serviceProvider).GetService<AppDbContext>();
                 if (db != null)
                 {
                     var today = DateTime.Today;
                     var tomorrow = today.AddDays(1);
-                    var totalPatients = await db.Patients.CountAsync();
-                    var totalDoctors = await db.Doctors.CountAsync();
-                    var todayAppts = await db.Appointments.CountAsync(a =>
+                    var totalPatients = await db.Patients.CountAsync(ReadToken);
+                    var totalDoctors = await db.Doctors.CountAsync(ReadToken);
+                    var todayAppts = await CurrentAsync(db.Appointments.CountAsync(a =>
                         (a.Slot != null && a.Slot.StartTime >= today && a.Slot.StartTime < tomorrow)
-                        || (a.Slot == null && a.CreatedAt >= today && a.CreatedAt < tomorrow));
+                        || (a.Slot == null && a.CreatedAt >= today && a.CreatedAt < tomorrow), ReadToken));
                     if (IsDisposed || Disposing) return;
                     _lblPatientsVal.Text = totalPatients.ToString("N0");
                     _lblDoctorsVal.Text = totalDoctors.ToString("N0");
@@ -483,21 +483,21 @@ public sealed class AdminDashboardPage : UserControl
             if (_reportService != null && _actorId > 0)
             {
                 var today = DateOnly.FromDateTime(DateTime.Today);
-                var rev = await _reportService.GetRevenueAsync(_actorId, today, today);
+                var rev = await CurrentAsync(Service(_reportService).GetRevenueAsync(_actorId, today, today, ct: ReadToken));
                 if (IsDisposed || Disposing) return;
                 _lblRevenueVal.Text = (rev?.Revenue ?? 0).ToString("N0") + " đ";
 
                 await LoadRevenueChartCoreAsync();
                 if (IsDisposed || Disposing) return;
 
-                var deptStats = await _reportService.GetDepartmentStatsAsync(_actorId, today, today) ?? [];
+                var deptStats = await CurrentAsync(Service(_reportService).GetDepartmentStatsAsync(_actorId, today, today, ct: ReadToken)) ?? [];
                 if (IsDisposed || Disposing) return;
                 _deptPieChart.SetData(
                     deptStats.Select(d => new ChartSeriesPoint(d.DepartmentName, d.Visits)).ToList(),
                     ClassicChartKind.Pie,
                     "Hôm nay chưa có lượt khám");
 
-                var logs = await _reportService.GetAuditLogsAsync(_actorId, limit: 15) ?? [];
+                var logs = await CurrentAsync(Service(_reportService).GetAuditLogsAsync(_actorId, limit: 15, ct: ReadToken)) ?? [];
                 if (IsDisposed || Disposing) return;
                 _dgvRecentActivity.DataSource = logs.Select(l => new
                 {
@@ -522,7 +522,7 @@ public sealed class AdminDashboardPage : UserControl
                 _lblStatus.Text = "Đã tải KPI & Lịch hẹn. Doanh thu/Nhật ký cần IAdminReportService.";
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _lblStatus.Text = $"Lỗi tải dữ liệu: {ex.Message}";
@@ -537,8 +537,7 @@ public sealed class AdminDashboardPage : UserControl
     {
         if (_serviceProvider != null)
         {
-            using var scope = _serviceProvider.CreateScope();
-            var db = scope.ServiceProvider.GetService<AppDbContext>();
+            var db = Service(_serviceProvider).GetService<AppDbContext>();
             if (db != null)
             {
                 var today = DateTime.Today;
@@ -561,7 +560,8 @@ public sealed class AdminDashboardPage : UserControl
                         Khoa = a.Department != null ? a.Department.Name : "-",
                         TrangThai = a.Status != null ? a.Status.Name : "-"
                     })
-                    .ToListAsync();
+                    .ToListAsync(ReadToken);
+                ReadToken.ThrowIfCancellationRequested();
 
                 _dgvTodayAppts.DataSource = rows;
                 SetHeader(_dgvTodayAppts,
@@ -607,7 +607,7 @@ public sealed class AdminDashboardPage : UserControl
                 (from, to) = (to, from);
             }
 
-            var report = await _reportService.GetRevenueAsync(_actorId, from, to);
+            var report = await CurrentAsync(Service(_reportService).GetRevenueAsync(_actorId, from, to, ct: ReadToken));
             if (IsDisposed || Disposing) return;
             var days = report?.Days ?? [];
             var points = days
@@ -617,7 +617,7 @@ public sealed class AdminDashboardPage : UserControl
 
             _revenueChart.SetData(points, ClassicChartKind.Bar, "Chưa có doanh thu trong khoảng thời gian đã chọn");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _lblStatus.Text = $"Lỗi tải biểu đồ doanh thu: {ex.Message}";

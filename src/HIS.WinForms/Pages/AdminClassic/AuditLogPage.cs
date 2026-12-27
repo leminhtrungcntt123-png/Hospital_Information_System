@@ -1,9 +1,10 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.Services;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
-public sealed class AuditLogPage : UserControl
+public sealed class AuditLogPage : OperationPage
 {
     private readonly IAdminReportService? _reportService;
     private readonly int _actorId;
@@ -21,7 +22,7 @@ public sealed class AuditLogPage : UserControl
         _actorId = actorId;
 
         BuildLayout();
-        Load += async (_, _) => await LoadLogsAsync();
+        Load += async (_, _) => await RunPageAsync(LoadLogsAsync, _shell.ConnectionStatusLabel);
     }
 
     private void BuildLayout()
@@ -39,7 +40,7 @@ public sealed class AuditLogPage : UserControl
         _cmbAction.Items.AddRange(new object[] { "", "LOGIN", "CREATE", "UPDATE", "DELETE", "VIEW" });
         _txtKeyword = new TextBox { Width = 220, Margin = new Padding(4), PlaceholderText = "Tài khoản, bệnh nhân, hành động..." };
         var btnSearch = ClassicPageShell.CreateClassicButton("Tra cứu", 105, ClassicButtonVariant.Primary, AppIcons.Act_Search);
-        btnSearch.Click += async (_, _) => await LoadLogsAsync();
+        btnSearch.Click += async (_, _) => await RunPageAsync(LoadLogsAsync, _shell.ConnectionStatusLabel);
 
         _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Từ ngày:"));
         _shell.FilterPanel.Controls.Add(_dtpFrom);
@@ -77,7 +78,7 @@ public sealed class AuditLogPage : UserControl
             string? action = string.IsNullOrWhiteSpace(_cmbAction.Text) ? null : _cmbAction.Text.Trim();
             string? search = string.IsNullOrWhiteSpace(_txtKeyword.Text) ? null : _txtKeyword.Text.Trim();
 
-            var logs = await _reportService.GetAuditLogsAsync(_actorId, from, to, action, search);
+            var logs = await CurrentAsync(Service(_reportService).GetAuditLogsAsync(_actorId, from, to, action, search, ct: ReadToken));
             if (IsDisposed || Disposing) return;
 
             _shell.Grid.DataSource = logs.Select(l => new
@@ -94,7 +95,7 @@ public sealed class AuditLogPage : UserControl
             _shell.RecordCountLabel.Text = $"Tổng số: {logs.Count} bản ghi";
             _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (GetAuditLogsAsync)";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi: {ex.Message}";

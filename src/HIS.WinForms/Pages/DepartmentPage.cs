@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
 using HIS.WinForms.Pages.AdminClassic;
@@ -5,7 +6,7 @@ using System.Windows.Forms;
 
 namespace HIS.WinForms.Pages;
 
-public partial class DepartmentPage : UserControl
+public partial class DepartmentPage : OperationPage
 {
     private readonly IDepartmentService _departmentService = null!;
 
@@ -88,18 +89,18 @@ public partial class DepartmentPage : UserControl
     {
         if (!DesignMode && _departmentService != null)
         {
-            await LoadDepartmentsAsync();
+            await RunPageAsync(LoadDepartmentsAsync, _statusLabel);
         }
     }
 
-    private async void AddButton_Click(object? sender, EventArgs e) => await OnAddDepartmentAsync();
-    private async void EditButton_Click(object? sender, EventArgs e) => await OnEditDepartmentAsync();
-    private async void DeleteButton_Click(object? sender, EventArgs e) => await OnDeleteDepartmentAsync();
+    private async void AddButton_Click(object? sender, EventArgs e) => await RunPageAsync(OnAddDepartmentAsync, _statusLabel);
+    private async void EditButton_Click(object? sender, EventArgs e) => await RunPageAsync(OnEditDepartmentAsync, _statusLabel);
+    private async void DeleteButton_Click(object? sender, EventArgs e) => await RunPageAsync(OnDeleteDepartmentAsync, _statusLabel);
     private async void RefreshButton_Click(object? sender, EventArgs e)
     {
         _txtEditName.Clear();
         _txtEditDescription.Clear();
-        await LoadDepartmentsAsync();
+        await RunPageAsync(LoadDepartmentsAsync, _statusLabel);
     }
 
     private void PopulateEditorFromSelection()
@@ -126,14 +127,14 @@ public partial class DepartmentPage : UserControl
         }
         try
         {
-            await _departmentService.CreateDepartmentAsync(name, desc);
+            await CurrentAsync(Service(_departmentService).CreateDepartmentAsync(name, desc));
             _statusLabel.Text = $"Đã thêm khoa/phòng '{name}' thành công.";
             _statusLabel.ForeColor = Theme.Green;
             _txtEditName.Clear();
             _txtEditDescription.Clear();
             await LoadDepartmentsAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             MessageBox.Show(ex.Message, "Lỗi thêm khoa/phòng", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -157,12 +158,12 @@ public partial class DepartmentPage : UserControl
         }
         try
         {
-            await _departmentService.UpdateDepartmentAsync(selected.Id, name, desc);
+            await CurrentAsync(Service(_departmentService).UpdateDepartmentAsync(selected.Id, name, desc));
             _statusLabel.Text = $"Đã cập nhật khoa/phòng '{name}' thành công.";
             _statusLabel.ForeColor = Theme.Green;
             await LoadDepartmentsAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             MessageBox.Show(ex.Message, "Lỗi cập nhật", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -187,12 +188,12 @@ public partial class DepartmentPage : UserControl
         {
             try
             {
-                await _departmentService.DeleteDepartmentAsync(selected.Id);
+                await CurrentAsync(Service(_departmentService).DeleteDepartmentAsync(selected.Id));
                 _statusLabel.Text = $"Đã xóa khoa/phòng '{selected.Name}' thành công.";
                 _statusLabel.ForeColor = Theme.Green;
                 await LoadDepartmentsAsync();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ReadToken.IsCancellationRequested)
             {
                 MessageBox.Show(ex.Message, "Không thể xóa khoa/phòng", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -210,7 +211,7 @@ public partial class DepartmentPage : UserControl
 
         try
         {
-            _allDepartments = await _departmentService.GetDepartmentsAsync();
+            _allDepartments = await CurrentAsync(Service(_departmentService).GetDepartmentsAsync(cancellationToken: ReadToken));
             if (IsDisposed || Disposing) return;
             _shell.BindWithoutSelection(ApplyFilter, () =>
             {
@@ -219,7 +220,7 @@ public partial class DepartmentPage : UserControl
             });
             _statusLabel.Text = $"Đã tải {_allDepartments.Count} khoa/phòng lúc {DateTime.Now:HH:mm:ss}.";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _statusLabel.Text = $"Lỗi tải danh sách khoa/phòng: {ex.Message}";
