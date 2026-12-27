@@ -2,7 +2,24 @@
 
 **Bước 3 · Bản thiết kế để review.** [HIS-39](https://leminhtrungcntt1-1789994098096.atlassian.net/browse/HIS-39) phụ trách bảng kê và hiệu lực thẻ BHYT. [HIS-40](https://leminhtrungcntt1-1789994098096.atlassian.net/browse/HIS-40) phụ trách tạm ứng ngoại trú, xác nhận thanh toán, in hóa đơn và gửi email biên nhận. Dữ liệu BHYT lấy từ PostgreSQL của HIS. Luồng tạm ứng và quyết toán nội trú thuộc [HIS-57](https://leminhtrungcntt1-1789994098096.atlassian.net/browse/HIS-57).
 
-## 1. Hiện trạng trên nhánh `feature/HIS-50-inpatient-records`
+## VietQR ngoại tuyến trên WinForms · HIS-40 và HIS-57
+
+Thu ngân mở ca, chọn đúng lượt khám hoặc đợt nhập viện, chọn **Chuyển khoản** rồi bấm **Tạo VietQR**. HIS đọc tài khoản nhận tiền từ cấu hình Billing. QRCoder tạo ảnh tại máy. Mỗi mã gắn với ID của hồ sơ trong HIS, phiếu tạm ứng có thêm mã phân biệt từng lần tạo.
+
+| Nghiệp vụ | Tiền trên QR | Tiền tố |
+| --- | --- | --- |
+| Ngoại trú đã hoàn tất khám | Bệnh nhân phải trả sau BHYT trừ toàn bộ số dư tạm ứng của lượt | TT NG |
+| Tạm ứng ngoại trú | Số tiền nhập cho lượt đã chọn | TU NG |
+| T1 nội trú | Số tiền nhập cho đợt đang điều trị | TU NT |
+| T2 nội trú | Chênh lệch dương sau BHYT và tạm ứng của đợt có chỉ định xuất viện | TT NT |
+
+Khi số dư vừa đủ, thu ngân chốt hóa đơn 0 đồng phát sinh. Nếu còn dư, quầy ngoại trú xác nhận hoàn tiền mặt khi chốt. T2 hỗ trợ hoàn tiền mặt hoặc chuyển khoản. Cả hai trường hợp đều ẩn QR thu tiền.
+
+Thu ngân kiểm tra tiền về, nhập mã giao dịch và xác nhận. Hủy cửa sổ QR sẽ quay về màn thu. Khi số dư thay đổi, tải lại bảng kê để đối chiếu. Mã tham chiếu ngân hàng được kiểm tra trùng trong giao dịch PostgreSQL. Với bản báo cáo, dùng dữ liệu và mã giao dịch giả lập.
+
+Kiểm tra nhanh bằng lượt có nghĩa vụ 300.000 đ, hai phiếu 50.000 đ và 75.000 đ. QR phải hiện 175.000 đ. Quét và so sánh nội dung với dòng dưới ảnh, hủy rồi kiểm tra lịch sử, sau đó tạo lại và xác nhận một lần.
+
+## 1. Hiện trạng ban đầu trên nhánh `feature/HIS-50-inpatient-records`
 
 Đối chiếu mã nguồn tại `195448e`, mô tả và AC trên Jira, cấu hình EF Core và model snapshot. Các wireframe trong tài liệu là bản để review trước khi dựng Figma. Việc xác minh schema và dữ liệu trên PostgreSQL đang chạy thuộc bước triển khai.
 

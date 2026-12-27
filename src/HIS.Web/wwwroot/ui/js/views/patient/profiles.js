@@ -1002,14 +1002,14 @@ function renderInpatientDetailView(adm) {
     const billingHtml = billing
         ? `<div style="padding-top:14px;">
             <div style="font-size:13px; color:#475569; margin-bottom:10px;">
-                <strong>Số hóa đơn:</strong> ${esc(billing.invoiceNumber || 'Chưa chốt')} · <strong>Thời gian nằm viện:</strong> ${esc(billing.stayDays)} ngày (${esc(formatVndPortal(billing.dailyBedRate))}/ngày)
+                <strong>Số hóa đơn:</strong> ${esc(billing.invoiceNumber || 'Chưa chốt')} · <strong>Thời gian nằm viện:</strong> ${esc(billing.stayDays)} ngày · <strong>Tiền giường:</strong> ${esc(formatVndPortal(billing.bedTotal))}
             </div>
             <div class="table-wrap" style="margin-bottom:12px;">
                 <table style="font-size:13.5px;">
                     <thead><tr><th style="width:140px;">Nhóm</th><th>Nội dung (Giường / Thuốc nội trú / Dịch vụ)</th><th style="width:70px; text-align:right;">SL</th><th style="width:120px; text-align:right;">Đơn giá</th><th style="width:130px; text-align:right;">Thành tiền</th></tr></thead>
                     <tbody>
                         ${chargeLines
-                            .map((c) => `<tr><td><span class="badge">${esc(c.category)}</span></td><td>${esc(c.description)}</td><td style="text-align:right;">${esc(c.quantity)}</td><td style="text-align:right;">${esc(formatVndPortal(c.unitPrice))}</td><td style="text-align:right;"><strong>${esc(formatVndPortal(c.amount))}</strong></td></tr>`)
+                            .map((c) => `<tr><td><span class="badge">${esc(c.category)}</span></td><td>${esc(c.description)}</td><td style="text-align:right;">${c.category === 'Tiền giường' ? '—' : esc(c.quantity)}</td><td style="text-align:right;">${c.category === 'Tiền giường' ? '—' : esc(formatVndPortal(c.unitPrice))}</td><td style="text-align:right;"><strong>${esc(formatVndPortal(c.amount))}</strong></td></tr>`)
                             .join('')}
                     </tbody>
                 </table>

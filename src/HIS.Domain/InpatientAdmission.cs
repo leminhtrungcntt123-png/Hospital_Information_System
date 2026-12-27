@@ -24,6 +24,7 @@ public class InpatientAdmission
     public InpatientBed Bed { get; set; } = null!;
     public Doctor AttendingDoctor { get; set; } = null!;
     public Appointment? SourceAppointment { get; set; }
+    public ICollection<InpatientBedHistory> BedHistory { get; set; } = [];
     public ICollection<InpatientRecord> Records { get; set; } = [];
     public ICollection<InpatientVitalSign> VitalSigns { get; set; } = [];
 }

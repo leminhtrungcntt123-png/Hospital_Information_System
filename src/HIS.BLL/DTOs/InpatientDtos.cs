@@ -102,7 +102,8 @@ public record InpatientAdmissionDetailDto(
     int DaysStayed,
     decimal EstimatedBedFee,
     IReadOnlyList<InpatientRecordItemDto> Records,
-    IReadOnlyList<InpatientVitalSignItemDto> VitalSigns);
+    IReadOnlyList<InpatientVitalSignItemDto> VitalSigns,
+    IReadOnlyList<string>? BedLines = null);
 
 public record CreateAdmissionRequest(
     int PatientId,
@@ -152,6 +153,21 @@ public record DischargeInpatientRequest(
     string DischargeSummary,
     DateTime? DischargeDate = null,
     string DischargeType = "Ra viện");
+
+public record TransferInpatientBedRequest(
+    int AdmissionId,
+    int TargetBedId,
+    string? Reason = null);
+
+public record TransferInpatientBedResultDto(
+    int AdmissionId,
+    string AdmissionCode,
+    string FromBedLabel,
+    string ToBedLabel,
+    decimal ChargedDaysOnOldBed,
+    decimal OldBedDailyRate,
+    decimal ChargedAmountOnOldBed,
+    decimal NewBedDailyRate);
 
 public record DischargeInpatientResultDto(
     int AdmissionId,
@@ -286,12 +302,17 @@ public record InpatientDischargeSettlementItemDto(
     decimal PatientObligation,
     decimal TotalDeposited,
     decimal NetPayableOrRefund,
-    bool IsSettled);
+    bool IsSettled,
+    string? CashierName = null,
+    DateTime? SettledAt = null,
+    IReadOnlyList<string>? BedLines = null);
 
 public record SettleInpatientDischargeRequest(
     int AdmissionId,
     PaymentMethod PaymentMethod,
-    string? Note = null);
+    string? Note = null,
+    decimal? ExpectedDelta = null,
+    string? ReferenceCode = null);
 
 public record SettleInpatientDischargeResultDto(
     int AdmissionId,

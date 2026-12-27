@@ -56,6 +56,18 @@ public class VietQrTests
     }
 
     [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("0.1")]
+    [InlineData("10000000000")]
+    public void GeneratePayload_RejectsAmountsThatCannotBeCollected(string input)
+    {
+        var amount = decimal.Parse(input, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            VietQrBuilder.GeneratePayload("ICB", "000000000000", amount, "TT NG 42"));
+    }
+
+    [Theory]
     [InlineData(150000, "TT UAT-OP-10", "TT UAT OP 10")]
     [InlineData(2000000, "TU NT01", "TU NT01")]
     [InlineData(1500000, "QT NT01", "QT NT01")]

@@ -45,6 +45,7 @@ public static class BusinessServiceCollectionExtensions
         services.AddScoped<IQueueService, QueueService>();
         services.AddScoped<IReceptionService, ReceptionService>();
         services.AddScoped<IBillingService, BillingService>();
+        services.AddScoped<CashierQrService>();
         services.AddScoped<ICashierShiftService, CashierShiftService>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<IDepartmentService, DepartmentService>();
