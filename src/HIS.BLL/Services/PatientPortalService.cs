@@ -895,7 +895,7 @@ public sealed class PatientPortalService(
             var depApptCode = $"DEP-{a.AdmissionCode}";
             var admTag = $"[NT:{a.AdmissionCode}]";
             var endRef = a.DischargeDate ?? Now;
-            var stayDays = Math.Max(1, (int)Math.Ceiling(Math.Max(0.1, (endRef - a.AdmissionDate).TotalDays)));
+            var stayDays = BedBilling.Days(a.AdmissionDate, endRef, a.DischargeSummary);
             var bedFee = stayDays * a.DailyRate;
 
             Invoice? relatedInvoice = inpatientInvoices.FirstOrDefault(i =>
@@ -917,7 +917,7 @@ public sealed class PatientPortalService(
                 foreach (var it in relatedInvoice.InvoiceItems.OrderBy(x => x.Id))
                 {
                     var desc = it.Description ?? string.Empty;
-                    bool isBed = desc.Contains("Tiền giường", StringComparison.OrdinalIgnoreCase);
+                    bool isBed = BedBilling.IsBedFee(it);
                     if (isBed) hasBedLineInInvoice = true;
                     else otherFee += it.Amount;
 
@@ -930,7 +930,8 @@ public sealed class PatientPortalService(
                 }
             }
 
-            if (!hasBedLineInInvoice)
+            if (hasBedLineInInvoice) bedFee = relatedInvoice!.InvoiceItems.Where(BedBilling.IsBedFee).Sum(i => i.Amount);
+            if (!hasBedLineInInvoice && stayDays > 0)
             {
                 chargeLines.Insert(0, new PatientInpatientChargeLineDto(
                     "Tiền giường",

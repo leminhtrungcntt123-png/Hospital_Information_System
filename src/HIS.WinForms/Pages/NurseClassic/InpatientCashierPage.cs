@@ -406,11 +406,12 @@ public sealed class InpatientCashierPage : UserControl
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        var breakdownBox = new Panel { Dock = DockStyle.Fill, Height = 190, BackColor = ThemeColors.SidebarBackground, Padding = new Padding(12) };
+        var breakdownBox = new Panel { Dock = DockStyle.Fill, Height = 216, AutoScroll = true, BackColor = ThemeColors.SidebarBackground, Padding = new Padding(12) };
         breakdownBox.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, breakdownBox.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
         _lblT2Breakdown = new Label
         {
-            Dock = DockStyle.Fill,
+            AutoSize = true,
+            Location = new Point(12, 12),
             Font = new Font("Consolas", 9.5f),
             ForeColor = ThemeColors.Text,
             Text = "Chọn hồ sơ xuất viện bên trái để xem bảng kê quyết toán chi tiết."
@@ -766,7 +767,8 @@ public sealed class InpatientCashierPage : UserControl
             $"Hồ sơ: {s.AdmissionCode} — {s.PatientName} ({s.DepartmentName} | {s.RoomBed})\r\n" +
             $"Thời gian nằm viện: {s.AdmissionDate:dd/MM/yyyy HH:mm} -> {s.DischargeDate:dd/MM/yyyy HH:mm} ({s.DaysStayed} ngày)\r\n" +
             $"----------------------------------------------------------------\r\n" +
-            $"1. Tiền giường ({s.DaysStayed} ngày x {s.DailyRate:N0} đ): {s.BedFee,16:N0} đ\r\n" +
+            $"1. Tiền giường: {s.BedFee:N0} đ\r\n" +
+            string.Concat((s.BedLines ?? []).Select(line => $"   {line}\r\n")) +
             $"2. Dịch vụ / Thuốc phát sinh khác:          {s.OtherServicesFee,16:N0} đ\r\n" +
             $"3. TỔNG CHI PHÍ VIỆN PHÍ:                   {s.GrossTotal,16:N0} đ\r\n" +
             $"4. BHYT chi trả ({s.BhytCoveragePct:0}%):                      -{s.InsuranceCovered,15:N0} đ\r\n" +

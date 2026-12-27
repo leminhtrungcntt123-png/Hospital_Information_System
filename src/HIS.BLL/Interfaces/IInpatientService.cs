@@ -6,6 +6,7 @@ namespace HIS.BLL.Interfaces;
 
 public interface IInpatientService
 {
+    Task<IReadOnlyList<InpatientBedDto>> GetTransferTargetsAsync(int actorAccountId, int admissionId, CancellationToken ct = default);
     Task<IReadOnlyList<InpatientBedDto>> GetBedsAsync(int actorAccountId, int? departmentId = null, BedStatus? status = null, CancellationToken ct = default);
     Task<BedOccupancySummaryDto> GetBedOccupancySummaryAsync(int actorAccountId, int? departmentId = null, CancellationToken ct = default);
     Task<Result<int>> CreateBedAsync(int actorAccountId, int departmentId, string roomNumber, string bedCode, decimal dailyRate, CancellationToken ct = default);

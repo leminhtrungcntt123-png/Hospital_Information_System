@@ -170,8 +170,8 @@ internal static class Program
             await Database.SaveChangesAsync();
             Database.ChangeTracker.Clear();
         }
-        internal async Task<InpatientDepositSummaryDto> DepositRow()=>(await Inpatient.GetInpatientDepositListAsync()).Single(x=>x.AdmissionId==Stay.Id);
-        internal async Task<InpatientDischargeSettlementItemDto> Preview(bool include=false)=>(await Inpatient.GetDischargeSettlementsAsync(includeSettled:include)).Single(x=>x.AdmissionId==Stay.Id);
+        internal async Task<InpatientDepositSummaryDto> DepositRow()=>(await Inpatient.GetInpatientDepositListAsync(Actor)).Single(x=>x.AdmissionId==Stay.Id);
+        internal async Task<InpatientDischargeSettlementItemDto> Preview(bool include=false)=>(await Inpatient.GetDischargeSettlementsAsync(Actor,includeSettled:include)).Single(x=>x.AdmissionId==Stay.Id);
 
         internal static async Task<Fixture> CreateAsync(int number)
         {
@@ -202,6 +202,8 @@ internal static class Program
             var stay=Admit(a.Patient,"NT-001");var other=Admit(b.Patient,"NT-002");
             if(number==19)stay.SourceAppointment=a;
             db.AddRange(actor,a,b,c,stay,other);
+            if (number is 10 or 11 or 12)
+                db.Accounts.Add(new Account { Username = "quota_admin", RoleId = (int)RoleId.Admin, PasswordHash = "fixture" });
             await db.SaveChangesAsync();db.ChangeTracker.Clear();
             Check((await db.Patients.AsNoTracking().SingleAsync(x=>x.Id==a.PatientId)).Allergies=="Dị ứng kiểm thử","Allergies round-trip failed");
             var session=new UserSession();
@@ -328,10 +330,10 @@ internal static class Program
                     (await f.Billing.GetPendingInvoicesAsync(null,InvoiceStatus.Unpaid)).All(x=>x.AppointmentId!=f.B.Id),"Wrong filtering");
                 return "Tìm mã/tên/SĐT/CCCD và lọc Paid/Unpaid đúng.";
             case 10:
-                Good(await f.Inpatient.SaveDepositQuotaAsync(f.Stay.DepartmentId,2000000,800000));await f.Card(f.B.PatientId,-20,20);
+                Good(await f.Inpatient.SaveDepositQuotaAsync((await db.Accounts.SingleAsync(x => x.Username == "quota_admin")).Id,f.Stay.DepartmentId,2000000,800000));await f.Card(f.B.PatientId,-20,20);
                 using(var page=f.InPage())
                 {
-                    Write(page,"_depositList",(await f.Inpatient.GetInpatientDepositListAsync()).ToList());
+                    Write(page,"_depositList",(await f.Inpatient.GetInpatientDepositListAsync(f.Actor)).ToList());
                     foreach(var (stay,amount) in new[]{(f.Stay.Id,2000000),(f.Other.Id,800000)})
                     {
                         Write(page,"_suppressSelection",true);Select(Read<DataGridView>(page,"_gridDeposits"),"AdmissionId",stay);Write(page,"_suppressSelection",false);
@@ -341,18 +343,18 @@ internal static class Program
                 }
                 return "T1 điền 2.000.000đ và 800.000đ theo viện phí/BHYT.";
             case 11:
-                Good(await f.Inpatient.SaveDepositQuotaAsync(f.Stay.DepartmentId,2000000,800000));
+                Good(await f.Inpatient.SaveDepositQuotaAsync((await db.Accounts.SingleAsync(x => x.Username == "quota_admin")).Id,f.Stay.DepartmentId,2000000,800000));
                 var paymentId=await f.Collect(2000000,method:PaymentMethod.BankTransfer);
                 var payment=await db.Payments.AsNoTracking().SingleAsync(x=>x.Id==paymentId);
                 Check(payment.PaymentType==PaymentType.Deposit&&payment.CashierId==f.Actor&&payment.Note!.Contains("TEST-REF")&&
-                    (await f.DepositRow()).DepositStatus=="Đã tạm ứng đủ"&&(await f.Inpatient.GetInpatientDepositHistoryAsync(f.Stay.Id)).Count==1,"Wrong deposit receipt");
+                    (await f.DepositRow()).DepositStatus=="Đã tạm ứng đủ"&&(await f.Inpatient.GetInpatientDepositHistoryAsync(f.Actor,f.Stay.Id)).Count==1,"Wrong deposit receipt");
                 return "Phiếu Deposit, thu ngân/mã tham chiếu đúng, lịch sử và trạng thái đúng.";
             case 12:
-                Good(await f.Inpatient.SaveDepositQuotaAsync(f.Stay.DepartmentId,2000000,800000));await f.Collect(1000000);
+                Good(await f.Inpatient.SaveDepositQuotaAsync((await db.Accounts.SingleAsync(x => x.Username == "quota_admin")).Id,f.Stay.DepartmentId,2000000,800000));await f.Collect(1000000);
                 Check((await f.DepositRow()).TotalDeposited==1000000,"Wrong initial deposit");
                 await f.Collect(1000000,true);
                 Check((await f.DepositRow()).TotalDeposited==2000000&&(await f.DepositRow()).DepositStatus=="Đã tạm ứng đủ"&&
-                    (await f.Inpatient.GetInpatientDepositHistoryAsync(f.Stay.Id)).Count==2,"Wrong supplemental deposit");
+                    (await f.Inpatient.GetInpatientDepositHistoryAsync(f.Actor,f.Stay.Id)).Count==2,"Wrong supplemental deposit");
                 return "Cộng 2 phiếu thành 2.000.000đ.";
             case 13:
                 foreach(var amount in new[]{0,-1}) Reject(await f.Inpatient.RecordInpatientDepositAsync(f.Actor,new(f.Stay.Id,amount,PaymentMethod.Cash)),"VALIDATION_ERROR");
@@ -361,7 +363,7 @@ internal static class Program
                 Check(await db.Payments.CountAsync()==0,"Invalid request wrote to DB");
                 return "0đ, âm và hồ sơ đã xuất viện đều bị chặn.";
             case 14:
-                Check((await f.Inpatient.GetDischargeSettlementsAsync()).Count==0,"Active stays visible");
+                Check((await f.Inpatient.GetDischargeSettlementsAsync(f.Actor)).Count==0,"Active stays visible");
                 Reject(await f.Inpatient.SettleInpatientDischargeAsync(f.Actor,new(f.Stay.Id,PaymentMethod.Cash)),"NOT_DISCHARGED");
                 await f.Discharge();Check((await f.Preview()).AdmissionId==f.Stay.Id,"Discharged stay missing");
                 return "T2 chỉ hiện hồ sơ đã xuất viện.";
@@ -370,7 +372,7 @@ internal static class Program
             case 17:return await SettleAsync(f,1,300000,0);
             case 18:
                 await SettleAsync(f,1,300000,0);
-                Check((await f.Inpatient.GetDischargeSettlementsAsync()).Count==0&&!T2(f,await f.Preview(true)).Enabled,"Settled button not disabled");
+                Check((await f.Inpatient.GetDischargeSettlementsAsync(f.Actor)).Count==0&&!T2(f,await f.Preview(true)).Enabled,"Settled button not disabled");
                 Reject(await f.Inpatient.SettleInpatientDischargeAsync(f.Actor,new(f.Stay.Id,PaymentMethod.Cash)),"ALREADY_SETTLED");
                 return "Nút chốt khóa; BLL trả ALREADY_SETTLED.";
             case 19:

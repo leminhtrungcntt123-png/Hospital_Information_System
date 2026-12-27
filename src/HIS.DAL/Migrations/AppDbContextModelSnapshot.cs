@@ -1386,6 +1386,82 @@ namespace HIS.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HIS.Domain.InpatientBedHistory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AdmissionId")
+                        .HasColumnType("integer")
+                        .HasColumnName("admission_id");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<int>("BedId")
+                        .HasColumnType("integer")
+                        .HasColumnName("bed_id");
+
+                    b.Property<string>("BedLabel")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("bed_label");
+
+                    b.Property<decimal>("BillableDays")
+                        .HasPrecision(18, 10)
+                        .HasColumnType("numeric(18,10)")
+                        .HasColumnName("billable_days");
+
+                    b.Property<decimal>("DailyRate")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("daily_rate");
+
+                    b.Property<int>("DepartmentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("department_id");
+
+                    b.Property<DateTime?>("EndedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("ended_at");
+
+                    b.Property<DateTime>("StartedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<string>("TransferReason")
+                        .HasColumnType("text")
+                        .HasColumnName("transfer_reason");
+
+                    b.HasKey("Id")
+                        .HasName("pk_inpatient_bed_history");
+
+                    b.HasIndex("AdmissionId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_inpatient_bed_history_admission_id")
+                        .HasFilter("ended_at IS NULL");
+
+                    b.HasIndex("BedId")
+                        .HasDatabaseName("ix_inpatient_bed_history_bed_id");
+
+                    b.HasIndex("DepartmentId")
+                        .HasDatabaseName("ix_inpatient_bed_history_department_id");
+
+                    b.HasIndex("AdmissionId", "StartedAt")
+                        .HasDatabaseName("ix_inpatient_bed_history_admission_id_started_at");
+
+                    b.ToTable("inpatient_bed_history", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_bed_history_period", "ended_at IS NULL OR ended_at >= started_at");
+                        });
+                });
+
             modelBuilder.Entity("HIS.Domain.InpatientRecord", b =>
                 {
                     b.Property<int>("Id")
@@ -3656,6 +3732,30 @@ namespace HIS.DAL.Migrations
                     b.Navigation("Department");
                 });
 
+            modelBuilder.Entity("HIS.Domain.InpatientBedHistory", b =>
+                {
+                    b.HasOne("HIS.Domain.InpatientAdmission", null)
+                        .WithMany("BedHistory")
+                        .HasForeignKey("AdmissionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_bed_history_inpatient_admissions_admission_id");
+
+                    b.HasOne("HIS.Domain.InpatientBed", null)
+                        .WithMany()
+                        .HasForeignKey("BedId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_bed_history_inpatient_beds_bed_id");
+
+                    b.HasOne("HIS.Domain.Department", null)
+                        .WithMany()
+                        .HasForeignKey("DepartmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inpatient_bed_history_departments_department_id");
+                });
+
             modelBuilder.Entity("HIS.Domain.InpatientRecord", b =>
                 {
                     b.HasOne("HIS.Domain.InpatientAdmission", "Admission")
@@ -4284,6 +4384,8 @@ namespace HIS.DAL.Migrations
 
             modelBuilder.Entity("HIS.Domain.InpatientAdmission", b =>
                 {
+                    b.Navigation("BedHistory");
+
                     b.Navigation("Records");
 
                     b.Navigation("VitalSigns");

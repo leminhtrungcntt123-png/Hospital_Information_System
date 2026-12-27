@@ -279,6 +279,7 @@ public class InpatientService : IInpatientService
             .Include(a => a.Department)
             .Include(a => a.Bed)
             .Include(a => a.AttendingDoctor)
+            .Include(a => a.BedHistory)
             .Include(a => a.Records).ThenInclude(r => r.Doctor)
             .Include(a => a.VitalSigns).ThenInclude(v => v.RecordedByNurse)
             .FirstOrDefaultAsync(a => a.Id == admissionId, ct);
@@ -309,8 +310,21 @@ public class InpatientService : IInpatientService
         }
 
         var endDate = admission.DischargeDate ?? now;
-        var daysStayed = CalculateDaysStayed(admission.AdmissionDate, endDate);
-        var estimatedBedFee = daysStayed * admission.Bed.DailyRate;
+        var daysStayed = BedBilling.Days(admission.AdmissionDate, endDate, admission.DischargeSummary);
+        var code = InpatientBillingScope.AppointmentCode(admission.AdmissionCode);
+        var stored = await _context.Invoices.AsNoTracking().Where(i => i.Appointment.AppointmentCode == code)
+            .SelectMany(i => i.InvoiceItems).OrderBy(i => i.Id).ToListAsync(ct);
+        var bedLines = stored.Where(IsBedFee).ToList();
+        decimal estimatedBedFee = bedLines.Sum(i => i.Amount);
+        var descriptions = bedLines.Select(i => i.Description).ToList();
+        if (bedLines.Count == 0)
+        {
+            if (admission.BedHistory.Count == 0) CurrentBed(admission);
+            if (admission.DischargeDate == null || admission.BedHistory.Any(h => h.EndedAt == null))
+                BedBilling.Allocate(admission.BedHistory, admission.AdmissionDate, endDate);
+            estimatedBedFee = admission.BedHistory.Sum(h => h.Amount);
+
+        }
 
         _context.AccessLogs.Add(new AccessLog
         {
@@ -392,7 +406,10 @@ public class InpatientService : IInpatientService
             daysStayed,
             estimatedBedFee,
             records,
-            vitals));
+            vitals, admission.BedHistory.Count > 0
+                ? admission.BedHistory.OrderBy(h => h.StartedAt).Select(h =>
+                    $"{h.BedLabel} • {h.StartedAt:dd/MM HH:mm} – {h.EndedAt?.ToString("dd/MM HH:mm") ?? "hiện tại"}").ToList()
+                : descriptions.Select(d => d.Split('(')[0].Trim()).ToList()));
     }
 
     public async Task<Result<int>> AdmitPatientAsync(
@@ -759,6 +776,7 @@ public class InpatientService : IInpatientService
                     sourceAppointment.UpdatedAt = LocalNow;
                 }
 
+                admission.BedHistory.Add(BedBilling.Start(bed, effectiveAdmissionDate));
                 _context.InpatientAdmissions.Add(admission);
                 await _context.SaveChangesAsync(ct);
 
@@ -1048,6 +1066,7 @@ public class InpatientService : IInpatientService
 
                 var admission = await _context.InpatientAdmissions
                     .Include(a => a.Bed)
+                    .Include(a => a.BedHistory)
                     .FirstOrDefaultAsync(a => a.Id == request.AdmissionId, ct);
 
                 if (admission is null)
@@ -1072,69 +1091,45 @@ public class InpatientService : IInpatientService
                     return await RollbackAndReturnAsync<DischargeInpatientResultDto>(transaction, "INVALID_DISCHARGE_DATE", "Ngày ra viện không thể trước ngày nhập viện.", ct);
                 }
 
-                var lastTransferAt = await _context.AccessLogs
-                    .AsNoTracking()
-                    .Where(l => l.Action == "TRANSFER_BED"
-                        && l.EntityName == nameof(InpatientAdmission)
-                        && l.EntityId == admission.Id
-                        && l.IsSuccess)
-                    .OrderByDescending(l => l.OccurredAt)
-                    .Select(l => (DateTime?)l.OccurredAt)
-                    .FirstOrDefaultAsync(ct);
-
-                var daysStayed = CalculateDaysStayed(admission.AdmissionDate, dischargeDate);
-                var finalSegmentStart = lastTransferAt.HasValue && lastTransferAt.Value >= admission.AdmissionDate && lastTransferAt.Value <= dischargeDate
-                    ? lastTransferAt.Value
-                    : admission.AdmissionDate;
-                var finalSegmentDays = CalculateDaysStayed(finalSegmentStart, dischargeDate);
-                var finalBedFee = finalSegmentDays * admission.Bed.DailyRate;
-
+                var current = CurrentBed(admission);
+                if (dischargeDate < current.StartedAt)
+                    return await RollbackAndReturnAsync<DischargeInpatientResultDto>(transaction,
+                        "INVALID_DISCHARGE_DATE", "Ngày ra viện trước lần chuyển giường cuối.", ct);
+                var includeLast = BedBilling.IncludeLast(request.DischargeType);
+                var daysStayed = BedBilling.Days(admission.AdmissionDate, dischargeDate, includeLast);
+                if (!BedBilling.Allocate(admission.BedHistory, admission.AdmissionDate, dischargeDate, includeLast))
+                    return await RollbackAndReturnAsync<DischargeInpatientResultDto>(transaction,
+                        "BED_REVIEW_REQUIRED", "Cần đối soát lịch sử giường và thời gian điều trị từng khoa trước khi chốt.", ct);
+                var invoice = await EnsureInpatientInvoiceAsync(admission, now, ct);
+                if (invoice.Status != InvoiceStatus.Unpaid || invoice.InvoiceItems.Any(IsBedFee))
+                    return await RollbackAndReturnAsync<DischargeInpatientResultDto>(transaction,
+                        "BED_REVIEW_REQUIRED", "Đã có tiền giường trên hóa đơn cũ. Cần đối soát trước khi chốt.", ct);
+                current.EndedAt = dischargeDate;
                 admission.DischargeDate = dischargeDate;
                 admission.DischargeDiagnosis = request.DischargeDiagnosis.Trim();
                 var dischargeTypeLabel = string.IsNullOrWhiteSpace(request.DischargeType) ? "Ra viện" : request.DischargeType.Trim();
                 var rawSummary = request.DischargeSummary.Trim();
-                admission.DischargeSummary = rawSummary.StartsWith("[Hình thức:", StringComparison.OrdinalIgnoreCase)
+                admission.DischargeSummary = rawSummary.StartsWith($"[Hình thức: {dischargeTypeLabel}]", StringComparison.OrdinalIgnoreCase)
                     ? rawSummary
                     : $"[Hình thức: {dischargeTypeLabel}] {rawSummary}";
                 admission.Status = InpatientAdmissionStatus.Discharged;
                 admission.UpdatedAt = now;
                 admission.Bed.Status = BedStatus.Available;
 
-                bool attachedToInvoice = false;
-                decimal totalBedFee = finalBedFee;
-                if (finalBedFee > 0)
+                var totalBedFee = admission.BedHistory.Sum(h => h.Amount);
+                foreach (var segment in admission.BedHistory.OrderBy(h => h.StartedAt).Where(h => h.BillableDays > 0))
                 {
-                    var inpatientAppointmentCode = InpatientBillingScope.AppointmentCode(admission.AdmissionCode);
-                    var invoice = await _context.Invoices
-                        .Include(i => i.InvoiceItems)
-                        .FirstOrDefaultAsync(i => i.Appointment.AppointmentCode == inpatientAppointmentCode && i.Status != InvoiceStatus.Paid, ct);
-
-                    if (invoice is not null)
+                    invoice.InvoiceItems.Add(new InvoiceItem
                     {
-                        var priorBedFees = invoice.InvoiceItems.Where(IsTransferSegmentBedFee).Sum(i => i.Amount);
-                        totalBedFee = priorBedFees + finalBedFee;
-
-                        if (!invoice.InvoiceItems.Any(IsFinalBedFee))
-                        {
-                            var bedLabel = $"{admission.Bed.RoomNumber}/{admission.Bed.BedCode}";
-                            invoice.InvoiceItems.Add(new InvoiceItem
-                            {
-                                Category = InvoiceCategory.Service,
-                                Description = lastTransferAt.HasValue
-                                    ? $"Tiền giường nội trú — {bedLabel} ({finalSegmentDays} ngày x {admission.Bed.DailyRate:N0} đ)"
-                                    : $"Tiền giường nội trú ({finalSegmentDays} ngày x {admission.Bed.DailyRate:N0} đ)",
-                                Amount = finalBedFee
-                            });
-
-                            var coveragePct = invoice.CoveragePctApplied ?? 0m;
-                            var covered = Math.Round(finalBedFee * (coveragePct / 100m), 0, MidpointRounding.AwayFromZero);
-                            invoice.TotalAmount += finalBedFee;
-                            invoice.InsuranceCoveredAmount += covered;
-                            invoice.PatientAmount += (finalBedFee - covered);
-                            attachedToInvoice = true;
-                        }
-                    }
+                        Category = InvoiceCategory.Service,
+                        Description = BedBilling.Description(segment),
+                        Amount = segment.Amount
+                    });
                 }
+                var covered = Math.Round(totalBedFee * (invoice.CoveragePctApplied ?? 0m) / 100m, MidpointRounding.AwayFromZero);
+                invoice.TotalAmount += totalBedFee;
+                invoice.InsuranceCoveredAmount += covered;
+                invoice.PatientAmount += totalBedFee - covered;
 
                 _context.AccessLogs.Add(new AccessLog
                 {
@@ -1165,7 +1160,7 @@ public class InpatientService : IInpatientService
                     daysStayed,
                     admission.Bed.DailyRate,
                     totalBedFee,
-                    attachedToInvoice));
+                    totalBedFee > 0));
             }
             catch (DbUpdateException ex) when (TryMapInpatientDbException(ex, out var mapped))
             {
@@ -2277,7 +2272,7 @@ public class InpatientService : IInpatientService
         foreach (var a in admissions)
         {
             var dischargeDate = a.DischargeDate ?? LocalNow;
-            var daysStayed = CalculateDaysStayed(a.AdmissionDate, dischargeDate);
+            var daysStayed = BedBilling.Days(a.AdmissionDate, dischargeDate, a.DischargeSummary);
 
 
             var appointmentCode = InpatientBillingScope.AppointmentCode(a.AdmissionCode);
@@ -2337,7 +2332,7 @@ public class InpatientService : IInpatientService
                 a.AdmissionDate,
                 dischargeDate,
                 daysStayed,
-                bedFee / daysStayed,
+                a.Bed.DailyRate,
                 bedFee,
                 otherFee,
                 grossTotal,
@@ -2347,7 +2342,8 @@ public class InpatientService : IInpatientService
                 patientObligation,
                 totalDeposited,
                 net,
-                isSettled, receipt?.User, receipt?.OccurredAt));
+                isSettled, receipt?.User, receipt?.OccurredAt,
+                bedCharges?.OrderBy(i => i.Id).Select(i => $"{i.Description} = {i.Amount:N0} đ").ToList()));
         }
 
         return result;
@@ -2396,7 +2392,7 @@ public class InpatientService : IInpatientService
         }
 
         var dischargeDate = admission.DischargeDate ?? now;
-        var daysStayed = CalculateDaysStayed(admission.AdmissionDate, dischargeDate);
+        var daysStayed = BedBilling.Days(admission.AdmissionDate, dischargeDate, admission.DischargeSummary);
         var bedFee = daysStayed * admission.Bed.DailyRate;
 
         var existingItems = await _context.Invoices.AsNoTracking()
@@ -2588,14 +2584,35 @@ public class InpatientService : IInpatientService
     private static bool IsAdmissionSettlement(Payment payment, string admissionCode) =>
         payment.Note?.StartsWith(InpatientBillingScope.SettlementTag(admissionCode), StringComparison.OrdinalIgnoreCase) == true;
 
-    private static bool IsBedFee(InvoiceItem item) =>
-        item.Description.StartsWith("Tiền giường nội trú", StringComparison.OrdinalIgnoreCase);
+    private static bool IsBedFee(InvoiceItem item) => BedBilling.IsBedFee(item);
 
-    private static bool IsTransferSegmentBedFee(InvoiceItem item) =>
-        IsBedFee(item) && item.Description.Contains("[Chặng chuyển giường]", StringComparison.OrdinalIgnoreCase);
+    private static InpatientBedHistory CurrentBed(InpatientAdmission admission)
+    {
+        var current = admission.BedHistory.SingleOrDefault(h => h.EndedAt == null);
+        if (current != null) return current;
+        current = BedBilling.Start(admission.Bed, admission.AdmissionDate);
+        admission.BedHistory.Add(current);
+        return current;
+    }
 
-    private static bool IsFinalBedFee(InvoiceItem item) =>
-        IsBedFee(item) && !IsTransferSegmentBedFee(item);
+    public async Task<IReadOnlyList<InpatientBedDto>> GetTransferTargetsAsync(int actorAccountId,
+        int admissionId, CancellationToken ct = default)
+    {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope == null || !(scope.IsAdmin || scope.CanAdmitInpatient || scope.CanWriteClinicalOrder)) return [];
+        var source = await _context.InpatientAdmissions.AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == admissionId && a.Status == InpatientAdmissionStatus.Admitted, ct);
+        if (source == null || !scope.CanAccessDepartment(source.DepartmentId)) return [];
+
+        return await _context.InpatientBeds.AsNoTracking()
+            .Where(b => b.Id != source.BedId && b.IsActive && b.Status == BedStatus.Available
+                && b.Department.DepartmentType == DepartmentType.Clinical
+                && !b.Admissions.Any(a => a.Status == InpatientAdmissionStatus.Admitted))
+            .OrderByDescending(b => b.DepartmentId == source.DepartmentId)
+            .ThenBy(b => b.Department.Name).ThenBy(b => b.RoomNumber).ThenBy(b => b.BedCode)
+            .Select(b => new InpatientBedDto(b.Id, b.DepartmentId, b.Department.Name, b.RoomNumber,
+                b.BedCode, b.DailyRate, b.Status, b.IsActive, null, null)).ToListAsync(ct);
+    }
 
     public async Task<Result<TransferInpatientBedResultDto>> TransferBedAsync(
         int actorAccountId,
@@ -2622,12 +2639,18 @@ public class InpatientService : IInpatientService
             {
                 if (_context.Database.IsNpgsql())
                 {
+                    _context.ChangeTracker.Clear();
                     await _context.Database.ExecuteSqlInterpolatedAsync(
-                        $"SELECT pg_advisory_xact_lock(7211, {request.AdmissionId})", ct);
+                        $"SELECT id FROM patients WHERE id = (SELECT patient_id FROM inpatient_admissions WHERE id = {request.AdmissionId}) FOR UPDATE", ct);
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM inpatient_beds WHERE id = {request.TargetBedId} OR id = (SELECT bed_id FROM inpatient_admissions WHERE id = {request.AdmissionId}) ORDER BY id FOR UPDATE", ct);
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM inpatient_admissions WHERE id = {request.AdmissionId} FOR UPDATE", ct);
                 }
 
                 var admission = await _context.InpatientAdmissions
                     .Include(a => a.Bed)
+                    .Include(a => a.BedHistory)
                     .Include(a => a.Department)
                     .Include(a => a.Patient)
                     .FirstOrDefaultAsync(a => a.Id == request.AdmissionId, ct);
@@ -2648,7 +2671,7 @@ public class InpatientService : IInpatientService
                     .Include(b => b.Department)
                     .FirstOrDefaultAsync(b => b.Id == request.TargetBedId && b.IsActive, ct);
 
-                if (targetBed is null)
+                if (targetBed is null || targetBed.Department.DepartmentType != DepartmentType.Clinical)
                     return await RollbackAndReturnAsync<TransferInpatientBedResultDto>(transaction, "BED_NOT_FOUND", "Không tìm thấy giường đích hoặc giường đã ngừng sử dụng.", ct);
 
                 if (targetBed.Status != BedStatus.Available)
@@ -2660,43 +2683,24 @@ public class InpatientService : IInpatientService
                     return await RollbackAndReturnAsync<TransferInpatientBedResultDto>(transaction, "BED_OCCUPIED", "Giường đích đã có bệnh nhân khác đang nằm.", ct);
 
                 var now = _timeProvider.GetLocalNow().DateTime;
-                var lastTransferAt = await _context.AccessLogs
-                    .AsNoTracking()
-                    .Where(l => l.Action == "TRANSFER_BED"
-                        && l.EntityName == nameof(InpatientAdmission)
-                        && l.EntityId == admission.Id
-                        && l.IsSuccess)
-                    .OrderByDescending(l => l.OccurredAt)
-                    .Select(l => (DateTime?)l.OccurredAt)
-                    .FirstOrDefaultAsync(ct);
-
-                var segmentStart = lastTransferAt.HasValue && lastTransferAt.Value >= admission.AdmissionDate && lastTransferAt.Value <= now
-                    ? lastTransferAt.Value
-                    : admission.AdmissionDate;
-                var daysOnOldBed = CalculateDaysStayed(segmentStart, now);
+                var current = CurrentBed(admission);
+                if (now < current.StartedAt)
+                    return await RollbackAndReturnAsync<TransferInpatientBedResultDto>(transaction,
+                        "INVALID_TRANSFER_TIME", "Thời điểm chuyển trước lúc nhận giường.", ct);
                 var oldBed = admission.Bed;
-                var oldRate = oldBed.DailyRate;
-                var oldBedAmount = daysOnOldBed * oldRate;
-                var fromLabel = $"{oldBed.RoomNumber}/{oldBed.BedCode}";
-                var toLabel = $"{targetBed.RoomNumber}/{targetBed.BedCode}";
-
-                // Chốt tiền giường chặng cũ vào hóa đơn nội trú (pro-rata theo từng giường)
-                if (oldBedAmount > 0)
-                {
-                    var invoice = await EnsureInpatientInvoiceAsync(admission, now, ct);
-                    invoice.InvoiceItems.Add(new InvoiceItem
-                    {
-                        Category = InvoiceCategory.Service,
-                        Description = $"Tiền giường nội trú — {fromLabel} ({daysOnOldBed} ngày x {oldRate:N0} đ) [Chặng chuyển giường]",
-                        Amount = oldBedAmount
-                    });
-
-                    var coveragePct = invoice.CoveragePctApplied ?? 0m;
-                    var covered = Math.Round(oldBedAmount * (coveragePct / 100m), 0, MidpointRounding.AwayFromZero);
-                    invoice.TotalAmount += oldBedAmount;
-                    invoice.InsuranceCoveredAmount += covered;
-                    invoice.PatientAmount += (oldBedAmount - covered);
-                }
+                var oldRate = current.DailyRate;
+                var fromLabel = current.BedLabel;
+                var next = BedBilling.Start(targetBed, now);
+                var toLabel = next.BedLabel;
+                current.EndedAt = now;
+                current.TransferReason = request.Reason?.Trim();
+                // Close the old row before inserting the new open row under the unique index.
+                await _context.SaveChangesAsync(ct);
+                admission.BedHistory.Add(next);
+                BedBilling.Allocate(admission.BedHistory, admission.AdmissionDate, now.AddTicks(1),
+                    includeLast: now.TimeOfDay != TimeSpan.Zero);
+                var daysOnOldBed = current.BillableDays;
+                var oldBedAmount = current.Amount;
 
                 // Giải phóng giường cũ, nhận giường mới (hỗ trợ chuyển khoa/phòng chức năng)
                 oldBed.Status = BedStatus.Available;
@@ -2720,7 +2724,7 @@ public class InpatientService : IInpatientService
                     Severity = "INFO",
                     OccurredAt = now,
                     IpAddress = ipAddress,
-                    Details = $"Chuyển giường {admission.AdmissionCode}: {fromLabel} ({oldRate:N0} đ/ngày) → {toLabel} ({targetBed.DailyRate:N0} đ/ngày). Chốt chặng cũ: {daysOnOldBed} ngày = {oldBedAmount:N0} đ. Lý do: {cleanReason}"
+                    Details = $"Chuyển giường {admission.AdmissionCode}: {fromLabel} ({oldRate:N0} đ/ngày) → {toLabel} ({targetBed.DailyRate:N0} đ/ngày). Tạm tính chặng cũ: {daysOnOldBed} ngày = {oldBedAmount:N0} đ. Lý do: {cleanReason}"
                 });
 
                 await _context.SaveChangesAsync(ct);
@@ -2960,12 +2964,6 @@ public class InpatientService : IInpatientService
         if (start < 0) return null;
         var end = note.IndexOf(']', start + 4);
         return end > start ? note[(start + 4)..end] : null;
-    }
-
-    private static int CalculateDaysStayed(DateTime admissionDate, DateTime endDate)
-    {
-        var totalDays = (endDate - admissionDate).TotalDays;
-        return Math.Max(1, (int)Math.Ceiling(totalDays));
     }
 
     private static string FormatGender(Gender? gender) => gender switch

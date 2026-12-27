@@ -838,14 +838,16 @@ public sealed class InpatientTreatmentPage : UserControl
         var statsBox = new Panel
         {
             Dock = DockStyle.Fill,
-            Height = 68,
+            Height = 106,
+            AutoScroll = true,
             BackColor = ThemeColors.SoftWarningSurface,
             Padding = new Padding(10)
         };
         statsBox.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, statsBox.ClientRectangle, ThemeColors.TopNavSelectedBorder, ButtonBorderStyle.Solid);
         _lblDischargeSummaryStats = new Label
         {
-            Dock = DockStyle.Fill,
+            AutoSize = true,
+            Location = new Point(10, 10),
             Font = new Font("Segoe UI", 9.5f),
             ForeColor = ThemeColors.Text,
             Text = "Chọn bệnh nhân nội trú để xem tóm tắt lâm sàng trước khi chỉ định xuất viện."
@@ -855,7 +857,7 @@ public sealed class InpatientTreatmentPage : UserControl
         form.SetColumnSpan(statsBox, 2);
 
         _cboDischargeType = new ComboBox { Dock = DockStyle.Left, Width = 240, DropDownStyle = ComboBoxStyle.DropDownList };
-        _cboDischargeType.Items.AddRange(["Ra viện", "Chuyển viện", "Xin về", "Bỏ về"]);
+        _cboDischargeType.Items.AddRange(["Ra viện", "Chuyển viện", "Xin về", "Bỏ về", "Tử vong", "Nặng xin về", "Nặng chuyển viện", "Chuyển viện sau cấp cứu"]);
         _cboDischargeType.SelectedIndex = 0;
         form.Controls.Add(CreateFieldLabel("Hình thức ra viện:"), 0, 1);
         form.Controls.Add(_cboDischargeType, 1, 1);
@@ -906,7 +908,7 @@ public sealed class InpatientTreatmentPage : UserControl
 
         _cboDischargeType.SelectedIndexChanged += (_, _) =>
         {
-            bool isTransfer = string.Equals(_cboDischargeType.SelectedItem?.ToString(), "Chuyển viện", StringComparison.Ordinal);
+            bool isTransfer = _cboDischargeType.SelectedItem?.ToString() is "Chuyển viện" or "Nặng chuyển viện" or "Chuyển viện sau cấp cứu";
             _pnlTransferFields.Visible = isTransfer;
             _btnPrintTransfer.Visible = isTransfer;
         };
@@ -1245,7 +1247,7 @@ public sealed class InpatientTreatmentPage : UserControl
         _lblA1LatestVital.Text = $"Sinh hiệu gần nhất: {vitalText}";
         _lblDischargeSummaryStats.Text =
             $"Nhập viện: {d.AdmissionDate:dd/MM/yyyy HH:mm}  |  Số ngày điều trị: {d.DaysStayed} ngày  |  Tổng tờ điều trị đã lưu: {d.Records.Count}\r\n" +
-            $"Sinh hiệu gần nhất: {vitalText}";
+            $"Sinh hiệu gần nhất: {vitalText}" + string.Concat((d.BedLines ?? []).Select(line => $"\r\n{line}"));
 
         _txtDischargeDiagnosis.Text = d.DischargeDiagnosis ?? d.Records.FirstOrDefault()?.PrimaryDiagnosisDesc ?? d.InitialDiagnosis;
         _txtDischargeSummary.Text = d.DischargeSummary ?? string.Empty;
@@ -1480,7 +1482,7 @@ public sealed class InpatientTreatmentPage : UserControl
 
         var dischargeType = _cboDischargeType.SelectedItem?.ToString() ?? "Ra viện";
         var summaryText = _txtDischargeSummary.Text.Trim();
-        if (string.Equals(dischargeType, "Chuyển viện", StringComparison.Ordinal))
+        if (dischargeType is "Chuyển viện" or "Nặng chuyển viện" or "Chuyển viện sau cấp cứu")
         {
             if (string.IsNullOrWhiteSpace(_txtTransferHospital.Text))
             {

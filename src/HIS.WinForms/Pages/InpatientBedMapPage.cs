@@ -71,7 +71,12 @@ public sealed class InpatientBedMapPage : UserControl
 
         _btnTransferBed = ClassicPageShell.CreateClassicButton("Chuyển giường", 145, ClassicButtonVariant.Warning, AppIcons.Act_Edit);
         _btnTransferBed.Enabled = false;
-        _btnTransferBed.Click += async (_, _) => await OpenTransferBedDialogAsync();
+        _btnTransferBed.Click += async (_, _) =>
+        {
+            _btnTransferBed.Enabled = false;
+            try { await OpenTransferBedDialogAsync(); }
+            finally { if (!IsDisposed && !Disposing) UpdateOpenButtonState(); }
+        };
 
         _cboDept = new ComboBox { Width = 230, DropDownStyle = ComboBoxStyle.DropDownList, Font = UiHelper.BodyFont };
         _cboDept.SelectedIndexChanged += async (_, _) =>
@@ -127,6 +132,7 @@ public sealed class InpatientBedMapPage : UserControl
 
         _gridBeds = shell.Grid;
         _gridBeds.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        _gridBeds.CurrentCellChanged += (_, _) => UpdateOpenButtonState();
         _gridBeds.SelectionChanged += (_, _) => UpdateOpenButtonState();
         _gridBeds.CellDoubleClick += (_, _) => OpenSelectedBedAdmission();
         _gridBeds.CellFormatting += FormatBedStatusCell;
@@ -195,6 +201,7 @@ public sealed class InpatientBedMapPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
+            if (IsDisposed || Disposing) return;
             var deptId = _isHospitalWide
                 ? (_cboDept.SelectedItem as DeptItem)?.Id
                 : _scopedDepartmentId;
@@ -207,12 +214,14 @@ public sealed class InpatientBedMapPage : UserControl
             };
 
             var summary = await _inpatientService.GetBedOccupancySummaryAsync(_actorAccountId, deptId);
+            if (IsDisposed || Disposing) return;
             _lblTotalBeds.Text = summary.TotalActiveBeds.ToString();
             _lblOccupiedBeds.Text = summary.OccupiedBeds.ToString();
             _lblAvailableBeds.Text = summary.AvailableBeds.ToString();
             _lblOccupancyRate.Text = $"{summary.OccupancyRatePercent:0.0}%";
 
             var beds = await _inpatientService.GetBedsAsync(_actorAccountId, deptId, status);
+            if (IsDisposed || Disposing) return;
             _beds = beds.ToList();
 
             _gridBeds.DataSource = _beds.Select(b => new
@@ -272,7 +281,8 @@ public sealed class InpatientBedMapPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            var allBeds = await _inpatientService.GetBedsAsync(_actorAccountId, null, BedStatus.Available);
+            if (IsDisposed || Disposing) return;
+            var allBeds = await _inpatientService.GetTransferTargetsAsync(_actorAccountId, admId);
             availableBeds = allBeds.Where(b => b.Id != currentBed.Id && b.IsActive && b.Status == BedStatus.Available).ToList();
         }
         finally
@@ -280,6 +290,7 @@ public sealed class InpatientBedMapPage : UserControl
             _dbGate.Release();
         }
 
+        if (IsDisposed || Disposing) return;
         if (availableBeds.Count == 0)
         {
             MessageBox.Show(this, "Hiện không còn giường trống nào để chuyển.", "Hết giường trống", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -289,8 +300,8 @@ public sealed class InpatientBedMapPage : UserControl
         using var dlg = new Form
         {
             Text = $"Chuyển giường nội trú — {currentBed.CurrentPatientName}",
-            Width = 540,
-            Height = 360,
+            Width = 660,
+            Height = 390,
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
@@ -336,7 +347,7 @@ public sealed class InpatientBedMapPage : UserControl
 
         var lblNote = new Label
         {
-            Text = "Lưu ý: Hệ thống sẽ tự động chốt tiền giường chặng cũ theo số ngày đã nằm vào hóa đơn nội trú và tính chặng mới theo đơn giá giường đích.",
+            Text = "Hệ thống lưu giờ chuyển và đơn giá từng giường. Tiền giường được tính lại theo từng ngày khi ra viện.",
             ForeColor = Color.FromArgb(71, 85, 105),
             Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
             Dock = DockStyle.Fill,
@@ -368,6 +379,7 @@ public sealed class InpatientBedMapPage : UserControl
         Result<TransferInpatientBedResultDto> res;
         try
         {
+            if (IsDisposed || Disposing) return;
             res = await _inpatientService.TransferBedAsync(
                 _actorAccountId,
                 new TransferInpatientBedRequest(admId, chosen.BedId, txtReason.Text.Trim()));
@@ -377,6 +389,7 @@ public sealed class InpatientBedMapPage : UserControl
             _dbGate.Release();
         }
 
+        if (IsDisposed || Disposing) return;
         if (!res.IsSuccess || res.Value is null)
         {
             MessageBox.Show(this, res.Error.Message ?? "Không thể chuyển giường.", "Lỗi chuyển giường", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -384,17 +397,17 @@ public sealed class InpatientBedMapPage : UserControl
         }
 
         var r = res.Value;
+        await LoadBedsAsync();
+        if (IsDisposed || Disposing) return;
         MessageBox.Show(
             this,
             $"Đã chuyển giường thành công cho hồ sơ {r.AdmissionCode}!\n\n" +
             $"• Giường cũ: {r.FromBedLabel} ({r.OldBedDailyRate:N0} đ/ngày)\n" +
-            $"• Đã chốt chặng cũ vào hóa đơn: {r.ChargedDaysOnOldBed} ngày = {r.ChargedAmountOnOldBed:N0} đ\n" +
+            $"• Tạm tính chặng cũ: {r.ChargedAmountOnOldBed:N0} đ\n" +
             $"• Giường mới: {r.ToBedLabel} ({r.NewBedDailyRate:N0} đ/ngày)",
             "Chuyển giường thành công",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
-
-        await LoadBedsAsync();
     }
 
     private sealed record BedTransferOption(int BedId, string Display)

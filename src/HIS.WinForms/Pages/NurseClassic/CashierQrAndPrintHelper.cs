@@ -456,6 +456,8 @@ internal static class CashierQrAndPrintHelper
     {
         using var doc = new PrintDocument();
         doc.DocumentName = $"QuyetToan_{s.AdmissionCode}";
+        int offset = 0;
+        doc.BeginPrint += (_, _) => offset = 0;
 
         doc.PrintPage += (_, e) =>
         {
@@ -496,7 +498,19 @@ internal static class CashierQrAndPrintHelper
                 y += 24;
             }
 
-            DrawRow($"1. Tiền giường ({s.DaysStayed} ngày x {s.DailyRate:N0} đ)", s.BedFee);
+            var lines = s.BedLines ?? [];
+            int limit = Math.Min(lines.Count, offset + Math.Max(1, (bounds.Height - 440) / 22));
+            while (offset < limit)
+            {
+                g.DrawString(lines[offset++], fBody, brush, x, y);
+                y += 22;
+            }
+            if (offset < lines.Count)
+            {
+                e.HasMorePages = true;
+                return;
+            }
+            DrawRow("1. Tổng tiền giường", s.BedFee);
             DrawRow("2. Chi phí thuốc, xét nghiệm & dịch vụ phát sinh", s.OtherServicesFee);
             DrawRow("Tổng chi phí điều trị", s.GrossTotal, true);
             DrawRow($"Trừ BHYT chi trả ({s.BhytCoveragePct:0}%)", s.InsuranceCovered);

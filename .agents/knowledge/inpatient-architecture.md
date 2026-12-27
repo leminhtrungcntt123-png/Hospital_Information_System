@@ -27,7 +27,7 @@
    • A1: BS ghi Tờ điều trị (nhiều lần/ngày theo dd/MM/yyyy HH:mm, chọn ICD-10 & thuốc từ Medications)
    • A2: BS xem/sửa Lịch sử Tờ điều trị từ lúc nhập viện đến hiện tại
    • A3: ĐD ghi & theo dõi Sinh hiệu nội trú theo thời gian
-   • C1: BS & ĐD xem Sơ đồ giường Read-Only (không hiện giá/nút thêm giường)
+   • C1: BS & ĐD xem sơ đồ, chuyển giường và ghi lý do
    • A4: BS Chỉ định xuất viện (tóm tắt lâm sàng, hình thức ra viện, giải phóng giường -> Available)
    │
    ▼
@@ -63,7 +63,7 @@
 | **A2** | Lịch sử Tờ điều trị | Bác sĩ | `14:214` — Xem/sửa toàn bộ phiếu từ lúc nhập viện đến hiện tại |
 | **A3** | Theo dõi Sinh hiệu nội trú | Điều dưỡng / Bác sĩ xem | `14:411` — Chỉ cho BN đang chọn, ĐD khóa theo tài khoản |
 | **A4** | Chỉ định xuất viện | Bác sĩ | `14:641` — Tóm tắt lâm sàng + Hình thức ra viện + Giải phóng giường (không thu tiền) |
-| **C1** | Sơ đồ giường bệnh (Read-Only) | Bác sĩ / Điều dưỡng | `20:274` — Chỉ xem công suất & mở nhanh hồ sơ BN (ẩn nút thêm giường & đơn giá) |
+| **C1** | Sơ đồ và chuyển giường | Bác sĩ / Điều dưỡng | `20:274` — Xem công suất và chọn giường trống ở khoa lâm sàng đích |
 | **T1** | Thu Tạm ứng nhập viện | Thu ngân (`ketoan`) | `30:2` — Gợi ý định mức tạm ứng theo Khoa/BHYT, VietQR/Tiền mặt, lưu `CashierId` & lịch sử |
 | **T2** | Quyết toán ra viện Nội trú | Thu ngân (`ketoan`) | `30:141` — Bảng kê tiền giường/thuốc/CLS − BHYT − Đã tạm ứng → Thu thêm / Hoàn trả |
 | **Admin** | Quản lý Giường nội trú & Định mức tạm ứng | Quản trị viên (`ADMIN`) | Tích hợp vào `AdminNavigation` (*Tổ chức & Nhân sự* + *Danh mục & Tài chính*) |
@@ -74,4 +74,14 @@
 1. **Navigation:** Giữ đúng `navnoitru.png` (Top Ribbon `Trang chủ | Đổi mật khẩu | User | Đăng xuất` + Left Accordion Sidebar `#FFD699` active).
 2. **Khóa người thực hiện:** Bác sĩ khám (A1), Điều dưỡng đo sinh hiệu (A3), Thu ngân thu/hoàn tiền (T1, T2) đều tự động lấy từ tài khoản đang đăng nhập (`UserSession.AccountId`), không cho chọn tên người khác.
 3. **Ràng buộc thời gian:** `AdmissionDate <= ExamDateTime <= Now` (với A1) và `DischargeDate >= AdmissionDate` (với A4).
-4. **Tách bạch Lâm sàng vs Tài chính:** Bác sĩ không thấy đơn giá giường hay số tiền viện phí ở A4/C1; mọi thu/hoàn tiền ở T1/T2 bắt buộc phải có **Ca thu ngân đang mở (`ICashierShiftService`)**.
+4. **Tách bạch Lâm sàng vs Tài chính:** A4 hiển thị thời gian từng chặng, C1 hiển thị đơn giá trong hộp thoại chuyển giường, mọi thu/hoàn tiền ở T1/T2 bắt buộc phải có **Ca thu ngân đang mở (`ICashierShiftService`)**.
+
+
+## Ngày giường nội trú
+
+- Bảng `inpatient_bed_history` lưu thời gian, nhãn giường và đơn giá khi nhận giường. C1 tạm tính khi chuyển. A4 xác định số ngày tính phí, ghi từng chặng vào hóa đơn trong giao dịch ra viện. T2 và cổng bệnh nhân đọc số tiền đã lưu.
+- Đợt điều trị tối đa 4 giờ tính 0. Trên 4 giờ và dưới 24 giờ tính 1 ngày kể cả qua đêm. Từ 24 giờ tính theo chênh lệch ngày lịch. Tử vong, nặng xin về, nặng chuyển viện và chuyển viện sau cấp cứu tính thêm ngày cuối.
+- Hai khoa chia đôi ngày. Từ ba khoa lấy trung bình mức thấp nhất và cao nhất trong các khoa trên 4 giờ. Nếu chỉ một khoa đủ điều kiện thì lấy giá khoa đó.
+- Quy ước riêng của đồ án khi không khoa nào trong ít nhất ba khoa vượt 4 giờ là tính thời lượng từng chặng nhân đơn giá ngày chia 24 giờ, làm tròn đến đồng theo chặng. Tổng đợt tối đa 4 giờ vẫn miễn tiền giường.
+- Cùng khoa gộp các chặng cùng giá. Nếu nhiều mức giá, hai mức có tổng thời gian dài nhất mỗi mức tính nửa ngày. Khi qua nhiều khoa, mỗi khoa lấy mức của chặng dài nhất.
+- Hồ sơ cũ đang điều trị đã ghi tiền giường trước đợt cập nhật cần đối soát để tránh thu trùng. Các hóa đơn cũ đã chốt giữ nguyên số tiền.
