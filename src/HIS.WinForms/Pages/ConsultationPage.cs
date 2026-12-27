@@ -1581,7 +1581,7 @@ public sealed class ConsultationPage : UserControl
             _cboPostMed.ValueMember = "Id";
             _cboPostMed.DataSource = _medications.Where(m => m.IsActive).ToList();
 
-            await RefreshAllTabsAsync();
+            await RefreshAllTabsCoreAsync();
         }
         catch (Exception ex)
         {
@@ -1594,7 +1594,9 @@ public sealed class ConsultationPage : UserControl
         }
     });
 
-    private Task RefreshAllTabsAsync() => _dbGate.RunAsync(async () =>
+    private Task RefreshAllTabsAsync() => _dbGate.RunAsync(RefreshAllTabsCoreAsync);
+
+    private async Task RefreshAllTabsCoreAsync()
     {
         if (_selectedDoctorId <= 0) return;
         try
@@ -1685,7 +1687,7 @@ public sealed class ConsultationPage : UserControl
 
             if (_gridLabOrders.Rows.Count > 0)
             {
-                await OnLabCaseSelectedAsync();
+                await OnLabCaseSelectedCoreAsync();
             }
             else
             {
@@ -1694,7 +1696,7 @@ public sealed class ConsultationPage : UserControl
 
             if (_gridQueue.Rows.Count > 0)
             {
-                await OnQueueSelectedAsync();
+                await OnQueueSelectedCoreAsync();
             }
             else
             {
@@ -1711,9 +1713,11 @@ public sealed class ConsultationPage : UserControl
             _lblStatus.Text = $"Lỗi tải dữ liệu khám: {ex.Message}";
             _lblStatus.ForeColor = ThemeColors.Danger;
         }
-    });
+    }
 
-    private Task OnQueueSelectedAsync() => _dbGate.RunAsync(async () =>
+    private Task OnQueueSelectedAsync() => _dbGate.RunAsync(OnQueueSelectedCoreAsync);
+
+    private async Task OnQueueSelectedCoreAsync()
     {
         if (_suppressQueueSelection) return;
         if (_gridQueue.CurrentRow?.Tag is not QueuePatientDto q) return;
@@ -1733,7 +1737,7 @@ public sealed class ConsultationPage : UserControl
         {
             _lblVitals.Text = "Chưa ghi nhận sinh hiệu cho lượt khám này.";
         }
-    });
+    }
 
     private async Task OnCallNextAsync()
     {
@@ -1877,7 +1881,7 @@ public sealed class ConsultationPage : UserControl
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
 
-            await RefreshAllTabsAsync();
+            await RefreshAllTabsCoreAsync();
             if (holdForLabs) _selectMainTab(1);
         }
         catch (Exception ex)
@@ -1946,7 +1950,9 @@ public sealed class ConsultationPage : UserControl
         _btnCompleteAfterLab.Enabled = false;
     }
 
-    private Task OnLabCaseSelectedAsync() => _dbGate.RunAsync(async () =>
+    private Task OnLabCaseSelectedAsync() => _dbGate.RunAsync(OnLabCaseSelectedCoreAsync);
+
+    private async Task OnLabCaseSelectedCoreAsync()
     {
         if (_suppressLabSelection) return;
         if (_gridLabOrders.CurrentRow?.Tag is not int recordId)
@@ -1993,7 +1999,7 @@ public sealed class ConsultationPage : UserControl
             });
         }
         RebindPostRxGrid();
-    });
+    }
 
     private void OnAddPostPrescriptionItem()
     {
@@ -2054,7 +2060,7 @@ public sealed class ConsultationPage : UserControl
         }
 
         MessageBox.Show(this, "Đã hoàn tất chẩn đoán cuối cùng và chốt ca khám! Hồ sơ đã chuyển sang mục 'Hồ sơ đã hoàn tất'.", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        await RefreshAllTabsAsync();
+        await RefreshAllTabsCoreAsync();
     });
 
     private async Task OnOpenPatientHistoryAsync()

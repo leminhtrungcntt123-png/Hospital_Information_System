@@ -660,9 +660,10 @@ public class InpatientService : IInpatientService
 
                     if (requireAdmissionOrder)
                     {
-                        if (sourceAppointment.StatusId != (int)AppointmentStatusId.Completed)
+                        if (sourceAppointment.StatusId != (int)AppointmentStatusId.Completed &&
+                            sourceAppointment.StatusId != (int)AppointmentStatusId.InProgress)
                         {
-                            return await RollbackAndReturnAsync<int>(transaction, "INVALID_SOURCE_APPOINTMENT_STATUS", "Lượt khám ngoại trú phải ở trạng thái hoàn tất mới có thể tiếp nhận chuyển nội trú.", ct);
+                            return await RollbackAndReturnAsync<int>(transaction, "INVALID_SOURCE_APPOINTMENT_STATUS", "Lượt khám ngoại trú phải ở trạng thái đang khám hoặc hoàn tất mới có thể tiếp nhận chuyển nội trú.", ct);
                         }
                     }
                     else if (sourceAppointment.StatusId != (int)AppointmentStatusId.Completed &&
@@ -769,12 +770,24 @@ public class InpatientService : IInpatientService
                 };
 
                 bed.Status = BedStatus.Occupied;
-                if (sourceAppointment is not null &&
-                    !string.IsNullOrWhiteSpace(sourceAppointment.Reason) &&
-                    sourceAppointment.Reason.Contains(AdmitOrderPrefix, StringComparison.Ordinal))
+                if (sourceAppointment is not null)
                 {
-                    sourceAppointment.Reason = StripAdmitOrderTag(sourceAppointment.Reason);
-                    sourceAppointment.UpdatedAt = LocalNow;
+                    bool changed = false;
+                    if (!string.IsNullOrWhiteSpace(sourceAppointment.Reason) &&
+                        sourceAppointment.Reason.Contains(AdmitOrderPrefix, StringComparison.Ordinal))
+                    {
+                        sourceAppointment.Reason = StripAdmitOrderTag(sourceAppointment.Reason);
+                        changed = true;
+                    }
+                    if (sourceAppointment.StatusId == (int)AppointmentStatusId.InProgress)
+                    {
+                        sourceAppointment.StatusId = (int)AppointmentStatusId.Completed;
+                        changed = true;
+                    }
+                    if (changed)
+                    {
+                        sourceAppointment.UpdatedAt = LocalNow;
+                    }
                 }
 
                 admission.BedHistory.Add(BedBilling.Start(bed, effectiveAdmissionDate));
@@ -1540,9 +1553,10 @@ public class InpatientService : IInpatientService
             return InpatientAccess.Denied<bool>("Bạn không có quyền chỉ định nhập viện cho lượt khám thuộc khoa khác.");
         }
 
-        if (appointment.MedicalRecord is null || appointment.StatusId != (int)AppointmentStatusId.Completed)
+        if (appointment.StatusId != (int)AppointmentStatusId.InProgress &&
+            appointment.StatusId != (int)AppointmentStatusId.Completed)
         {
-            return Result.Failure<bool>("RECORD_INCOMPLETE", "Vui lòng nhập đầy đủ bệnh án ngoại trú và lưu hoàn tất ca khám trước khi chỉ định nhập viện.");
+            return Result.Failure<bool>("RECORD_INCOMPLETE", "Chỉ có thể chỉ định nhập viện cho lượt khám đang khám hoặc đã hoàn tất.");
         }
 
         if (!string.IsNullOrWhiteSpace(appointment.Reason) && appointment.Reason.Contains(AdmitOrderPrefix, StringComparison.Ordinal))
