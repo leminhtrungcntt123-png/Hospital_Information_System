@@ -47,7 +47,7 @@ public static class DoctorNavigation
                 new("doc-completed-records", "Hồ sơ đã hoàn tất", sp => new CompletedRecordsPage(Svc<IDoctorService>(sp)!, Svc<IDepartmentHeadService>(sp)!, session!), AppIcons.Side_AuditLog),
                 new("doc-queue", "Cấp cứu & Phẫu thuật (Classic)", sp => new DoctorConsultationPage(Svc<IDoctorService>(sp), Svc<IDepartmentHeadService>(sp), Svc<IHospitalCatalogService>(sp), actorId, Svc<IDepartmentService>(sp), Svc<IQueueService>(sp), Svc<IInpatientService>(sp), Svc<IServiceScopeFactory>(sp)), AppIcons.Side_Appointments),
                 new("doc-inpatient", "Hồ sơ điều trị nội trú", sp => new InpatientTreatmentPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp), actorId), AppIcons.Side_AuditLog),
-                new("doc-bed-map", "Sơ đồ giường bệnh", sp => new InpatientBedMapPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp)), AppIcons.Side_Rooms)
+                new("doc-bed-map", "Sơ đồ giường bệnh", sp => new InpatientBedMapPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp), null, actorId), AppIcons.Side_Rooms)
             }, AppIcons.Nav_Overview),
             new("doc-patients", "Bệnh nhân", new AdminNavItem[]
             {

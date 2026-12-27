@@ -22,6 +22,8 @@ namespace HIS.DAL.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityAlwaysColumns(modelBuilder);
 
+            modelBuilder.HasSequence("inpatient_admission_code_seq");
+
             modelBuilder.Entity("HIS.Domain.AccessLog", b =>
                 {
                     b.Property<long>("Id")
@@ -1313,6 +1315,21 @@ namespace HIS.DAL.Migrations
                     b.HasIndex("DepartmentId", "Status")
                         .HasDatabaseName("idx_inpatient_admissions_dept_status");
 
+                    b.HasIndex(new[] { "BedId" }, "uq_inpatient_admissions_active_bed")
+                        .IsUnique()
+                        .HasDatabaseName("uq_inpatient_admissions_active_bed")
+                        .HasFilter("status = 'Admitted'");
+
+                    b.HasIndex(new[] { "PatientId" }, "uq_inpatient_admissions_active_patient")
+                        .IsUnique()
+                        .HasDatabaseName("uq_inpatient_admissions_active_patient")
+                        .HasFilter("status = 'Admitted'");
+
+                    b.HasIndex(new[] { "SourceAppointmentId" }, "uq_inpatient_admissions_source_appointment")
+                        .IsUnique()
+                        .HasDatabaseName("uq_inpatient_admissions_source_appointment")
+                        .HasFilter("source_appointment_id IS NOT NULL");
+
                     b.ToTable("inpatient_admissions", (string)null);
                 });
 
@@ -1363,7 +1380,10 @@ namespace HIS.DAL.Migrations
                         .IsUnique()
                         .HasDatabaseName("uq_inpatient_beds_dept_code");
 
-                    b.ToTable("inpatient_beds", (string)null);
+                    b.ToTable("inpatient_beds", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_inpatient_beds_daily_rate_non_negative", "daily_rate >= 0");
+                        });
                 });
 
             modelBuilder.Entity("HIS.Domain.InpatientRecord", b =>
@@ -2128,7 +2148,10 @@ namespace HIS.DAL.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_medications_name_strength");
 
-                    b.ToTable("medications", (string)null);
+                    b.ToTable("medications", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_medications_price_non_negative", "price >= 0");
+                        });
                 });
 
             modelBuilder.Entity("HIS.Domain.Notification", b =>
@@ -2866,7 +2889,10 @@ namespace HIS.DAL.Migrations
                     b.HasIndex("ServiceTypeId")
                         .HasDatabaseName("ix_services_service_type_id");
 
-                    b.ToTable("services", (string)null);
+                    b.ToTable("services", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_services_price_non_negative", "price >= 0");
+                        });
                 });
 
             modelBuilder.Entity("HIS.Domain.ServiceType", b =>

@@ -1,4 +1,5 @@
 using HIS.BLL.Common;
+using HIS.BLL.Options;
 using QRCoder;
 using Xunit;
 
@@ -6,6 +7,14 @@ namespace HIS.Tests.Unit;
 
 public class VietQrTests
 {
+    private static BillingOptions CreateUatBillingOptions() => new()
+    {
+        BankCode = "ICB",
+        BankName = "VietinBank",
+        AccountNumber = "0000000000",
+        AccountName = "UAT KHONG CHUYEN TIEN"
+    };
+
     [Fact]
     public void GetBankBin_KnownCodes_ReturnsCorrectBin()
     {
@@ -44,6 +53,73 @@ public class VietQrTests
         Assert.Contains("5802VN", payload);          // VN
         Assert.Contains("6304", payload);            // CRC indicator
         Assert.True(payload.Length > 80);
+    }
+
+    [Theory]
+    [InlineData(150000, "TT UAT-OP-10", "TT UAT OP 10")]
+    [InlineData(2000000, "TU NT01", "TU NT01")]
+    [InlineData(1500000, "QT NT01", "QT NT01")]
+    public void TryGeneratePayload_AndParsePayload_MatchesUatOutpatientT1T2Offline(
+        decimal amount, string rawMessage, string expectedPurpose)
+    {
+        var options = CreateUatBillingOptions();
+        bool ok = VietQrBuilder.TryGeneratePayload(options, amount, rawMessage, out var payload, out var error);
+
+        Assert.True(ok, error);
+        Assert.Null(error);
+        Assert.NotNull(payload);
+
+        var parsed = VietQrBuilder.ParsePayload(payload);
+        Assert.NotNull(parsed);
+        Assert.True(parsed!.CrcValid);
+        Assert.Equal("970415", parsed.BankBin);
+        Assert.Equal("0000000000", parsed.AccountNumber);
+        Assert.Equal(amount, parsed.Amount);
+        Assert.Equal(expectedPurpose, parsed.Purpose);
+
+        // Verify offline QRCoder PNG generation produces valid PNG bytes
+        using var qrGenerator = new QRCodeGenerator();
+        using var qrCodeData = qrGenerator.CreateQrCode(payload!, QRCodeGenerator.ECCLevel.M);
+        using var qrCode = new PngByteQRCode(qrCodeData);
+        var bytes = qrCode.GetGraphic(10);
+        Assert.True(bytes.Length > 100);
+        Assert.Equal(0x89, bytes[0]);
+        Assert.Equal((byte)'P', bytes[1]);
+        Assert.Equal((byte)'N', bytes[2]);
+        Assert.Equal((byte)'G', bytes[3]);
+    }
+
+    [Theory]
+    [InlineData("UNKNOWN", "0000000000", "UAT", 150000, "TT OP1")]
+    [InlineData("ICB", "", "UAT", 150000, "TT OP1")]
+    [InlineData("ICB", "0000000000", "", 150000, "TT OP1")]
+    [InlineData("ICB", "0000000000", "UAT", 0, "TT OP1")]
+    [InlineData("ICB", "0000000000", "UAT", -5000, "TT OP1")]
+    [InlineData("ICB", "0000000000", "UAT", 150000, "")]
+    public void TryGeneratePayload_InvalidConfigOrAmount_BlocksGeneration(
+        string bankCode, string accountNo, string accountName, decimal amount, string message)
+    {
+        var options = new BillingOptions
+        {
+            BankCode = bankCode,
+            AccountNumber = accountNo,
+            AccountName = accountName
+        };
+
+        bool ok = VietQrBuilder.TryGeneratePayload(options, amount, message, out var payload, out var error);
+
+        Assert.False(ok);
+        Assert.Null(payload);
+        Assert.False(string.IsNullOrWhiteSpace(error));
+    }
+
+    [Fact]
+    public void TryGeneratePayload_NullOptions_BlocksGeneration()
+    {
+        bool ok = VietQrBuilder.TryGeneratePayload(null, 150000m, "TT UAT-OP-10", out var payload, out var error);
+        Assert.False(ok);
+        Assert.Null(payload);
+        Assert.False(string.IsNullOrWhiteSpace(error));
     }
 
     [Fact]

@@ -62,7 +62,7 @@ public sealed class BookingConfigPage : UserControl
 
         _cboCategory = new ComboBox
         {
-            Width = 150,
+            Width = 245,
             DropDownStyle = ComboBoxStyle.DropDownList,
             Margin = new Padding(4),
             Font = UiHelper.BodyFont,
@@ -112,8 +112,9 @@ public sealed class BookingConfigPage : UserControl
         };
 
         _shell.BodyPanel.Controls.Clear();
+        _shell.Grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _shell.Grid.CellClick += async (_, _) => await OnGridSelectionChangedAsync();
-        _shell.Grid.SelectionChanged += async (_, _) => await OnGridSelectionChangedAsync();
+        _shell.Grid.CurrentCellChanged += async (_, _) => await OnGridSelectionChangedAsync();
         splitMain.Panel1.Controls.Add(DataGridViewHelper.CreateBlueGridFrame(_shell.Grid));
 
         // Right panel: Editor (top) + History (fill)
@@ -146,7 +147,7 @@ public sealed class BookingConfigPage : UserControl
             ColumnCount = 2,
             RowCount = 5
         };
-        editTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+        editTbl.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         editTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         _lblSelectedKey = new Label { AutoSize = true, Font = new Font("Segoe UI", 9.5F, FontStyle.Bold), ForeColor = ThemeColors.DarkBlue, Text = "Chưa chọn cấu hình" };
@@ -188,10 +189,13 @@ public sealed class BookingConfigPage : UserControl
             SelectionMode = DataGridViewSelectionMode.FullRowSelect
         };
         DataGridViewHelper.ConfigureGrid(_gridHistory);
+        _gridHistory.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         grpHistory.Controls.Add(DataGridViewHelper.CreateBlueGridFrame(_gridHistory));
 
         rightPanel.Controls.Add(grpEdit, 0, 0);
         rightPanel.Controls.Add(grpHistory, 0, 1);
+        splitMain.Panel2.AutoScroll = true;
+        rightPanel.MinimumSize = new Size(520, 465);
         splitMain.Panel2.Controls.Add(rightPanel);
 
         _shell.BodyPanel.Controls.Add(splitMain);
@@ -235,6 +239,13 @@ public sealed class BookingConfigPage : UserControl
                          || x.Description.Contains(kw, StringComparison.OrdinalIgnoreCase)))
             .ToList();
 
+        _selected = null;
+        _btnSave.Enabled = false;
+        _gridHistory.DataSource = null;
+        _lblSelectedKey.Text = "Chưa chọn cấu hình";
+        _lblSelectedMeta.Text = string.Empty;
+        _txtValue.Clear();
+        _txtReason.Clear();
         _shell.Grid.DataSource = filtered.Select(x => new
         {
             x.Id,
@@ -253,6 +264,9 @@ public sealed class BookingConfigPage : UserControl
         if (_shell.Grid.Columns["DonVi"] is { } c4) c4.HeaderText = "Đơn vị";
         if (_shell.Grid.Columns["ChoSua"] is { } c5) c5.HeaderText = "Sửa";
         if (_shell.Grid.Columns["CapNhat"] is { } c6) c6.HeaderText = "Cập nhật";
+
+        foreach (DataGridViewColumn column in _shell.Grid.Columns)
+            column.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
 
         _shell.RecordCountLabel.Text = $"Tổng số: {filtered.Count} cấu hình";
     }
@@ -306,6 +320,8 @@ public sealed class BookingConfigPage : UserControl
             if (_gridHistory.Columns["GiaTriMoi"] is { } h3) h3.HeaderText = "Giá trị mới";
             if (_gridHistory.Columns["NguoiSua"] is { } h4) h4.HeaderText = "Người sửa";
             if (_gridHistory.Columns["LyDo"] is { } h5) h5.HeaderText = "Lý do";
+            foreach (DataGridViewColumn column in _gridHistory.Columns)
+                column.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
         }
         catch (Exception ex)
         {
@@ -316,7 +332,8 @@ public sealed class BookingConfigPage : UserControl
 
     private async Task SaveConfigAsync()
     {
-        if (_configService == null || _selected == null) return;
+        if (_configService == null || _selected == null ||
+            _shell.Grid.CurrentRow?.Cells["Id"].Value is not int id || id != _selected.Id) return;
 
         var res = await _configService.UpdateAsync(new UpdateSystemConfigRequest(
             _selected.ConfigKey,

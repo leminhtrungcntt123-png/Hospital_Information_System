@@ -1193,22 +1193,25 @@ public class DoctorService : IDoctorService
         _context.LabResults.Add(labResult);
         labOrder.Status = LabOrderStatus.Completed;
 
-        // Nếu tất cả chỉ định CLS của bệnh án đã có kết quả, tự động chuyển lượt khám sang ReadyForResultReview (Tầng 3a)
-        bool hasOtherPendingLabs = await _context.LabOrders
-            .AnyAsync(l => l.MedicalRecordId == labOrder.MedicalRecordId
-                        && l.Id != labOrder.Id
-                        && l.Status != LabOrderStatus.Completed, cancellationToken);
-
-        var appointment = labOrder.MedicalRecord.Appointment;
-        if (!hasOtherPendingLabs && appointment.StatusId == (int)AppointmentStatusId.InProgress)
-        {
-            appointment.QueueStage = QueueStage.ReadyForResultReview;
-            appointment.ReadyAt = DateTime.SpecifyKind(now, DateTimeKind.Unspecified);
-            appointment.UpdatedAt = now;
-        }
-
+        await UpdateResultQueueAsync(labOrder, now, cancellationToken);
         await _context.SaveChangesAsync(cancellationToken);
         return Result.Success();
+    }
+
+    private async Task UpdateResultQueueAsync(LabOrder order, DateTime now, CancellationToken ct)
+    {
+        var appointment = order.MedicalRecord.Appointment;
+        if (appointment.StatusId != (int)AppointmentStatusId.InProgress) return;
+
+        // Phiếu hiện tại đã kết thúc trong ChangeTracker, chưa ghi xuống DB.
+        if (await _context.LabOrders.AnyAsync(other =>
+                other.MedicalRecordId == order.MedicalRecordId && other.Id != order.Id &&
+                other.Status != LabOrderStatus.Completed && other.Status != LabOrderStatus.NotPerformed, ct))
+            return;
+
+        appointment.QueueStage = QueueStage.ReadyForResultReview;
+        appointment.ReadyAt = DateTime.SpecifyKind(now, DateTimeKind.Unspecified);
+        appointment.UpdatedAt = now;
     }
 
     private async Task ClearCurrentQueueCallIfMatchedAsync(Appointment appointment, DateTime now, CancellationToken ct)
@@ -1305,6 +1308,7 @@ public class DoctorService : IDoctorService
             Details = $"{oldStatus} -> NotPerformed | Lý do: {labOrder.NotPerformedReason}"
         });
 
+        await UpdateResultQueueAsync(labOrder, _timeProvider.GetLocalNow().DateTime, cancellationToken);
         await _context.SaveChangesAsync(cancellationToken);
         return Result.Success();
     }

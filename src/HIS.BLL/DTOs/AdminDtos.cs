@@ -59,7 +59,9 @@ public record AdminAccountRow(
     string RoleName,
     string? Department,
     bool IsActive,
-    bool CanChangeStatus);
+    bool CanChangeStatus,
+    DateTime? LockedUntil = null,
+    int FailedLoginCount = 0);
 
 public record RevenueDay(
     DateOnly Date,

@@ -96,7 +96,7 @@ public class InpatientWorkflowTests
         await using var db = CreateUnusedNpgsqlContext();
         var service = new InpatientService(db, new VietnamTimeProvider());
 
-        var res = await service.CreateBedAsync(1, "P201", "G01", -100m);
+        var res = await service.CreateBedAsync(1, 1, "P201", "G01", -100m);
 
         Assert.False(res.IsSuccess);
         Assert.Equal("INVALID_RATE", res.Error.Code);
@@ -156,7 +156,7 @@ public class InpatientWorkflowTests
         await using var db = CreateUnusedNpgsqlContext();
         var service = new InpatientService(db, new VietnamTimeProvider());
 
-        var res = await service.UpdateBedAsync(new UpdateBedRequest(1, "P201", -50_000m, BedStatus.Available));
+        var res = await service.UpdateBedAsync(1, new UpdateBedRequest(1, "P201", -50_000m, BedStatus.Available));
 
         Assert.False(res.IsSuccess);
         Assert.Equal("INVALID_RATE", res.Error.Code);
@@ -168,7 +168,7 @@ public class InpatientWorkflowTests
         await using var db = CreateUnusedNpgsqlContext();
         var service = new InpatientService(db, new VietnamTimeProvider());
 
-        var res = await service.SaveDepositQuotaAsync(1, -1_000_000m, 500_000m);
+        var res = await service.SaveDepositQuotaAsync(1, 1, -1_000_000m, 500_000m);
 
         Assert.False(res.IsSuccess);
         Assert.Equal("INVALID_QUOTA", res.Error.Code);

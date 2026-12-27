@@ -6,11 +6,12 @@ namespace HIS.BLL.Interfaces;
 
 public interface IInpatientService
 {
-    Task<IReadOnlyList<InpatientBedDto>> GetBedsAsync(int? departmentId = null, BedStatus? status = null, CancellationToken ct = default);
-    Task<BedOccupancySummaryDto> GetBedOccupancySummaryAsync(int? departmentId = null, CancellationToken ct = default);
-    Task<Result<int>> CreateBedAsync(int departmentId, string roomNumber, string bedCode, decimal dailyRate, CancellationToken ct = default);
+    Task<IReadOnlyList<InpatientBedDto>> GetBedsAsync(int actorAccountId, int? departmentId = null, BedStatus? status = null, CancellationToken ct = default);
+    Task<BedOccupancySummaryDto> GetBedOccupancySummaryAsync(int actorAccountId, int? departmentId = null, CancellationToken ct = default);
+    Task<Result<int>> CreateBedAsync(int actorAccountId, int departmentId, string roomNumber, string bedCode, decimal dailyRate, CancellationToken ct = default);
 
     Task<IReadOnlyList<InpatientAdmissionListItemDto>> GetAdmissionsAsync(
+        int actorAccountId,
         string? keyword = null,
         int? departmentId = null,
         InpatientAdmissionStatus? status = null,
@@ -61,7 +62,7 @@ public interface IInpatientService
     Task<IReadOnlyList<MedicationOptionDto>> GetMedicationOptionsAsync(string? keyword = null, CancellationToken ct = default);
     Task<IReadOnlyList<ServiceOptionDto>> GetServiceOptionsAsync(string? keyword = null, CancellationToken ct = default);
     Task<Result<int>> RecordInpatientChargeAsync(int actorAccountId, RecordInpatientChargeRequest request, CancellationToken ct = default);
-    Task<IReadOnlyList<InpatientChargeItemDto>> GetInpatientChargesAsync(int admissionId, CancellationToken ct = default);
+    Task<IReadOnlyList<InpatientChargeItemDto>> GetInpatientChargesAsync(int actorAccountId, int admissionId, CancellationToken ct = default);
     Task<IReadOnlyList<InpatientLookupOptionDto>> GetDoctorsForAdmissionAsync(int departmentId, DateOnly date, CancellationToken ct = default);
 
     Task<Result<bool>> CreateOutpatientAdmissionOrderAsync(
@@ -77,24 +78,28 @@ public interface IInpatientService
         CancellationToken ct = default);
 
     Task<IReadOnlyList<PendingAdmissionOrderDto>> GetPendingOutpatientAdmissionOrdersAsync(
+        int actorAccountId,
         int? departmentId = null,
         string? keyword = null,
         CancellationToken ct = default);
 
     Task<IReadOnlyList<UnadmittedPatientDto>> GetUnadmittedPatientsAsync(
+        int actorAccountId,
         string? keyword = null,
         CancellationToken ct = default);
 
-    Task<Result<bool>> UpdateBedAsync(UpdateBedRequest request, CancellationToken ct = default);
+    Task<Result<bool>> UpdateBedAsync(int actorAccountId, UpdateBedRequest request, CancellationToken ct = default);
 
     Task<IReadOnlyList<DepartmentDepositQuotaDto>> GetDepositQuotasAsync(CancellationToken ct = default);
-    Task<Result<bool>> SaveDepositQuotaAsync(int departmentId, decimal standardAmount, decimal bhytAmount, CancellationToken ct = default);
+    Task<Result<bool>> SaveDepositQuotaAsync(int actorAccountId, int departmentId, decimal standardAmount, decimal bhytAmount, CancellationToken ct = default);
 
     Task<IReadOnlyList<InpatientDepositSummaryDto>> GetInpatientDepositListAsync(
+        int actorAccountId,
         string? keyword = null,
         CancellationToken ct = default);
 
     Task<IReadOnlyList<InpatientDepositHistoryItemDto>> GetInpatientDepositHistoryAsync(
+        int actorAccountId,
         int? admissionId = null,
         CancellationToken ct = default);
 
@@ -105,6 +110,7 @@ public interface IInpatientService
         CancellationToken ct = default);
 
     Task<IReadOnlyList<InpatientDischargeSettlementItemDto>> GetDischargeSettlementsAsync(
+        int actorAccountId,
         string? keyword = null,
         bool includeSettled = false,
         CancellationToken ct = default);

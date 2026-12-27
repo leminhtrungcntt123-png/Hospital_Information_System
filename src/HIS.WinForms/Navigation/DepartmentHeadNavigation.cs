@@ -62,7 +62,7 @@ public static class DepartmentHeadNavigation
             new("dept-supervision", "Nội trú & Nhân sự khoa", new AdminNavItem[]
             {
                 new("dept-inpatient-treatment", "Hồ sơ điều trị nội trú", sp => new InpatientTreatmentPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp), actorId), AppIcons.Side_AuditLog),
-                new("dept-bed-map", "Sơ đồ giường bệnh", sp => new InpatientBedMapPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp)), AppIcons.Side_Rooms),
+                new("dept-bed-map", "Sơ đồ giường bệnh", sp => new InpatientBedMapPage(Svc<IInpatientService>(sp), Svc<IDepartmentService>(sp), null, actorId), AppIcons.Side_Rooms),
                 new("dept-resources", "Nhân sự, Phòng & Bệnh nhân", sp => new DepartmentResourcesPage(Svc<IDepartmentHeadService>(sp), actorId), AppIcons.Side_Staff)
             }, AppIcons.Nav_OrgStaff)
         };

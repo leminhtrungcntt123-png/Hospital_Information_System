@@ -85,7 +85,7 @@ public sealed class DoctorPatientsPage : UserControl
             return;
         }
 
-        _patients = await _deptService.GetPatientsAsync(_ctx.DepartmentId);
+        _patients = await _deptService.GetPatientsAsync(_ctx.DepartmentId, _actorId);
         BindGrid();
         _lblStatus.Text = $"Đã tải {_patients.Count} bệnh nhân thuộc khoa {_ctx.DepartmentName}.";
     }

@@ -96,6 +96,10 @@ public class AppDbContext : DbContext
 
         modelBuilder.UseIdentityAlwaysColumns();
 
+        modelBuilder.HasSequence<long>("inpatient_admission_code_seq")
+            .StartsAt(1)
+            .IncrementsBy(1);
+
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
 
         foreach (var entityType in modelBuilder.Model.GetEntityTypes())

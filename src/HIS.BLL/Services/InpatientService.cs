@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentValidation;
@@ -9,6 +10,8 @@ using HIS.BLL.Validators;
 using HIS.DAL;
 using HIS.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 
 namespace HIS.BLL.Services;
 
@@ -23,6 +26,7 @@ public class InpatientService : IInpatientService
     private static readonly Regex AdmitOrderRegex = new(@"\[ADMIT_ORDER\|(?<payload>[^\]]*)\]", RegexOptions.Compiled);
     private static readonly object QuotaFileLock = new();
     private static readonly string QuotaConfigPath = Path.Combine(AppContext.BaseDirectory, "inpatient_deposit_quotas.json");
+    private static long _fallbackAdmissionSeq;
 
     private readonly AppDbContext _context;
     private readonly TimeProvider _timeProvider;
@@ -35,8 +39,18 @@ public class InpatientService : IInpatientService
 
     private DateTime LocalNow => DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Unspecified);
 
-    public async Task<IReadOnlyList<InpatientBedDto>> GetBedsAsync(int? departmentId = null, BedStatus? status = null, CancellationToken ct = default)
+    public async Task<IReadOnlyList<InpatientBedDto>> GetBedsAsync(
+        int actorAccountId,
+        int? departmentId = null,
+        BedStatus? status = null,
+        CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.TryResolveDepartmentFilter(departmentId, out var effectiveDepartmentId))
+        {
+            return Array.Empty<InpatientBedDto>();
+        }
+
         var query = _context.InpatientBeds
             .AsNoTracking()
             .Include(b => b.Department)
@@ -44,9 +58,9 @@ public class InpatientService : IInpatientService
                 .ThenInclude(a => a.Patient)
             .Where(b => b.IsActive);
 
-        if (departmentId.HasValue)
+        if (effectiveDepartmentId.HasValue)
         {
-            query = query.Where(b => b.DepartmentId == departmentId.Value);
+            query = query.Where(b => b.DepartmentId == effectiveDepartmentId.Value);
         }
 
         if (status.HasValue)
@@ -77,15 +91,24 @@ public class InpatientService : IInpatientService
         }).ToList();
     }
 
-    public async Task<BedOccupancySummaryDto> GetBedOccupancySummaryAsync(int? departmentId = null, CancellationToken ct = default)
+    public async Task<BedOccupancySummaryDto> GetBedOccupancySummaryAsync(
+        int actorAccountId,
+        int? departmentId = null,
+        CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.TryResolveDepartmentFilter(departmentId, out var effectiveDepartmentId))
+        {
+            return new BedOccupancySummaryDto(0, 0, 0, 0, 0.0, 0);
+        }
+
         var bedQuery = _context.InpatientBeds.AsNoTracking().Where(b => b.IsActive);
         var admissionQuery = _context.InpatientAdmissions.AsNoTracking().Where(a => a.Status == InpatientAdmissionStatus.Admitted);
 
-        if (departmentId.HasValue)
+        if (effectiveDepartmentId.HasValue)
         {
-            bedQuery = bedQuery.Where(b => b.DepartmentId == departmentId.Value);
-            admissionQuery = admissionQuery.Where(a => a.DepartmentId == departmentId.Value);
+            bedQuery = bedQuery.Where(b => b.DepartmentId == effectiveDepartmentId.Value);
+            admissionQuery = admissionQuery.Where(a => a.DepartmentId == effectiveDepartmentId.Value);
         }
 
         var beds = await bedQuery.Select(b => b.Status).ToListAsync(ct);
@@ -99,8 +122,19 @@ public class InpatientService : IInpatientService
         return new BedOccupancySummaryDto(total, occupied, available, maintenance, rate, activeInpatients);
     }
 
-    public async Task<Result<int>> CreateBedAsync(int departmentId, string roomNumber, string bedCode, decimal dailyRate, CancellationToken ct = default)
+    public async Task<Result<int>> CreateBedAsync(
+        int actorAccountId,
+        int departmentId,
+        string roomNumber,
+        string bedCode,
+        decimal dailyRate,
+        CancellationToken ct = default)
     {
+        if (actorAccountId <= 0)
+        {
+            return InpatientAccess.Denied<int>("Chỉ quản trị viên mới được phép tạo giường bệnh.");
+        }
+
         if (departmentId <= 0 || string.IsNullOrWhiteSpace(roomNumber) || string.IsNullOrWhiteSpace(bedCode))
         {
             return Result.Failure<int>("INVALID_BED", "Vui lòng nhập đầy đủ khoa, số phòng và mã giường.");
@@ -109,6 +143,12 @@ public class InpatientService : IInpatientService
         if (dailyRate < 0)
         {
             return Result.Failure<int>("INVALID_RATE", "Đơn giá giường/ngày không hợp lệ.");
+        }
+
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanManageBedsAndQuotas)
+        {
+            return InpatientAccess.Denied<int>("Chỉ quản trị viên mới được phép tạo giường bệnh.");
         }
 
         var deptExists = await _context.Departments.AnyAsync(d => d.Id == departmentId, ct);
@@ -135,16 +175,35 @@ public class InpatientService : IInpatientService
         };
 
         _context.InpatientBeds.Add(bed);
-        await _context.SaveChangesAsync(ct);
+        try
+        {
+            await _context.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (TryMapInpatientDbException(ex, out var mapped))
+        {
+            return Result.Failure<int>(mapped);
+        }
+        catch (PostgresException pgEx) when (TryMapPostgresException(pgEx, out var mapped))
+        {
+            return Result.Failure<int>(mapped);
+        }
+
         return Result.Success(bed.Id);
     }
 
     public async Task<IReadOnlyList<InpatientAdmissionListItemDto>> GetAdmissionsAsync(
+        int actorAccountId,
         string? keyword = null,
         int? departmentId = null,
         InpatientAdmissionStatus? status = null,
         CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.TryResolveDepartmentFilter(departmentId, out var effectiveDepartmentId))
+        {
+            return Array.Empty<InpatientAdmissionListItemDto>();
+        }
+
         var query = _context.InpatientAdmissions
             .AsNoTracking()
             .Include(a => a.Patient)
@@ -155,9 +214,9 @@ public class InpatientService : IInpatientService
             .Include(a => a.VitalSigns)
             .AsQueryable();
 
-        if (departmentId.HasValue)
+        if (effectiveDepartmentId.HasValue)
         {
-            query = query.Where(a => a.DepartmentId == departmentId.Value);
+            query = query.Where(a => a.DepartmentId == effectiveDepartmentId.Value);
         }
 
         if (status.HasValue)
@@ -208,6 +267,12 @@ public class InpatientService : IInpatientService
         string? ipAddress = null,
         CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanReadClinicalInpatient)
+        {
+            return InpatientAccess.Denied<InpatientAdmissionDetailDto>("Bạn không có quyền truy cập hồ sơ nội trú.");
+        }
+
         var admission = await _context.InpatientAdmissions
             .AsNoTracking()
             .Include(a => a.Patient)
@@ -224,27 +289,43 @@ public class InpatientService : IInpatientService
         }
 
         var now = _timeProvider.GetLocalNow().DateTime;
+        if (!scope.CanAccessDepartment(admission.DepartmentId))
+        {
+            _context.AccessLogs.Add(new AccessLog
+            {
+                AccountId = scope.AccountId,
+                PatientId = null,
+                Action = "VIEW_INPATIENT_RECORD_DENIED",
+                EntityName = nameof(InpatientAdmission),
+                EntityId = admission.Id,
+                IsSuccess = false,
+                Severity = "WARNING",
+                OccurredAt = now,
+                IpAddress = ipAddress,
+                Details = "Từ chối truy cập hồ sơ nội trú ngoài phạm vi khoa phụ trách."
+            });
+            await _context.SaveChangesAsync(ct);
+            return InpatientAccess.Denied<InpatientAdmissionDetailDto>("Bạn không có quyền truy cập hồ sơ nội trú thuộc khoa khác.");
+        }
+
         var endDate = admission.DischargeDate ?? now;
         var daysStayed = CalculateDaysStayed(admission.AdmissionDate, endDate);
         var estimatedBedFee = daysStayed * admission.Bed.DailyRate;
 
-        if (actorAccountId > 0)
+        _context.AccessLogs.Add(new AccessLog
         {
-            _context.AccessLogs.Add(new AccessLog
-            {
-                AccountId = actorAccountId,
-                PatientId = admission.PatientId,
-                Action = "VIEW_INPATIENT_RECORD",
-                EntityName = nameof(InpatientAdmission),
-                EntityId = admission.Id,
-                IsSuccess = true,
-                Severity = "INFO",
-                OccurredAt = now,
-                IpAddress = ipAddress,
-                Details = $"Xem hồ sơ nội trú {admission.AdmissionCode}"
-            });
-            await _context.SaveChangesAsync(ct);
-        }
+            AccountId = scope.AccountId,
+            PatientId = admission.PatientId,
+            Action = "VIEW_INPATIENT_RECORD",
+            EntityName = nameof(InpatientAdmission),
+            EntityId = admission.Id,
+            IsSuccess = true,
+            Severity = "INFO",
+            OccurredAt = now,
+            IpAddress = ipAddress,
+            Details = $"Xem hồ sơ nội trú {admission.AdmissionCode}"
+        });
+        await _context.SaveChangesAsync(ct);
 
         var records = admission.Records
             .OrderByDescending(r => r.ExamDateTime)
@@ -320,91 +401,47 @@ public class InpatientService : IInpatientService
         string? ipAddress = null,
         CancellationToken ct = default)
     {
+        if (actorAccountId <= 0)
+        {
+            return InpatientAccess.Denied<int>("Thiếu thông tin tài khoản thực hiện tiếp nhận nhập viện.");
+        }
+
         var validation = await new CreateAdmissionRequestValidator().ValidateAsync(request, ct);
         if (!validation.IsValid)
         {
             return Result.Failure<int>("VALIDATION_ERROR", validation.Errors[0].ErrorMessage);
         }
 
-        var patient = await _context.Patients.FirstOrDefaultAsync(p => p.Id == request.PatientId, ct);
-        if (patient is null)
+        if (request.SourceAppointmentId.HasValue && request.SourceAppointmentId.Value <= 0)
         {
-            return Result.Failure<int>("PATIENT_NOT_FOUND", "Không tìm thấy bệnh nhân.");
+            return Result.Failure<int>("INVALID_SOURCE_APPOINTMENT", "Mã lượt khám nguồn không hợp lệ.");
         }
 
-        var alreadyAdmitted = await _context.InpatientAdmissions
-            .AnyAsync(a => a.PatientId == request.PatientId && a.Status == InpatientAdmissionStatus.Admitted, ct);
-        if (alreadyAdmitted)
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanAdmitInpatient)
         {
-            return Result.Failure<int>("ALREADY_ADMITTED", "Bệnh nhân hiện đang có hồ sơ nội trú chưa xuất viện.");
+            return InpatientAccess.Denied<int>("Chỉ điều dưỡng khoa lâm sàng đang hoạt động mới được tiếp nhận nhập viện.");
         }
 
-        var bed = await _context.InpatientBeds.FirstOrDefaultAsync(b => b.Id == request.BedId && b.IsActive, ct);
-        if (bed is null)
+        if (!scope.CanAccessDepartment(request.DepartmentId))
         {
-            return Result.Failure<int>("BED_NOT_FOUND", "Không tìm thấy giường bệnh.");
+            return InpatientAccess.Denied<int>("Bạn không thể tiếp nhận bệnh nhân vào khoa ngoài phạm vi phụ trách.");
         }
 
-        if (bed.DepartmentId != request.DepartmentId)
-        {
-            return Result.Failure<int>("BED_DEPARTMENT_MISMATCH", "Giường bệnh không thuộc khoa đã chọn.");
-        }
-
-        if (bed.Status != BedStatus.Available)
-        {
-            return Result.Failure<int>("BED_UNAVAILABLE", $"Giường {bed.BedCode} hiện không trống.");
-        }
-
-        var doctorExists = await _context.Doctors.AnyAsync(d => d.Id == request.AttendingDoctorId, ct);
-        if (!doctorExists)
-        {
-            return Result.Failure<int>("DOCTOR_NOT_FOUND", "Không tìm thấy bác sĩ phụ trách.");
-        }
-
-        var now = _timeProvider.GetLocalNow().DateTime;
-        var admissionDate = request.AdmissionDate ?? now;
-        var countToday = await _context.InpatientAdmissions.CountAsync(ct);
-        var admissionCode = $"NT-{now:yyyyMMdd}-{(countToday + 1):D4}";
-
-        var admission = new InpatientAdmission
-        {
-            AdmissionCode = admissionCode,
-            PatientId = request.PatientId,
-            DepartmentId = request.DepartmentId,
-            BedId = request.BedId,
-            AttendingDoctorId = request.AttendingDoctorId,
-            SourceAppointmentId = request.SourceAppointmentId,
-            AdmissionDate = admissionDate,
-            AdmissionReason = request.AdmissionReason.Trim(),
-            InitialDiagnosis = request.InitialDiagnosis.Trim(),
-            Status = InpatientAdmissionStatus.Admitted,
-            CreatedAt = now,
-            UpdatedAt = now
-        };
-
-        bed.Status = BedStatus.Occupied;
-        _context.InpatientAdmissions.Add(admission);
-        await _context.SaveChangesAsync(ct);
-
-        if (actorAccountId > 0)
-        {
-            _context.AccessLogs.Add(new AccessLog
-            {
-                AccountId = actorAccountId,
-                PatientId = admission.PatientId,
-                Action = "ADMIT_PATIENT",
-                EntityName = nameof(InpatientAdmission),
-                EntityId = admission.Id,
-                IsSuccess = true,
-                Severity = "INFO",
-                OccurredAt = now,
-                IpAddress = ipAddress,
-                Details = $"Tiếp nhận nội trú {admission.AdmissionCode} vào giường {bed.BedCode}"
-            });
-            await _context.SaveChangesAsync(ct);
-        }
-
-        return Result.Success(admission.Id);
+        return await AdmitPatientInternalAsync(
+            scope,
+            request.PatientId,
+            request.DepartmentId,
+            request.BedId,
+            request.AttendingDoctorId,
+            request.AdmissionReason,
+            request.InitialDiagnosis,
+            request.AdmissionDate,
+            request.SourceAppointmentId,
+            requireAdmissionOrder: false,
+            allowDiagnosisFromRecord: false,
+            ipAddress,
+            ct);
     }
 
     public async Task<Result<int>> TransferOutpatientToInpatientAsync(
@@ -413,45 +450,353 @@ public class InpatientService : IInpatientService
         string? ipAddress = null,
         CancellationToken ct = default)
     {
-        var appointment = await _context.Appointments
-            .Include(a => a.MedicalRecord)
-            .FirstOrDefaultAsync(a => a.Id == request.AppointmentId, ct);
+        if (actorAccountId <= 0)
+        {
+            return InpatientAccess.Denied<int>("Thiếu thông tin tài khoản thực hiện tiếp nhận chuyển nội trú.");
+        }
 
-        if (appointment is null)
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanAdmitInpatient)
+        {
+            return InpatientAccess.Denied<int>("Chỉ điều dưỡng khoa lâm sàng đang hoạt động mới được tiếp nhận chuyển nội trú.");
+        }
+
+        if (!scope.CanAccessDepartment(request.DepartmentId))
+        {
+            return InpatientAccess.Denied<int>("Bạn chỉ có thể tiếp nhận bệnh nhân vào khoa của mình.");
+        }
+
+        if (request.AppointmentId <= 0)
+        {
+            return Result.Failure<int>("INVALID_SOURCE_APPOINTMENT", "Vui lòng chọn lượt khám ngoại trú hợp lệ.");
+        }
+
+        if (request.BedId <= 0)
+        {
+            return Result.Failure<int>("VALIDATION_ERROR", "Vui lòng chọn giường bệnh.");
+        }
+
+        if (request.AttendingDoctorId <= 0)
+        {
+            return Result.Failure<int>("VALIDATION_ERROR", "Vui lòng chọn bác sĩ phụ trách.");
+        }
+
+        var apptMeta = await _context.Appointments
+            .AsNoTracking()
+            .Where(a => a.Id == request.AppointmentId)
+            .Select(a => new { a.PatientId })
+            .FirstOrDefaultAsync(ct);
+
+        if (apptMeta is null)
         {
             return Result.Failure<int>("APPOINTMENT_NOT_FOUND", "Không tìm thấy lượt khám ngoại trú.");
         }
 
-        if (string.IsNullOrWhiteSpace(request.InitialDiagnosis) &&
-            string.IsNullOrWhiteSpace(appointment.MedicalRecord?.PrimaryDiagnosisDesc) &&
-            string.IsNullOrWhiteSpace(appointment.MedicalRecord?.Conclusion))
-        {
-            return Result.Failure<int>("MISSING_DIAGNOSIS", "Chưa có chẩn đoán bệnh án ngoại trú hoặc chẩn đoán sơ bộ. Vui lòng nhập trước khi tiếp nhận.");
-        }
+        var reason = string.IsNullOrWhiteSpace(request.AdmissionReason)
+            ? "Chuyển từ khám ngoại trú sang điều trị nội trú"
+            : request.AdmissionReason.Trim();
 
-        var diagnosis = !string.IsNullOrWhiteSpace(request.InitialDiagnosis)
-            ? request.InitialDiagnosis.Trim()
-            : appointment.MedicalRecord?.PrimaryDiagnosisDesc
-              ?? appointment.MedicalRecord?.Conclusion!;
-
-        var createRequest = new CreateAdmissionRequest(
-            appointment.PatientId,
+        return await AdmitPatientInternalAsync(
+            scope,
+            apptMeta.PatientId,
             request.DepartmentId,
             request.BedId,
             request.AttendingDoctorId,
-            string.IsNullOrWhiteSpace(request.AdmissionReason) ? "Chuyển từ khám ngoại trú sang điều trị nội trú" : request.AdmissionReason,
-            diagnosis,
-            SourceAppointmentId: appointment.Id);
+            reason,
+            request.InitialDiagnosis,
+            admissionDate: null,
+            sourceAppointmentId: request.AppointmentId,
+            requireAdmissionOrder: true,
+            allowDiagnosisFromRecord: true,
+            ipAddress,
+            ct);
+    }
 
-        var admitResult = await AdmitPatientAsync(actorAccountId, createRequest, ipAddress, ct);
-        if (admitResult.IsSuccess && !string.IsNullOrWhiteSpace(appointment.Reason) && appointment.Reason.Contains(AdmitOrderPrefix, StringComparison.Ordinal))
+    private async Task<Result<int>> AdmitPatientInternalAsync(
+        InpatientActorScope scope,
+        int patientId,
+        int departmentId,
+        int bedId,
+        int attendingDoctorId,
+        string admissionReason,
+        string? initialDiagnosis,
+        DateTime? admissionDate,
+        int? sourceAppointmentId,
+        bool requireAdmissionOrder,
+        bool allowDiagnosisFromRecord,
+        string? ipAddress,
+        CancellationToken ct)
+    {
+        return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            appointment.Reason = StripAdmitOrderTag(appointment.Reason);
-            appointment.UpdatedAt = LocalNow;
-            await _context.SaveChangesAsync(ct);
-        }
+            _context.ChangeTracker.Clear();
+            await using var transaction = _context.Database.IsRelational() && _context.Database.CurrentTransaction == null
+                ? await _context.Database.BeginTransactionAsync(ct)
+                : null;
 
-        return admitResult;
+            try
+            {
+                // Global lock order: Patient -> Bed -> SourceAppointment (prevents deadlocks across admit/transfer/discharge)
+                if (_context.Database.IsNpgsql())
+                {
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM patients WHERE id = {patientId} FOR UPDATE", ct);
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM inpatient_beds WHERE id = {bedId} FOR UPDATE", ct);
+                    if (sourceAppointmentId.HasValue)
+                    {
+                        await _context.Database.ExecuteSqlInterpolatedAsync(
+                            $"SELECT id FROM appointments WHERE id = {sourceAppointmentId.Value} FOR UPDATE", ct);
+                    }
+                }
+
+                var targetDept = await _context.Departments
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(d => d.Id == departmentId, ct);
+                if (targetDept is null || targetDept.DepartmentType != DepartmentType.Clinical)
+                {
+                    return await RollbackAndReturnAsync<int>(transaction, "INVALID_DEPARTMENT", "Khoa tiếp nhận nội trú phải là khoa lâm sàng.", ct);
+                }
+
+                var patient = await _context.Patients.FirstOrDefaultAsync(p => p.Id == patientId, ct);
+                if (patient is null)
+                {
+                    return await RollbackAndReturnAsync<int>(transaction, "PATIENT_NOT_FOUND", "Không tìm thấy bệnh nhân.", ct);
+                }
+
+                var alreadyAdmitted = await _context.InpatientAdmissions
+                    .AnyAsync(a => a.PatientId == patientId && a.Status == InpatientAdmissionStatus.Admitted, ct);
+                if (alreadyAdmitted)
+                {
+                    return await RollbackAndReturnAsync<int>(transaction, "ALREADY_ADMITTED", "Bệnh nhân hiện đang có hồ sơ nội trú chưa xuất viện.", ct);
+                }
+
+                var bed = await _context.InpatientBeds.FirstOrDefaultAsync(b => b.Id == bedId && b.IsActive, ct);
+                if (bed is null)
+                {
+                    return await RollbackAndReturnAsync<int>(transaction, "BED_NOT_FOUND", "Không tìm thấy giường bệnh.", ct);
+                }
+
+                if (bed.DepartmentId != departmentId)
+                {
+                    return await RollbackAndReturnAsync<int>(transaction, "BED_DEPARTMENT_MISMATCH", "Giường bệnh không thuộc khoa đã chọn.", ct);
+                }
+
+                if (bed.Status == BedStatus.Maintenance)
+                {
+                    return await RollbackAndReturnAsync<int>(transaction, "BED_MAINTENANCE", $"Giường {bed.BedCode} hiện đang bảo trì, không thể tiếp nhận bệnh nhân.", ct);
+                }
+
+                if (bed.Status != BedStatus.Available)
+                {
+                    return await RollbackAndReturnAsync<int>(transaction, "BED_UNAVAILABLE", $"Giường {bed.BedCode} hiện không trống.", ct);
+                }
+
+                var bedHasActiveAdmission = await _context.InpatientAdmissions
+                    .AnyAsync(a => a.BedId == bedId && a.Status == InpatientAdmissionStatus.Admitted, ct);
+                if (bedHasActiveAdmission)
+                {
+                    return await RollbackAndReturnAsync<int>(transaction, "BED_UNAVAILABLE", $"Giường {bed.BedCode} hiện đang có bệnh nhân điều trị.", ct);
+                }
+
+                var doctor = await _context.Doctors.AsNoTracking().FirstOrDefaultAsync(d => d.Id == attendingDoctorId, ct);
+                if (doctor is null)
+                {
+                    return await RollbackAndReturnAsync<int>(transaction, "DOCTOR_NOT_FOUND", "Không tìm thấy bác sĩ phụ trách.", ct);
+                }
+
+                if (doctor.DepartmentId != departmentId)
+                {
+                    return await RollbackAndReturnAsync<int>(transaction, "DOCTOR_DEPARTMENT_MISMATCH", "Bác sĩ phụ trách không thuộc khoa tiếp nhận.", ct);
+                }
+
+                Appointment? sourceAppointment = null;
+                string? resolvedDiagnosis = string.IsNullOrWhiteSpace(initialDiagnosis) ? null : initialDiagnosis.Trim();
+
+                if (sourceAppointmentId.HasValue || requireAdmissionOrder)
+                {
+                    if (!sourceAppointmentId.HasValue || sourceAppointmentId.Value <= 0)
+                    {
+                        return await RollbackAndReturnAsync<int>(transaction, "INVALID_SOURCE_APPOINTMENT", "Mã lượt khám nguồn không hợp lệ.", ct);
+                    }
+
+                    sourceAppointment = await _context.Appointments
+                        .Include(a => a.MedicalRecord)
+                        .FirstOrDefaultAsync(a => a.Id == sourceAppointmentId.Value, ct);
+
+                    if (sourceAppointment is null)
+                    {
+                        return await RollbackAndReturnAsync<int>(transaction, "APPOINTMENT_NOT_FOUND", "Không tìm thấy lượt khám ngoại trú.", ct);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(sourceAppointment.AppointmentCode) &&
+                        sourceAppointment.AppointmentCode.StartsWith("DEP-", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return await RollbackAndReturnAsync<int>(transaction, "INVALID_SOURCE_APPOINTMENT", "Lượt khám nguồn không phải lượt khám ngoại trú hợp lệ.", ct);
+                    }
+
+                    if (sourceAppointment.PatientId != patientId)
+                    {
+                        return await RollbackAndReturnAsync<int>(transaction, "SOURCE_APPOINTMENT_PATIENT_MISMATCH", "Lượt khám nguồn không thuộc bệnh nhân đang tiếp nhận.", ct);
+                    }
+
+                    if (requireAdmissionOrder)
+                    {
+                        if (sourceAppointment.StatusId != (int)AppointmentStatusId.Completed)
+                        {
+                            return await RollbackAndReturnAsync<int>(transaction, "INVALID_SOURCE_APPOINTMENT_STATUS", "Lượt khám ngoại trú phải ở trạng thái hoàn tất mới có thể tiếp nhận chuyển nội trú.", ct);
+                        }
+                    }
+                    else if (sourceAppointment.StatusId != (int)AppointmentStatusId.Completed &&
+                             sourceAppointment.StatusId != (int)AppointmentStatusId.InProgress)
+                    {
+                        return await RollbackAndReturnAsync<int>(transaction, "INVALID_SOURCE_APPOINTMENT_STATUS", "Trạng thái lượt khám nguồn không hợp lệ để liên kết nhập viện.", ct);
+                    }
+
+                    var sourceAlreadyUsed = await _context.InpatientAdmissions
+                        .AnyAsync(a => a.SourceAppointmentId == sourceAppointment.Id, ct);
+                    if (sourceAlreadyUsed)
+                    {
+                        return await RollbackAndReturnAsync<int>(transaction, "SOURCE_APPOINTMENT_ALREADY_USED", "Lượt khám ngoại trú này đã được tiếp nhận nhập viện trước đó.", ct);
+                    }
+
+                    var orderMeta = ParseAdmitOrderTag(sourceAppointment.Reason);
+                    if (requireAdmissionOrder)
+                    {
+                        if (!orderMeta.HasTag)
+                        {
+                            return await RollbackAndReturnAsync<int>(transaction, "ADMISSION_ORDER_NOT_FOUND", "Lượt khám ngoại trú chưa có chỉ định nhập viện hoặc chỉ định đã bị hủy/đã tiếp nhận.", ct);
+                        }
+
+                        if (!orderMeta.TargetDepartmentId.HasValue || orderMeta.TargetDepartmentId.Value <= 0)
+                        {
+                            return await RollbackAndReturnAsync<int>(transaction, "INVALID_ADMISSION_ORDER", "Phiếu chỉ định nhập viện không hợp lệ hoặc thiếu khoa tiếp nhận.", ct);
+                        }
+
+                        if (orderMeta.TargetDepartmentId.Value != departmentId)
+                        {
+                            return await RollbackAndReturnAsync<int>(transaction, "FORBIDDEN", "Phiếu chỉ định nhập viện này được chuyển cho khoa khác.", ct);
+                        }
+                    }
+                    else
+                    {
+                        if (orderMeta.HasTag)
+                        {
+                            if (!orderMeta.TargetDepartmentId.HasValue || orderMeta.TargetDepartmentId.Value <= 0)
+                            {
+                                return await RollbackAndReturnAsync<int>(transaction, "INVALID_ADMISSION_ORDER", "Phiếu chỉ định nhập viện không hợp lệ hoặc thiếu khoa tiếp nhận.", ct);
+                            }
+
+                            if (orderMeta.TargetDepartmentId.Value != departmentId)
+                            {
+                                return await RollbackAndReturnAsync<int>(transaction, "FORBIDDEN", "Phiếu chỉ định nhập viện này được chuyển cho khoa khác.", ct);
+                            }
+                        }
+                        else
+                        {
+                            if (!sourceAppointment.DepartmentId.HasValue || sourceAppointment.DepartmentId.Value != departmentId)
+                            {
+                                return await RollbackAndReturnAsync<int>(transaction, "FORBIDDEN", "Không thể liên kết lượt khám nguồn thuộc khoa khác khi không có phiếu chuyển khoa hợp lệ.", ct);
+                            }
+
+                            // An unrelated appointment edit must not invalidate a cancellation.
+                            // A newly issued order is handled by the HasTag branch above.
+                            var hasCancelledOrder = await _context.AccessLogs
+                                .AsNoTracking()
+                                .AnyAsync(l => l.EntityName == nameof(Appointment)
+                                               && l.EntityId == sourceAppointment.Id
+                                               && l.Action == "CANCEL_ADMISSION_ORDER"
+                                               && l.IsSuccess, ct);
+                            if (hasCancelledOrder)
+                            {
+                                return await RollbackAndReturnAsync<int>(transaction, "ADMISSION_ORDER_CANCELLED", "Chỉ định nhập viện của lượt khám này đã bị hủy.", ct);
+                            }
+                        }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(resolvedDiagnosis) && allowDiagnosisFromRecord)
+                    {
+                        var fallback = sourceAppointment.MedicalRecord?.PrimaryDiagnosisDesc
+                                       ?? sourceAppointment.MedicalRecord?.Conclusion;
+                        if (!string.IsNullOrWhiteSpace(fallback))
+                        {
+                            resolvedDiagnosis = fallback.Trim();
+                        }
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(resolvedDiagnosis))
+                {
+                    return await RollbackAndReturnAsync<int>(transaction, "MISSING_DIAGNOSIS", "Chưa có chẩn đoán bệnh án ngoại trú hoặc chẩn đoán sơ bộ. Vui lòng nhập trước khi tiếp nhận.", ct);
+                }
+
+                var now = _timeProvider.GetLocalNow().DateTime;
+                var effectiveAdmissionDate = admissionDate ?? now;
+                var admissionCode = await GenerateAdmissionCodeAsync(now, ct);
+
+                var admission = new InpatientAdmission
+                {
+                    AdmissionCode = admissionCode,
+                    PatientId = patientId,
+                    DepartmentId = departmentId,
+                    BedId = bedId,
+                    AttendingDoctorId = attendingDoctorId,
+                    SourceAppointmentId = sourceAppointment?.Id,
+                    AdmissionDate = effectiveAdmissionDate,
+                    AdmissionReason = admissionReason.Trim(),
+                    InitialDiagnosis = resolvedDiagnosis,
+                    Status = InpatientAdmissionStatus.Admitted,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+
+                bed.Status = BedStatus.Occupied;
+                if (sourceAppointment is not null &&
+                    !string.IsNullOrWhiteSpace(sourceAppointment.Reason) &&
+                    sourceAppointment.Reason.Contains(AdmitOrderPrefix, StringComparison.Ordinal))
+                {
+                    sourceAppointment.Reason = StripAdmitOrderTag(sourceAppointment.Reason);
+                    sourceAppointment.UpdatedAt = LocalNow;
+                }
+
+                _context.InpatientAdmissions.Add(admission);
+                await _context.SaveChangesAsync(ct);
+
+                _context.AccessLogs.Add(new AccessLog
+                {
+                    AccountId = scope.AccountId,
+                    PatientId = admission.PatientId,
+                    Action = "ADMIT_PATIENT",
+                    EntityName = nameof(InpatientAdmission),
+                    EntityId = admission.Id,
+                    IsSuccess = true,
+                    Severity = "INFO",
+                    OccurredAt = now,
+                    IpAddress = ipAddress,
+                    Details = $"Tiếp nhận nội trú {admission.AdmissionCode} vào giường {bed.BedCode}"
+                });
+                await _context.SaveChangesAsync(ct);
+
+                if (transaction is not null)
+                {
+                    await transaction.CommitAsync(ct);
+                }
+
+                return Result.Success(admission.Id);
+            }
+            catch (DbUpdateException ex) when (TryMapInpatientDbException(ex, out var mapped))
+            {
+                if (transaction is not null) await transaction.RollbackAsync(ct);
+                _context.ChangeTracker.Clear();
+                return Result.Failure<int>(mapped);
+            }
+            catch (PostgresException pgEx) when (TryMapPostgresException(pgEx, out var mapped))
+            {
+                if (transaction is not null) await transaction.RollbackAsync(ct);
+                _context.ChangeTracker.Clear();
+                return Result.Failure<int>(mapped);
+            }
+        });
     }
 
     public async Task<Result<int>> SaveInpatientRecordAsync(
@@ -460,16 +805,32 @@ public class InpatientService : IInpatientService
         string? ipAddress = null,
         CancellationToken ct = default)
     {
+        if (actorAccountId <= 0)
+        {
+            return InpatientAccess.Denied<int>("Thiếu thông tin tài khoản bác sĩ.");
+        }
+
         var validation = await new SaveInpatientRecordRequestValidator().ValidateAsync(request, ct);
         if (!validation.IsValid)
         {
             return Result.Failure<int>("VALIDATION_ERROR", validation.Errors[0].ErrorMessage);
         }
 
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanWriteClinicalOrder)
+        {
+            return InpatientAccess.Denied<int>("Chỉ bác sĩ hoặc trưởng khoa lâm sàng mới được ghi/sửa tờ điều trị nội trú.");
+        }
+
         var admission = await _context.InpatientAdmissions.FirstOrDefaultAsync(a => a.Id == request.AdmissionId, ct);
         if (admission is null)
         {
             return Result.Failure<int>("ADMISSION_NOT_FOUND", "Không tìm thấy hồ sơ nhập viện.");
+        }
+
+        if (!scope.CanAccessDepartment(admission.DepartmentId))
+        {
+            return InpatientAccess.Denied<int>("Bạn không có quyền ghi tờ điều trị cho bệnh nhân thuộc khoa khác.");
         }
 
         if (admission.Status != InpatientAdmissionStatus.Admitted)
@@ -489,11 +850,12 @@ public class InpatientService : IInpatientService
             return Result.Failure<int>("INVALID_EXAM_TIME", "Thời gian khám không thể lớn hơn thời điểm hiện tại.");
         }
 
-        var doctorExists = await _context.Doctors.AnyAsync(d => d.Id == request.DoctorId, ct);
-        if (!doctorExists)
+        if (!scope.DoctorId.HasValue || scope.DoctorId.Value <= 0)
         {
-            return Result.Failure<int>("DOCTOR_NOT_FOUND", "Không tìm thấy bác sĩ khám.");
+            return Result.Failure<int>("DOCTOR_NOT_FOUND", "Tài khoản không gắn hồ sơ bác sĩ thuộc khoa điều trị.");
         }
+
+        var actorDoctorId = scope.DoctorId.Value;
 
         InpatientRecord record;
         string action;
@@ -508,7 +870,7 @@ public class InpatientService : IInpatientService
             }
 
             record = existing;
-            record.DoctorId = request.DoctorId;
+            record.DoctorId = actorDoctorId;
             record.ExamDateTime = request.ExamDateTime;
             record.Symptoms = request.Symptoms?.Trim();
             record.ClinicalExamination = request.ClinicalExamination?.Trim();
@@ -524,7 +886,7 @@ public class InpatientService : IInpatientService
             record = new InpatientRecord
             {
                 AdmissionId = request.AdmissionId,
-                DoctorId = request.DoctorId,
+                DoctorId = actorDoctorId,
                 ExamDateTime = request.ExamDateTime,
                 Symptoms = request.Symptoms?.Trim(),
                 ClinicalExamination = request.ClinicalExamination?.Trim(),
@@ -567,10 +929,21 @@ public class InpatientService : IInpatientService
         RecordInpatientVitalSignRequest request,
         CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanRecordVitals)
+        {
+            return InpatientAccess.Denied<int>("Chỉ điều dưỡng khoa lâm sàng đang hoạt động mới được ghi nhận sinh hiệu nội trú.");
+        }
+
         var admission = await _context.InpatientAdmissions.FirstOrDefaultAsync(a => a.Id == request.AdmissionId, ct);
         if (admission is null)
         {
             return Result.Failure<int>("ADMISSION_NOT_FOUND", "Không tìm thấy hồ sơ nhập viện.");
+        }
+
+        if (!scope.CanAccessDepartment(admission.DepartmentId))
+        {
+            return InpatientAccess.Denied<int>("Bạn không có quyền ghi nhận sinh hiệu cho bệnh nhân thuộc khoa khác.");
         }
 
         if (admission.Status != InpatientAdmissionStatus.Admitted)
@@ -578,17 +951,11 @@ public class InpatientService : IInpatientService
             return Result.Failure<int>("ADMISSION_CLOSED", "Bệnh nhân đã xuất viện, không thể ghi nhận sinh hiệu.");
         }
 
-        var nurseExists = await _context.Nurses.AnyAsync(n => n.Id == request.NurseId, ct);
-        if (!nurseExists)
-        {
-            return Result.Failure<int>("NURSE_NOT_FOUND", "Không tìm thấy điều dưỡng ghi nhận.");
-        }
-
         var now = _timeProvider.GetLocalNow().DateTime;
         var vital = new InpatientVitalSign
         {
             AdmissionId = request.AdmissionId,
-            RecordedByNurseId = request.NurseId,
+            RecordedByNurseId = scope.NurseId!.Value,
             Pulse = request.Pulse,
             SystolicBp = request.SystolicBp,
             DiastolicBp = request.DiastolicBp,
@@ -602,6 +969,21 @@ public class InpatientService : IInpatientService
 
         _context.InpatientVitalSigns.Add(vital);
         await _context.SaveChangesAsync(ct);
+
+        _context.AccessLogs.Add(new AccessLog
+        {
+            AccountId = scope.AccountId,
+            PatientId = admission.PatientId,
+            Action = "RECORD_INPATIENT_VITAL_SIGN",
+            EntityName = nameof(InpatientVitalSign),
+            EntityId = vital.Id,
+            IsSuccess = true,
+            Severity = "INFO",
+            OccurredAt = now,
+            Details = $"Ghi nhận sinh hiệu nội trú cho đợt {admission.AdmissionCode}"
+        });
+        await _context.SaveChangesAsync(ct);
+
         return Result.Success(vital.Id);
     }
 
@@ -611,101 +993,169 @@ public class InpatientService : IInpatientService
         string? ipAddress = null,
         CancellationToken ct = default)
     {
+        if (actorAccountId <= 0)
+        {
+            return InpatientAccess.Denied<DischargeInpatientResultDto>("Thiếu thông tin tài khoản bác sĩ.");
+        }
+
         var validation = await new DischargeInpatientRequestValidator().ValidateAsync(request, ct);
         if (!validation.IsValid)
         {
             return Result.Failure<DischargeInpatientResultDto>("VALIDATION_ERROR", validation.Errors[0].ErrorMessage);
         }
 
-        var admission = await _context.InpatientAdmissions
-            .Include(a => a.Bed)
-            .FirstOrDefaultAsync(a => a.Id == request.AdmissionId, ct);
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanWriteClinicalOrder)
+        {
+            return InpatientAccess.Denied<DischargeInpatientResultDto>("Chỉ bác sĩ hoặc trưởng khoa lâm sàng mới được chỉ định xuất viện.");
+        }
 
-        if (admission is null)
+        var admMeta = await _context.InpatientAdmissions
+            .AsNoTracking()
+            .Where(a => a.Id == request.AdmissionId)
+            .Select(a => new { a.Id, a.PatientId, a.BedId, a.DepartmentId })
+            .FirstOrDefaultAsync(ct);
+
+        if (admMeta is null)
         {
             return Result.Failure<DischargeInpatientResultDto>("ADMISSION_NOT_FOUND", "Không tìm thấy hồ sơ nhập viện.");
         }
 
-        if (admission.Status != InpatientAdmissionStatus.Admitted)
+        if (!scope.CanAccessDepartment(admMeta.DepartmentId))
         {
-            return Result.Failure<DischargeInpatientResultDto>("ALREADY_DISCHARGED", "Hồ sơ này đã được xuất viện trước đó.");
+            return InpatientAccess.Denied<DischargeInpatientResultDto>("Bạn không có quyền chỉ định xuất viện cho bệnh nhân thuộc khoa khác.");
         }
 
-        var now = _timeProvider.GetLocalNow().DateTime;
-        var dischargeDate = request.DischargeDate ?? now;
-        if (dischargeDate < admission.AdmissionDate)
+        return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            return Result.Failure<DischargeInpatientResultDto>("INVALID_DISCHARGE_DATE", "Ngày ra viện không thể trước ngày nhập viện.");
-        }
+            _context.ChangeTracker.Clear();
+            await using var transaction = _context.Database.IsRelational() && _context.Database.CurrentTransaction == null
+                ? await _context.Database.BeginTransactionAsync(ct)
+                : null;
 
-        var daysStayed = CalculateDaysStayed(admission.AdmissionDate, dischargeDate);
-        var totalBedFee = daysStayed * admission.Bed.DailyRate;
-
-        admission.DischargeDate = dischargeDate;
-        admission.DischargeDiagnosis = request.DischargeDiagnosis.Trim();
-        var dischargeTypeLabel = string.IsNullOrWhiteSpace(request.DischargeType) ? "Ra viện" : request.DischargeType.Trim();
-        var rawSummary = request.DischargeSummary.Trim();
-        admission.DischargeSummary = rawSummary.StartsWith("[Hình thức:", StringComparison.OrdinalIgnoreCase)
-            ? rawSummary
-            : $"[Hình thức: {dischargeTypeLabel}] {rawSummary}";
-        admission.Status = InpatientAdmissionStatus.Discharged;
-        admission.UpdatedAt = now;
-        admission.Bed.Status = BedStatus.Available;
-
-        bool attachedToInvoice = false;
-        if (totalBedFee > 0)
-        {
-            var inpatientAppointmentCode = InpatientBillingScope.AppointmentCode(admission.AdmissionCode);
-            var invoice = await _context.Invoices
-                .Include(i => i.InvoiceItems)
-                .FirstOrDefaultAsync(i => i.Appointment.AppointmentCode == inpatientAppointmentCode && i.Status != InvoiceStatus.Paid, ct);
-
-            if (invoice is not null && !invoice.InvoiceItems.Any(IsBedFee))
+            try
             {
-                invoice.InvoiceItems.Add(new InvoiceItem
+                // Global lock order: Patient -> Bed -> Admission
+                if (_context.Database.IsNpgsql())
                 {
-                    Category = InvoiceCategory.Service,
-                    Description = $"Tiền giường nội trú ({daysStayed} ngày x {admission.Bed.DailyRate:N0} đ)",
-                    Amount = totalBedFee
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM patients WHERE id = {admMeta.PatientId} FOR UPDATE", ct);
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM inpatient_beds WHERE id = {admMeta.BedId} FOR UPDATE", ct);
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM inpatient_admissions WHERE id = {admMeta.Id} FOR UPDATE", ct);
+                }
+
+                var admission = await _context.InpatientAdmissions
+                    .Include(a => a.Bed)
+                    .FirstOrDefaultAsync(a => a.Id == request.AdmissionId, ct);
+
+                if (admission is null)
+                {
+                    return await RollbackAndReturnAsync<DischargeInpatientResultDto>(transaction, "ADMISSION_NOT_FOUND", "Không tìm thấy hồ sơ nhập viện.", ct);
+                }
+
+                if (!scope.CanAccessDepartment(admission.DepartmentId))
+                {
+                    return await RollbackAndReturnAsync<DischargeInpatientResultDto>(transaction, "FORBIDDEN", "Bạn không có quyền chỉ định xuất viện cho bệnh nhân thuộc khoa khác.", ct);
+                }
+
+                if (admission.Status != InpatientAdmissionStatus.Admitted)
+                {
+                    return await RollbackAndReturnAsync<DischargeInpatientResultDto>(transaction, "ALREADY_DISCHARGED", "Hồ sơ này đã được xuất viện trước đó.", ct);
+                }
+
+                var now = _timeProvider.GetLocalNow().DateTime;
+                var dischargeDate = request.DischargeDate ?? now;
+                if (dischargeDate < admission.AdmissionDate)
+                {
+                    return await RollbackAndReturnAsync<DischargeInpatientResultDto>(transaction, "INVALID_DISCHARGE_DATE", "Ngày ra viện không thể trước ngày nhập viện.", ct);
+                }
+
+                var daysStayed = CalculateDaysStayed(admission.AdmissionDate, dischargeDate);
+                var totalBedFee = daysStayed * admission.Bed.DailyRate;
+
+                admission.DischargeDate = dischargeDate;
+                admission.DischargeDiagnosis = request.DischargeDiagnosis.Trim();
+                var dischargeTypeLabel = string.IsNullOrWhiteSpace(request.DischargeType) ? "Ra viện" : request.DischargeType.Trim();
+                var rawSummary = request.DischargeSummary.Trim();
+                admission.DischargeSummary = rawSummary.StartsWith("[Hình thức:", StringComparison.OrdinalIgnoreCase)
+                    ? rawSummary
+                    : $"[Hình thức: {dischargeTypeLabel}] {rawSummary}";
+                admission.Status = InpatientAdmissionStatus.Discharged;
+                admission.UpdatedAt = now;
+                admission.Bed.Status = BedStatus.Available;
+
+                bool attachedToInvoice = false;
+                if (totalBedFee > 0)
+                {
+                    var inpatientAppointmentCode = InpatientBillingScope.AppointmentCode(admission.AdmissionCode);
+                    var invoice = await _context.Invoices
+                        .Include(i => i.InvoiceItems)
+                        .FirstOrDefaultAsync(i => i.Appointment.AppointmentCode == inpatientAppointmentCode && i.Status != InvoiceStatus.Paid, ct);
+
+                    if (invoice is not null && !invoice.InvoiceItems.Any(IsBedFee))
+                    {
+                        invoice.InvoiceItems.Add(new InvoiceItem
+                        {
+                            Category = InvoiceCategory.Service,
+                            Description = $"Tiền giường nội trú ({daysStayed} ngày x {admission.Bed.DailyRate:N0} đ)",
+                            Amount = totalBedFee
+                        });
+
+                        var coveragePct = invoice.CoveragePctApplied ?? 0m;
+                        var covered = Math.Round(totalBedFee * (coveragePct / 100m), 0, MidpointRounding.AwayFromZero);
+                        invoice.TotalAmount += totalBedFee;
+                        invoice.InsuranceCoveredAmount += covered;
+                        invoice.PatientAmount += (totalBedFee - covered);
+                        attachedToInvoice = true;
+                    }
+                }
+
+                _context.AccessLogs.Add(new AccessLog
+                {
+                    AccountId = scope.AccountId,
+                    PatientId = admission.PatientId,
+                    Action = "DISCHARGE_PATIENT",
+                    EntityName = nameof(InpatientAdmission),
+                    EntityId = admission.Id,
+                    IsSuccess = true,
+                    Severity = "INFO",
+                    OccurredAt = now,
+                    IpAddress = ipAddress,
+                    Details = $"Xuất viện {admission.AdmissionCode}, số ngày: {daysStayed}, tiền giường: {totalBedFee:N0} đ"
                 });
 
-                var coveragePct = invoice.CoveragePctApplied ?? 0m;
-                var covered = Math.Round(totalBedFee * (coveragePct / 100m), 0, MidpointRounding.AwayFromZero);
-                invoice.TotalAmount += totalBedFee;
-                invoice.InsuranceCoveredAmount += covered;
-                invoice.PatientAmount += (totalBedFee - covered);
-                attachedToInvoice = true;
+                await _context.SaveChangesAsync(ct);
+
+                if (transaction is not null)
+                {
+                    await transaction.CommitAsync(ct);
+                }
+
+                return Result.Success(new DischargeInpatientResultDto(
+                    admission.Id,
+                    admission.AdmissionCode,
+                    admission.AdmissionDate,
+                    dischargeDate,
+                    daysStayed,
+                    admission.Bed.DailyRate,
+                    totalBedFee,
+                    attachedToInvoice));
             }
-        }
-
-        if (actorAccountId > 0)
-        {
-            _context.AccessLogs.Add(new AccessLog
+            catch (DbUpdateException ex) when (TryMapInpatientDbException(ex, out var mapped))
             {
-                AccountId = actorAccountId,
-                PatientId = admission.PatientId,
-                Action = "DISCHARGE_PATIENT",
-                EntityName = nameof(InpatientAdmission),
-                EntityId = admission.Id,
-                IsSuccess = true,
-                Severity = "INFO",
-                OccurredAt = now,
-                IpAddress = ipAddress,
-                Details = $"Xuất viện {admission.AdmissionCode}, số ngày: {daysStayed}, tiền giường: {totalBedFee:N0} đ"
-            });
-        }
-
-        await _context.SaveChangesAsync(ct);
-
-        return Result.Success(new DischargeInpatientResultDto(
-            admission.Id,
-            admission.AdmissionCode,
-            admission.AdmissionDate,
-            dischargeDate,
-            daysStayed,
-            admission.Bed.DailyRate,
-            totalBedFee,
-            attachedToInvoice));
+                if (transaction is not null) await transaction.RollbackAsync(ct);
+                _context.ChangeTracker.Clear();
+                return Result.Failure<DischargeInpatientResultDto>(mapped);
+            }
+            catch (PostgresException pgEx) when (TryMapPostgresException(pgEx, out var mapped))
+            {
+                if (transaction is not null) await transaction.RollbackAsync(ct);
+                _context.ChangeTracker.Clear();
+                return Result.Failure<DischargeInpatientResultDto>(mapped);
+            }
+        });
     }
 
     public async Task<IReadOnlyList<InpatientLookupOptionDto>> GetPatientOptionsAsync(CancellationToken ct = default)
@@ -840,15 +1290,31 @@ public class InpatientService : IInpatientService
         RecordInpatientChargeRequest request,
         CancellationToken ct = default)
     {
+        if (actorAccountId <= 0)
+        {
+            return InpatientAccess.Denied<int>("Thiếu thông tin tài khoản bác sĩ.");
+        }
+
         if (request.AdmissionId <= 0 || request.Quantity <= 0 || request.UnitPrice < 0 || string.IsNullOrWhiteSpace(request.Description))
         {
             return Result.Failure<int>("INVALID_CHARGE", "Thông tin chi phí nội trú không hợp lệ.");
+        }
+
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanWriteClinicalOrder)
+        {
+            return InpatientAccess.Denied<int>("Chỉ bác sĩ hoặc trưởng khoa lâm sàng mới được kê thuốc hoặc chỉ định dịch vụ nội trú.");
         }
 
         var admission = await _context.InpatientAdmissions.FirstOrDefaultAsync(a => a.Id == request.AdmissionId, ct);
         if (admission is null)
         {
             return Result.Failure<int>("ADMISSION_NOT_FOUND", "Không tìm thấy hồ sơ nhập viện.");
+        }
+
+        if (!scope.CanAccessDepartment(admission.DepartmentId))
+        {
+            return InpatientAccess.Denied<int>("Bạn không có quyền kê thuốc hoặc chỉ định dịch vụ cho bệnh nhân thuộc khoa khác.");
         }
 
         if (admission.Status != InpatientAdmissionStatus.Admitted)
@@ -874,12 +1340,26 @@ public class InpatientService : IInpatientService
         return Result.Success(item.Id);
     }
 
-    public async Task<IReadOnlyList<InpatientChargeItemDto>> GetInpatientChargesAsync(int admissionId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<InpatientChargeItemDto>> GetInpatientChargesAsync(
+        int actorAccountId,
+        int admissionId,
+        CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || (!scope.CanReadBilling && !scope.CanReadClinicalInpatient))
+        {
+            return Array.Empty<InpatientChargeItemDto>();
+        }
+
         var admission = await _context.InpatientAdmissions
             .AsNoTracking()
             .FirstOrDefaultAsync(a => a.Id == admissionId, ct);
         if (admission is null) return Array.Empty<InpatientChargeItemDto>();
+
+        if (!scope.CanReadBilling && !scope.CanAccessDepartment(admission.DepartmentId))
+        {
+            return Array.Empty<InpatientChargeItemDto>();
+        }
 
         var depApptCode = InpatientBillingScope.AppointmentCode(admission.AdmissionCode);
         var invoice = await _context.Invoices
@@ -910,10 +1390,7 @@ public class InpatientService : IInpatientService
 
         if (doctors.Count == 0)
         {
-            doctors = await _context.Doctors
-                .AsNoTracking()
-                .OrderBy(d => d.FullName)
-                .ToListAsync(ct);
+            return Array.Empty<InpatientLookupOptionDto>();
         }
 
         var dayStart = date.ToDateTime(TimeOnly.MinValue);
@@ -957,12 +1434,52 @@ public class InpatientService : IInpatientService
             .ToList();
     }
 
+    // Serialize order changes on the same row as AdmitPatientInternalAsync.
+    // Acquire no further patient/bed locks here to preserve the admission lock order.
+    private Task<Result<bool>> WithAdmissionOrderLockAsync(
+        int appointmentId, Func<Task<Result<bool>>> action, CancellationToken ct)
+    {
+        if (!_context.Database.IsNpgsql())
+            return action();
+
+        return _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            await using var transaction = _context.Database.CurrentTransaction is null
+                ? await _context.Database.BeginTransactionAsync(ct)
+                : null;
+            try
+            {
+                await _context.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT id FROM appointments WHERE id = {appointmentId} FOR UPDATE", ct);
+                // A previous operation on this context may have cached the old order.
+                var cached = _context.Appointments.Local.FindEntry(appointmentId);
+                if (cached is not null)
+                    await cached.ReloadAsync(ct);
+
+                var result = await action();
+                if (transaction is not null && result.IsSuccess)
+                    await transaction.CommitAsync(ct);
+                return result;
+            }
+            catch
+            {
+                _context.ChangeTracker.Clear();
+                throw;
+            }
+        });
+    }
+
     public async Task<Result<bool>> CreateOutpatientAdmissionOrderAsync(
         int actorAccountId,
         CreateOutpatientAdmissionOrderRequest request,
         string? ipAddress = null,
         CancellationToken ct = default)
     {
+        if (actorAccountId <= 0)
+        {
+            return InpatientAccess.Denied<bool>("Thiếu thông tin tài khoản bác sĩ.");
+        }
+
         if (request.AppointmentId <= 0 || request.TargetDepartmentId <= 0)
         {
             return Result.Failure<bool>("INVALID_ORDER", "Vui lòng chọn lượt khám và khoa nội trú tiếp nhận.");
@@ -973,6 +1490,20 @@ public class InpatientService : IInpatientService
             return Result.Failure<bool>("MISSING_DIAGNOSIS", "Vui lòng nhập chẩn đoán sơ bộ khi chỉ định nhập viện.");
         }
 
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanWriteClinicalOrder)
+        {
+            return InpatientAccess.Denied<bool>("Chỉ bác sĩ hoặc trưởng khoa lâm sàng mới được tạo chỉ định nhập viện.");
+        }
+
+        return await WithAdmissionOrderLockAsync(request.AppointmentId,
+            () => CreateAdmissionOrderCoreAsync(scope, request, ipAddress, ct), ct);
+    }
+
+    private async Task<Result<bool>> CreateAdmissionOrderCoreAsync(
+        InpatientActorScope scope, CreateOutpatientAdmissionOrderRequest request, string? ipAddress, CancellationToken ct)
+    {
+        var actorAccountId = scope.AccountId;
         var appointment = await _context.Appointments
             .Include(a => a.Patient)
             .Include(a => a.MedicalRecord)
@@ -981,6 +1512,12 @@ public class InpatientService : IInpatientService
         if (appointment is null)
         {
             return Result.Failure<bool>("APPOINTMENT_NOT_FOUND", "Không tìm thấy lượt khám ngoại trú.");
+        }
+
+        var sourceDeptId = appointment.DepartmentId;
+        if (sourceDeptId.HasValue && !scope.CanAccessDepartment(sourceDeptId.Value))
+        {
+            return InpatientAccess.Denied<bool>("Bạn không có quyền chỉ định nhập viện cho lượt khám thuộc khoa khác.");
         }
 
         if (appointment.MedicalRecord is null || appointment.StatusId != (int)AppointmentStatusId.Completed)
@@ -993,6 +1530,9 @@ public class InpatientService : IInpatientService
             return Result.Failure<bool>("DUPLICATE_ADMISSION_ORDER", "Lượt khám này đã có chỉ định nhập viện đang chờ Điều dưỡng tiếp nhận. Vui lòng hủy chỉ định cũ trước khi chuyển sang khoa khác.");
         }
 
+        if (await _context.InpatientAdmissions.AnyAsync(a => a.SourceAppointmentId == appointment.Id, ct))
+            return Result.Failure<bool>("SOURCE_APPOINTMENT_ALREADY_USED", "Lượt khám này đã được tiếp nhận nhập viện.");
+
         var alreadyAdmitted = await _context.InpatientAdmissions
             .AnyAsync(a => a.PatientId == appointment.PatientId && a.Status == InpatientAdmissionStatus.Admitted, ct);
         if (alreadyAdmitted)
@@ -1004,6 +1544,11 @@ public class InpatientService : IInpatientService
         if (dept is null)
         {
             return Result.Failure<bool>("DEPT_NOT_FOUND", "Không tìm thấy khoa nội trú tiếp nhận.");
+        }
+
+        if (dept.DepartmentType != DepartmentType.Clinical)
+        {
+            return Result.Failure<bool>("INVALID_DEPARTMENT", "Khoa tiếp nhận nội trú phải là khoa lâm sàng.");
         }
 
         var doctor = await _context.Doctors.AsNoTracking().FirstOrDefaultAsync(d => d.AccountId == actorAccountId, ct);
@@ -1047,40 +1592,71 @@ public class InpatientService : IInpatientService
         string? reason = null,
         CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || (!scope.CanAdmitInpatient && !scope.CanWriteClinicalOrder))
+        {
+            return InpatientAccess.Denied<bool>("Bạn không có quyền hủy phiếu chờ nhập viện.");
+        }
+
+        return await WithAdmissionOrderLockAsync(appointmentId,
+            () => CancelAdmissionOrderCoreAsync(scope, appointmentId, reason, ct), ct);
+    }
+
+    private async Task<Result<bool>> CancelAdmissionOrderCoreAsync(
+        InpatientActorScope scope, int appointmentId, string? reason, CancellationToken ct)
+    {
         var appointment = await _context.Appointments.FirstOrDefaultAsync(a => a.Id == appointmentId, ct);
         if (appointment is null)
         {
             return Result.Failure<bool>("APPOINTMENT_NOT_FOUND", "Không tìm thấy lượt khám.");
         }
 
+        var meta = ParseAdmitOrderTag(appointment.Reason);
+        if (!meta.HasTag)
+        {
+            return Result.Failure<bool>("ADMISSION_ORDER_NOT_FOUND", "Lượt khám này không có chỉ định nhập viện đang chờ xử lý.");
+        }
+
+        var targetDeptId = meta.TargetDepartmentId ?? appointment.DepartmentId;
+        bool allowedForTarget = targetDeptId.HasValue && scope.CanAccessDepartment(targetDeptId.Value);
+        bool allowedForSource = scope.CanWriteClinicalOrder && appointment.DepartmentId.HasValue && scope.CanAccessDepartment(appointment.DepartmentId.Value);
+        if (!allowedForTarget && !allowedForSource)
+        {
+            return InpatientAccess.Denied<bool>("Bạn không có quyền hủy phiếu chờ nhập viện của khoa khác.");
+        }
+
         appointment.Reason = StripAdmitOrderTag(appointment.Reason);
         appointment.UpdatedAt = LocalNow;
 
-        if (actorAccountId > 0)
+        _context.AccessLogs.Add(new AccessLog
         {
-            _context.AccessLogs.Add(new AccessLog
-            {
-                AccountId = actorAccountId,
-                PatientId = appointment.PatientId,
-                Action = "CANCEL_ADMISSION_ORDER",
-                EntityName = nameof(Appointment),
-                EntityId = appointment.Id,
-                IsSuccess = true,
-                Severity = "INFO",
-                OccurredAt = LocalNow,
-                Details = $"Hủy chờ nhập viện cho lượt khám {appointment.AppointmentCode}: {reason}"
-            });
-        }
+            AccountId = scope.AccountId,
+            PatientId = appointment.PatientId,
+            Action = "CANCEL_ADMISSION_ORDER",
+            EntityName = nameof(Appointment),
+            EntityId = appointment.Id,
+            IsSuccess = true,
+            Severity = "INFO",
+            OccurredAt = LocalNow,
+            Details = $"Hủy chờ nhập viện cho lượt khám {appointment.AppointmentCode}: {reason}"
+        });
 
         await _context.SaveChangesAsync(ct);
         return Result.Success(true);
     }
 
     public async Task<IReadOnlyList<PendingAdmissionOrderDto>> GetPendingOutpatientAdmissionOrdersAsync(
+        int actorAccountId,
         int? departmentId = null,
         string? keyword = null,
         CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.TryResolveDepartmentFilter(departmentId, out var effectiveDepartmentId))
+        {
+            return Array.Empty<PendingAdmissionOrderDto>();
+        }
+
         var admittedPatientIds = await _context.InpatientAdmissions
             .AsNoTracking()
             .Where(a => a.Status == InpatientAdmissionStatus.Admitted)
@@ -1129,7 +1705,7 @@ public class InpatientService : IInpatientService
         {
             var meta = ParseAdmitOrderTag(a.Reason);
             var targetDeptId = meta.TargetDepartmentId ?? a.DepartmentId;
-            if (departmentId.HasValue && targetDeptId != departmentId.Value)
+            if (effectiveDepartmentId.HasValue && targetDeptId != effectiveDepartmentId.Value)
             {
                 continue;
             }
@@ -1176,9 +1752,15 @@ public class InpatientService : IInpatientService
     }
 
     public async Task<IReadOnlyList<UnadmittedPatientDto>> GetUnadmittedPatientsAsync(
+        int actorAccountId,
         string? keyword = null,
         CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanAdmitInpatient)
+        {
+            return Array.Empty<UnadmittedPatientDto>();
+        }
         var admittedPatientIds = await _context.InpatientAdmissions
             .AsNoTracking()
             .Where(a => a.Status == InpatientAdmissionStatus.Admitted)
@@ -1228,8 +1810,13 @@ public class InpatientService : IInpatientService
         }).ToList();
     }
 
-    public async Task<Result<bool>> UpdateBedAsync(UpdateBedRequest request, CancellationToken ct = default)
+    public async Task<Result<bool>> UpdateBedAsync(int actorAccountId, UpdateBedRequest request, CancellationToken ct = default)
     {
+        if (actorAccountId <= 0)
+        {
+            return InpatientAccess.Denied<bool>("Chỉ quản trị viên mới được cập nhật danh mục giường bệnh.");
+        }
+
         if (request.BedId <= 0 || string.IsNullOrWhiteSpace(request.RoomNumber))
         {
             return Result.Failure<bool>("INVALID_BED", "Thông tin giường không hợp lệ.");
@@ -1240,27 +1827,68 @@ public class InpatientService : IInpatientService
             return Result.Failure<bool>("INVALID_RATE", "Đơn giá giường/ngày không được âm.");
         }
 
-        var bed = await _context.InpatientBeds.FirstOrDefaultAsync(b => b.Id == request.BedId, ct);
-        if (bed is null)
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanManageBedsAndQuotas)
         {
-            return Result.Failure<bool>("BED_NOT_FOUND", "Không tìm thấy giường bệnh.");
+            return InpatientAccess.Denied<bool>("Chỉ quản trị viên mới được cập nhật danh mục giường bệnh.");
         }
 
-        var hasActivePatient = await _context.InpatientAdmissions
-            .AnyAsync(a => a.BedId == bed.Id && a.Status == InpatientAdmissionStatus.Admitted, ct);
-
-        if (hasActivePatient && (!request.IsActive || request.Status != BedStatus.Occupied))
+        return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            return Result.Failure<bool>("BED_OCCUPIED", "Giường đang có bệnh nhân điều trị, không thể chuyển sang Trống/Bảo trì hoặc ngưng sử dụng.");
-        }
+            _context.ChangeTracker.Clear();
+            await using var transaction = _context.Database.IsRelational() && _context.Database.CurrentTransaction == null
+                ? await _context.Database.BeginTransactionAsync(ct)
+                : null;
 
-        bed.RoomNumber = request.RoomNumber.Trim();
-        bed.DailyRate = request.DailyRate;
-        bed.Status = hasActivePatient ? BedStatus.Occupied : request.Status;
-        bed.IsActive = request.IsActive;
+            try
+            {
+                if (_context.Database.IsNpgsql())
+                {
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM inpatient_beds WHERE id = {request.BedId} FOR UPDATE", ct);
+                }
 
-        await _context.SaveChangesAsync(ct);
-        return Result.Success(true);
+                var bed = await _context.InpatientBeds.FirstOrDefaultAsync(b => b.Id == request.BedId, ct);
+                if (bed is null)
+                {
+                    return await RollbackAndReturnAsync<bool>(transaction, "BED_NOT_FOUND", "Không tìm thấy giường bệnh.", ct);
+                }
+
+                var hasActivePatient = await _context.InpatientAdmissions
+                    .AnyAsync(a => a.BedId == bed.Id && a.Status == InpatientAdmissionStatus.Admitted, ct);
+
+                if (hasActivePatient && (!request.IsActive || request.Status != BedStatus.Occupied))
+                {
+                    return await RollbackAndReturnAsync<bool>(transaction, "BED_OCCUPIED", "Giường đang có bệnh nhân điều trị, không thể chuyển sang Trống/Bảo trì hoặc ngưng sử dụng.", ct);
+                }
+
+                bed.RoomNumber = request.RoomNumber.Trim();
+                bed.DailyRate = request.DailyRate;
+                bed.Status = hasActivePatient ? BedStatus.Occupied : request.Status;
+                bed.IsActive = request.IsActive;
+
+                await _context.SaveChangesAsync(ct);
+
+                if (transaction is not null)
+                {
+                    await transaction.CommitAsync(ct);
+                }
+
+                return Result.Success(true);
+            }
+            catch (DbUpdateException ex) when (TryMapInpatientDbException(ex, out var mapped))
+            {
+                if (transaction is not null) await transaction.RollbackAsync(ct);
+                _context.ChangeTracker.Clear();
+                return Result.Failure<bool>(mapped);
+            }
+            catch (PostgresException pgEx) when (TryMapPostgresException(pgEx, out var mapped))
+            {
+                if (transaction is not null) await transaction.RollbackAsync(ct);
+                _context.ChangeTracker.Clear();
+                return Result.Failure<bool>(mapped);
+            }
+        });
     }
 
     public async Task<IReadOnlyList<DepartmentDepositQuotaDto>> GetDepositQuotasAsync(CancellationToken ct = default)
@@ -1284,11 +1912,22 @@ public class InpatientService : IInpatientService
         }).ToList();
     }
 
-    public async Task<Result<bool>> SaveDepositQuotaAsync(int departmentId, decimal standardAmount, decimal bhytAmount, CancellationToken ct = default)
+    public async Task<Result<bool>> SaveDepositQuotaAsync(int actorAccountId, int departmentId, decimal standardAmount, decimal bhytAmount, CancellationToken ct = default)
     {
+        if (actorAccountId <= 0)
+        {
+            return InpatientAccess.Denied<bool>("Chỉ quản trị viên mới được cấu hình định mức tạm ứng.");
+        }
+
         if (departmentId <= 0 || standardAmount < 0 || bhytAmount < 0)
         {
             return Result.Failure<bool>("INVALID_QUOTA", "Định mức tạm ứng không hợp lệ.");
+        }
+
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanManageBedsAndQuotas)
+        {
+            return InpatientAccess.Denied<bool>("Chỉ quản trị viên mới được cấu hình định mức tạm ứng.");
         }
 
         var exists = await _context.Departments.AnyAsync(d => d.Id == departmentId, ct);
@@ -1309,9 +1948,15 @@ public class InpatientService : IInpatientService
     }
 
     public async Task<IReadOnlyList<InpatientDepositSummaryDto>> GetInpatientDepositListAsync(
+        int actorAccountId,
         string? keyword = null,
         CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanReadBilling)
+        {
+            return Array.Empty<InpatientDepositSummaryDto>();
+        }
         var admissionsQuery = _context.InpatientAdmissions
             .AsNoTracking()
             .Include(a => a.Patient)
@@ -1391,9 +2036,15 @@ public class InpatientService : IInpatientService
     }
 
     public async Task<IReadOnlyList<InpatientDepositHistoryItemDto>> GetInpatientDepositHistoryAsync(
+        int actorAccountId,
         int? admissionId = null,
         CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanReadBilling)
+        {
+            return Array.Empty<InpatientDepositHistoryItemDto>();
+        }
         string? targetAdmissionCode = null;
         int? targetPatientId = null;
         if (admissionId.HasValue)
@@ -1536,10 +2187,16 @@ public class InpatientService : IInpatientService
     }
 
     public async Task<IReadOnlyList<InpatientDischargeSettlementItemDto>> GetDischargeSettlementsAsync(
+        int actorAccountId,
         string? keyword = null,
         bool includeSettled = false,
         CancellationToken ct = default)
     {
+        var scope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (scope is null || !scope.CanReadBilling)
+        {
+            return Array.Empty<InpatientDischargeSettlementItemDto>();
+        }
         var query = _context.InpatientAdmissions
             .AsNoTracking()
             .Include(a => a.Patient)
@@ -1931,7 +2588,119 @@ public class InpatientService : IInpatientService
         return AdmitOrderRegex.Replace(reason, string.Empty).Trim();
     }
 
-    private static (int? TargetDepartmentId, string? Diagnosis, string? Note, DateTime? OrderedAt, string? DoctorName) ParseAdmitOrderTag(string? reason)
+    private async Task<string> GenerateAdmissionCodeAsync(DateTime now, CancellationToken ct)
+    {
+        long seq;
+        if (_context.Database.IsNpgsql())
+        {
+            var conn = _context.Database.GetDbConnection();
+            var shouldClose = conn.State != ConnectionState.Open;
+            if (shouldClose)
+            {
+                await conn.OpenAsync(ct);
+            }
+
+            try
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT nextval('public.inpatient_admission_code_seq')";
+                cmd.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction();
+                var scalar = await cmd.ExecuteScalarAsync(ct);
+                seq = Convert.ToInt64(scalar);
+            }
+            finally
+            {
+                if (shouldClose && _context.Database.CurrentTransaction is null)
+                {
+                    await conn.CloseAsync();
+                }
+            }
+        }
+        else
+        {
+            var existingCount = await _context.InpatientAdmissions.CountAsync(ct);
+            seq = Math.Max(Interlocked.Increment(ref _fallbackAdmissionSeq), existingCount + 1L);
+        }
+
+        return $"NT-{now:yyyyMMdd}-{seq:D4}";
+    }
+
+    private async Task<Result<T>> RollbackAndReturnAsync<T>(
+        IDbContextTransaction? transaction,
+        string code,
+        string message,
+        CancellationToken ct)
+    {
+        if (transaction is not null)
+        {
+            await transaction.RollbackAsync(ct);
+        }
+
+        _context.ChangeTracker.Clear();
+        return Result.Failure<T>(code, message);
+    }
+
+    public static bool TryMapInpatientDbException(Exception ex, out Error error)
+    {
+        var current = ex;
+        while (current is not null)
+        {
+            if (current is PostgresException pgEx)
+            {
+                return TryMapPostgresException(pgEx, out error);
+            }
+
+            current = current.InnerException;
+        }
+
+        error = Error.None;
+        return false;
+    }
+
+    private static bool TryMapPostgresException(PostgresException pgEx, out Error error)
+    {
+        switch (pgEx.SqlState)
+        {
+            case PostgresErrorCodes.UniqueViolation:
+                switch (pgEx.ConstraintName)
+                {
+                    case "uq_inpatient_admissions_active_bed":
+                        error = new Error("BED_UNAVAILABLE", "Giường bệnh này vừa được tiếp nhận cho bệnh nhân khác.");
+                        return true;
+                    case "uq_inpatient_admissions_active_patient":
+                        error = new Error("ALREADY_ADMITTED", "Bệnh nhân hiện đang có hồ sơ nội trú chưa xuất viện.");
+                        return true;
+                    case "uq_inpatient_admissions_source_appointment":
+                        error = new Error("SOURCE_APPOINTMENT_ALREADY_USED", "Lượt khám ngoại trú này đã được tiếp nhận nhập viện trước đó.");
+                        return true;
+                    case "uq_inpatient_admissions_code":
+                        error = new Error("ADMISSION_CODE_CONFLICT", "Mã hồ sơ nhập viện bị trùng, vui lòng thử lại.");
+                        return true;
+                    case "uq_inpatient_beds_dept_code":
+                        error = new Error("DUPLICATE_BED", "Mã giường đã tồn tại trong khoa.");
+                        return true;
+                }
+                break;
+
+            case PostgresErrorCodes.CheckViolation:
+                if (pgEx.ConstraintName == "ck_inpatient_beds_daily_rate_non_negative")
+                {
+                    error = new Error("INVALID_RATE", "Đơn giá giường/ngày không được âm.");
+                    return true;
+                }
+                break;
+
+            case PostgresErrorCodes.SerializationFailure:
+            case PostgresErrorCodes.DeadlockDetected:
+                error = new Error("CONCURRENCY_CONFLICT", "Hệ thống đang xử lý giao dịch khác trên cùng hồ sơ hoặc giường bệnh, vui lòng thử lại.");
+                return true;
+        }
+
+        error = Error.None;
+        return false;
+    }
+
+    private static (bool HasTag, int? TargetDepartmentId, string? Diagnosis, string? Note, DateTime? OrderedAt, string? DoctorName) ParseAdmitOrderTag(string? reason)
     {
         if (string.IsNullOrWhiteSpace(reason)) return default;
         var match = AdmitOrderRegex.Match(reason);
@@ -1970,7 +2739,7 @@ public class InpatientService : IInpatientService
             }
         }
 
-        return (deptId, diag, note, at, by);
+        return (true, deptId, diag, note, at, by);
     }
 
     private static string? ExtractAdmissionCodeFromNote(string? note)

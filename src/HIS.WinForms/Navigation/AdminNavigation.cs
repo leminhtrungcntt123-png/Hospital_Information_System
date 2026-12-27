@@ -40,7 +40,7 @@ public static class AdminNavigation
                 new("staff", "Nhân sự & Tài khoản", sp =>
                 {
                     var svc = Svc<IStaffService>(sp);
-                    return svc != null ? new StaffPage(svc) : new PlaceholderPage("Nhân sự & Tài khoản", "Dịch vụ IStaffService chưa được đăng ký.");
+                    return svc != null ? new StaffPage(svc, Svc<IDepartmentService>(sp), actorId) : new PlaceholderPage("Nhân sự & Tài khoản", "Dịch vụ IStaffService chưa được đăng ký.");
                 }, AppIcons.Side_Staff),
                 new("account-lock", "Khóa / Mở khóa tài khoản", sp => new AccountSecurityPage(Svc<IStaffService>(sp), Svc<IStaffService>(sp), actorId), AppIcons.Side_LockAccount),
                 new("departments", "Khoa chuyên môn", sp =>

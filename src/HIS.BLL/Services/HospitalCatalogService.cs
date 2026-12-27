@@ -3,6 +3,7 @@ using HIS.BLL.DTOs;
 using HIS.DAL;
 using HIS.Domain;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace HIS.BLL.Services;
 
@@ -155,11 +156,16 @@ public sealed class HospitalCatalogService(AppDbContext db) : IHospitalCatalogSe
 
     public async Task<int> UpsertServiceAsync(UpsertServiceRequest request, CancellationToken ct = default)
     {
+        var trimmedName = request.Name?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedName))
+            throw new AdminOperationException("Tên dịch vụ không được để trống.");
+
+        if (request.Price < 0)
+            throw new AdminOperationException("Đơn giá dịch vụ không được âm.");
+
         var typeExists = await db.ServiceTypes.AnyAsync(st => st.Id == request.ServiceTypeId, ct);
         if (!typeExists)
             throw new AdminOperationException("Loại dịch vụ kỹ thuật không hợp lệ.");
-
-        var trimmedName = request.Name.Trim();
 
         if (request.Id.HasValue && request.Id.Value > 0)
         {
@@ -179,9 +185,9 @@ public sealed class HospitalCatalogService(AppDbContext db) : IHospitalCatalogSe
             {
                 await db.SaveChangesAsync(ct);
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex)
             {
-                throw new AdminOperationException($"Dịch vụ y tế tên '{trimmedName}' đã tồn tại trong hệ thống.");
+                throw MapServiceDbException(ex, trimmedName);
             }
             return existing.Id;
         }
@@ -204,12 +210,25 @@ public sealed class HospitalCatalogService(AppDbContext db) : IHospitalCatalogSe
             {
                 await db.SaveChangesAsync(ct);
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex)
             {
-                throw new AdminOperationException($"Dịch vụ y tế tên '{trimmedName}' đã tồn tại trong hệ thống.");
+                throw MapServiceDbException(ex, trimmedName);
             }
             return service.Id;
         }
+    }
+
+    private static AdminOperationException MapServiceDbException(DbUpdateException ex, string name)
+    {
+        if (ex.InnerException is PostgresException pgEx)
+        {
+            if (pgEx.SqlState == PostgresErrorCodes.CheckViolation)
+                return new AdminOperationException("Đơn giá dịch vụ không được âm.");
+            if (pgEx.SqlState == PostgresErrorCodes.UniqueViolation)
+                return new AdminOperationException($"Dịch vụ y tế tên '{name}' đã tồn tại trong hệ thống.");
+        }
+
+        return new AdminOperationException("Không thể lưu dịch vụ kỹ thuật do vi phạm ràng buộc dữ liệu.");
     }
 
     // 3. Danh mục thuốc
@@ -230,8 +249,17 @@ public sealed class HospitalCatalogService(AppDbContext db) : IHospitalCatalogSe
 
     public async Task<int> UpsertMedicationAsync(UpsertMedicationRequest request, CancellationToken ct = default)
     {
-        var trimmedName = request.Name.Trim();
-        var trimmedUnit = request.Unit.Trim();
+        var trimmedName = request.Name?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedName))
+            throw new AdminOperationException("Tên thuốc không được để trống.");
+
+        var trimmedUnit = request.Unit?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedUnit))
+            throw new AdminOperationException("Đơn vị tính không được để trống.");
+
+        if (request.Price < 0)
+            throw new AdminOperationException("Đơn giá thuốc không được âm.");
+
         var activeIngredient = string.IsNullOrWhiteSpace(request.ActiveIngredient) ? null : request.ActiveIngredient.Trim();
         var strength = string.IsNullOrWhiteSpace(request.Strength) ? null : request.Strength.Trim();
 
@@ -255,9 +283,9 @@ public sealed class HospitalCatalogService(AppDbContext db) : IHospitalCatalogSe
             {
                 await db.SaveChangesAsync(ct);
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex)
             {
-                throw new AdminOperationException($"Thuốc '{trimmedName}' với hàm lượng '{strength}' đã tồn tại.");
+                throw MapMedicationDbException(ex, trimmedName, strength);
             }
             return existing.Id;
         }
@@ -282,12 +310,25 @@ public sealed class HospitalCatalogService(AppDbContext db) : IHospitalCatalogSe
             {
                 await db.SaveChangesAsync(ct);
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex)
             {
-                throw new AdminOperationException($"Thuốc '{trimmedName}' với hàm lượng '{strength}' đã tồn tại.");
+                throw MapMedicationDbException(ex, trimmedName, strength);
             }
             return medication.Id;
         }
+    }
+
+    private static AdminOperationException MapMedicationDbException(DbUpdateException ex, string name, string? strength)
+    {
+        if (ex.InnerException is PostgresException pgEx)
+        {
+            if (pgEx.SqlState == PostgresErrorCodes.CheckViolation)
+                return new AdminOperationException("Đơn giá thuốc không được âm.");
+            if (pgEx.SqlState == PostgresErrorCodes.UniqueViolation)
+                return new AdminOperationException($"Thuốc '{name}' với hàm lượng '{strength}' đã tồn tại.");
+        }
+
+        return new AdminOperationException("Không thể lưu thông tin thuốc do vi phạm ràng buộc dữ liệu.");
     }
 }
 

@@ -44,6 +44,7 @@ public sealed class AdminInpatientBedPage : UserControl
     private List<InpatientBedDto> _beds = [];
     private List<DepartmentDepositQuotaDto> _quotas = [];
     private bool _suppressReload;
+    private readonly Label _bedState = new() { AutoSize = true, Padding = new Padding(4, 5, 0, 0), Text = "Đang tải giường…" };
 
     public AdminInpatientBedPage(
         IInpatientService? inpatientService = null,
@@ -57,7 +58,19 @@ public sealed class AdminInpatientBedPage : UserControl
         Font = ClassicThemeHelper.BodyFont;
 
         BuildLayout();
-        Load += async (_, _) => await InitializeAsync();
+        // Một số control con tạo handle ngay trong lúc dựng layout, trước khi đăng ký Load.
+        bool started = false;
+        async void StartOnce(object? sender, EventArgs args)
+        {
+            if (started || Parent == null || !IsHandleCreated || IsDisposed) return;
+            started = true;
+            await Task.Yield();
+            if (IsDisposed || Parent == null) return;
+            await InitializeAsync();
+        }
+        ParentChanged += StartOnce;
+        Load += StartOnce;
+        HandleCreated += StartOnce;
     }
 
     private void BuildLayout()
@@ -133,7 +146,7 @@ public sealed class AdminInpatientBedPage : UserControl
         panel.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, panel.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
 
@@ -146,13 +159,19 @@ public sealed class AdminInpatientBedPage : UserControl
             if (!_suppressReload) await LoadBedsAsync();
         };
         var btnRefresh = CreateClassicButton("Làm mới", false, 90, 26);
-        btnRefresh.Click += async (_, _) => await LoadBedsAsync();
-        filterBar.Controls.AddRange([new Label { Text = "Lọc theo khoa:", AutoSize = true, Padding = new Padding(0, 5, 4, 0), Font = ClassicThemeHelper.BodyBoldFont }, _cboFilterDept, btnRefresh]);
+        btnRefresh.Click += async (_, _) => await InitializeAsync();
+        filterBar.Controls.AddRange([new Label { Text = "Lọc theo khoa:", AutoSize = true, Padding = new Padding(0, 5, 4, 0), Font = ClassicThemeHelper.BodyBoldFont }, _cboFilterDept, btnRefresh, _bedState]);
         layout.Controls.Add(filterBar, 0, 0);
 
         _gridBeds = new DataGridView { Dock = DockStyle.Fill };
         DataGridViewHelper.ConfigureGrid(_gridBeds);
         _gridBeds.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        _gridBeds.AutoGenerateColumns = false;
+        _gridBeds.Columns.Add(new DataGridViewTextBoxColumn { Name = "Id", DataPropertyName = "Id", Visible = false });
+        foreach (var (key, title) in new[] { ("Khoa", "Khoa"), ("Phong", "Phòng"), ("MaGiuong", "Mã giường"),
+                     ("DonGiaNgay", "Giá/ngày"), ("TrangThai", "Trạng thái"), ("BenhNhan", "Bệnh nhân") })
+            _gridBeds.Columns.Add(new DataGridViewTextBoxColumn { Name = key, DataPropertyName = key, HeaderText = title, MinimumWidth = 100 });
+        _gridBeds.CurrentCellChanged += (_, _) => PopulateBedEditor();
         _gridBeds.SelectionChanged += (_, _) => PopulateBedEditor();
         layout.Controls.Add(_gridBeds, 0, 1);
 
@@ -225,6 +244,7 @@ public sealed class AdminInpatientBedPage : UserControl
         _gridQuotas = new DataGridView { Dock = DockStyle.Fill };
         DataGridViewHelper.ConfigureGrid(_gridQuotas);
         _gridQuotas.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        _gridQuotas.CurrentCellChanged += (_, _) => PopulateQuotaEditor();
         _gridQuotas.SelectionChanged += (_, _) => PopulateQuotaEditor();
         layout.Controls.Add(_gridQuotas, 0, 0);
 
@@ -266,10 +286,18 @@ public sealed class AdminInpatientBedPage : UserControl
 
     private async Task InitializeAsync()
     {
-        if (_inpatientService is null) return;
-        await LoadDepartmentsDropdownAsync();
+        if (_inpatientService is null)
+        {
+            _bedState.Text = "Thiếu dịch vụ quản lý giường.";
+            _btnCreateBed.Enabled = false;
+            return;
+        }
+        if (_cboFilterDept.Items.Count <= 1) await LoadDepartmentsDropdownAsync();
+        if (IsDisposed) return;
         await LoadBedsAsync();
-        await LoadQuotasAsync();
+        if (IsDisposed) return;
+        try { await LoadQuotasAsync(); }
+        catch (Exception ex) { if (!IsDisposed) _bedState.Text = $"Lỗi tải định mức ({ex.GetType().Name}). Hãy làm mới."; }
     }
 
     private async Task LoadDepartmentsDropdownAsync()
@@ -283,6 +311,7 @@ public sealed class AdminInpatientBedPage : UserControl
                 ? (await _departmentService.GetDepartmentsAsync()).ToList()
                 : new List<DepartmentListItemDto>();
 
+            if (IsDisposed) return;
             _cboFilterDept.Items.Clear();
             _cboFilterDept.Items.Add(new DeptItem(null, "-- Tất cả khoa --"));
             _cboNewDept.Items.Clear();
@@ -313,8 +342,14 @@ public sealed class AdminInpatientBedPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
+            if (IsDisposed) return;
+            _bedState.Text = "Đang tải giường…";
+            _gridBeds.DataSource = null;
+            PopulateBedEditor();
             int? deptId = (_cboFilterDept.SelectedItem as DeptItem)?.Id;
-            _beds = (await _inpatientService.GetBedsAsync(deptId)).ToList();
+            int actorId = UserSession.Current?.AccountId ?? 0;
+            _beds = (await _inpatientService.GetBedsAsync(actorId, deptId)).ToList();
+            if (IsDisposed) return;
             _gridBeds.DataSource = _beds.Select(b => new
             {
                 b.Id,
@@ -331,7 +366,12 @@ public sealed class AdminInpatientBedPage : UserControl
                 BenhNhan = b.CurrentPatientName ?? "—"
             }).ToList();
 
-            if (_gridBeds.Columns["Id"] is { } bedIdCol) bedIdCol.Visible = false;
+            _bedState.Text = _beds.Count == 0 ? "Không có giường" : $"{_beds.Count} giường";
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed) _bedState.Text = $"Lỗi tải giường ({ex.GetType().Name}). Hãy làm mới.";
+            return;
         }
         finally
         {
@@ -342,9 +382,13 @@ public sealed class AdminInpatientBedPage : UserControl
 
     private void PopulateBedEditor()
     {
-        if (_gridBeds.CurrentRow?.Cells["Id"]?.Value is not int bedId)
+        if (!_gridBeds.Columns.Contains("Id") || _gridBeds.CurrentRow?.Cells["Id"].Value is not int bedId)
         {
             _selectedBedId = null;
+            _txtRoom.Clear();
+            _txtBedCode.Clear();
+            _cboBedStatus.Enabled = true;
+            _cboBedStatus.SelectedIndex = 0;
             _btnUpdateBed.Enabled = false;
             return;
         }
@@ -364,7 +408,12 @@ public sealed class AdminInpatientBedPage : UserControl
         _txtRoom.Text = bed.RoomNumber;
         _txtBedCode.Text = bed.BedCode;
         _numDailyRate.Value = Math.Clamp(bed.DailyRate, _numDailyRate.Minimum, _numDailyRate.Maximum);
-        _cboBedStatus.SelectedIndex = bed.Status == BedStatus.Maintenance ? 1 : 0;
+        if (bed.Status == BedStatus.Occupied && _cboBedStatus.Items.Count == 2)
+            _cboBedStatus.Items.Add("Đang có bệnh nhân");
+        if (bed.Status != BedStatus.Occupied && _cboBedStatus.Items.Count == 3)
+            _cboBedStatus.Items.RemoveAt(2);
+        _cboBedStatus.SelectedIndex = bed.Status switch { BedStatus.Occupied => 2, BedStatus.Maintenance => 1, _ => 0 };
+        _cboBedStatus.Enabled = bed.Status != BedStatus.Occupied;
         _btnUpdateBed.Enabled = true;
     }
 
@@ -376,7 +425,7 @@ public sealed class AdminInpatientBedPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            var res = await _inpatientService.CreateBedAsync(deptId, _txtRoom.Text, _txtBedCode.Text, _numDailyRate.Value);
+            var res = await _inpatientService.CreateBedAsync(UserSession.Current?.AccountId ?? 0, deptId, _txtRoom.Text, _txtBedCode.Text, _numDailyRate.Value);
             if (!res.IsSuccess)
             {
                 MessageBox.Show(res.Error.Message ?? "Không thể thêm giường.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -394,13 +443,22 @@ public sealed class AdminInpatientBedPage : UserControl
 
     private async Task UpdateSelectedBedAsync()
     {
-        if (_inpatientService is null || !_selectedBedId.HasValue) return;
-        var status = _cboBedStatus.SelectedIndex == 1 ? BedStatus.Maintenance : BedStatus.Available;
+        if (_inpatientService is null || _selectedBedId is not int id ||
+            _gridBeds.CurrentRow?.Cells["Id"].Value is not int current || current != id) return;
+        var bed = _beds.Single(b => b.Id == id);
+        if (_txtBedCode.Text.Trim() != bed.BedCode || (_cboNewDept.SelectedItem as DeptItem)?.Id != bed.DepartmentId)
+        {
+            _bedState.Text = "Mã giường hoặc khoa đã đổi. Chọn lại giường để sửa.";
+            return;
+        }
+        var status = bed.Status == BedStatus.Occupied ? BedStatus.Occupied
+            : _cboBedStatus.SelectedIndex == 1 ? BedStatus.Maintenance : BedStatus.Available;
+        var request = new UpdateBedRequest(id, _txtRoom.Text, _numDailyRate.Value, status);
 
         await _dbGate.WaitAsync();
         try
         {
-            var res = await _inpatientService.UpdateBedAsync(new UpdateBedRequest(_selectedBedId.Value, _txtRoom.Text, _numDailyRate.Value, status));
+            var res = await _inpatientService.UpdateBedAsync(UserSession.Current?.AccountId ?? 0, request);
             if (!res.IsSuccess)
             {
                 MessageBox.Show(res.Error.Message ?? "Không thể cập nhật giường.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -423,6 +481,7 @@ public sealed class AdminInpatientBedPage : UserControl
         try
         {
             _quotas = (await _inpatientService.GetDepositQuotasAsync()).ToList();
+            if (IsDisposed) return;
             _gridQuotas.DataSource = _quotas.Select(q => new
             {
                 q.DepartmentId,
@@ -443,7 +502,7 @@ public sealed class AdminInpatientBedPage : UserControl
     private void PopulateQuotaEditor()
     {
         DepartmentDepositQuotaDto? q = null;
-        if (_gridQuotas.CurrentRow?.Cells["DepartmentId"]?.Value is int deptId)
+        if (_gridQuotas.Columns.Contains("DepartmentId") && _gridQuotas.CurrentRow?.Cells["DepartmentId"]?.Value is int deptId)
         {
             q = _quotas.FirstOrDefault(x => x.DepartmentId == deptId);
         }
@@ -472,7 +531,7 @@ public sealed class AdminInpatientBedPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            var res = await _inpatientService.SaveDepositQuotaAsync(_selectedQuotaDeptId.Value, _numStandardQuota.Value, _numBhytQuota.Value);
+            var res = await _inpatientService.SaveDepositQuotaAsync(UserSession.Current?.AccountId ?? 0, _selectedQuotaDeptId.Value, _numStandardQuota.Value, _numBhytQuota.Value);
             if (!res.IsSuccess)
             {
                 MessageBox.Show(res.Error.Message ?? "Không thể lưu định mức.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);

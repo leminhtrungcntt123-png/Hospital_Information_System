@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
@@ -7,11 +8,11 @@ namespace HIS.WinForms.Pages.NurseClassic;
 
 /// <summary>
 /// Tra cứu người khám trong khoa cho vai trò Điều dưỡng / Lễ tân (Classic UI).
+/// Tách bạch lâm sàng và tài chính: không mở lịch sử viện phí/thu ngân trên màn điều dưỡng.
 /// </summary>
 public sealed class NursePatientsPage : UserControl
 {
     private readonly INurseDashboardService? _service;
-    private readonly IBillingService? _billingService;
     private readonly int _actorId;
     private readonly SemaphoreSlim _dbGate = new(1, 1);
 
@@ -21,33 +22,34 @@ public sealed class NursePatientsPage : UserControl
     public NursePatientsPage(INurseDashboardService? service, IBillingService? billingService, int actorId)
     {
         _service = service;
-        _billingService = billingService;
+        _ = billingService;
         _actorId = actorId;
         Dock = DockStyle.Fill;
 
         _shell = new ClassicPageShell("Người khám trong khoa", "Tra cứu hồ sơ bệnh nhân đã đăng ký hoặc từng khám tại khoa");
+        EnableGridDoubleBuffering(_shell.Grid);
 
         DataGridViewHelper.SetColumnSpecs(
             _shell.Grid,
-            new GridColumnSpec("PatientId", 75, 65, DataGridViewContentAlignment.MiddleCenter),
-            new GridColumnSpec("HoTen", 180, 140),
-            new GridColumnSpec("NgaySinh", 100, 90),
-            new GridColumnSpec("GioiTinh", 80, 70),
-            new GridColumnSpec("SDT", 110, 95),
-            new GridColumnSpec("CCCD", 120, 100),
-            new GridColumnSpec("TongLuot", 85, 70, DataGridViewContentAlignment.MiddleCenter),
-            new GridColumnSpec("LanKhamGanNhat", 140, 120),
-            new GridColumnSpec("TrangThaiGanNhat", 160, 130));
-        _shell.Grid.SizeChanged += (_, _) => DataGridViewHelper.ApplySmartColumnSizing(_shell.Grid);
+            new GridColumnSpec("PatientId", 55, 68, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("HoTen", 190, 155),
+            new GridColumnSpec("NgaySinh", 95, 92, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("GioiTinh", 70, 76, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("SDT", 105, 102, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("CCCD", 115, 112, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("TongLuot", 75, 86, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("LanKhamGanNhat", 135, 132, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("TrangThaiGanNhat", 145, 128));
+        _shell.Grid.SizeChanged += (_, _) =>
+        {
+            DataGridViewHelper.ApplySmartColumnSizing(_shell.Grid);
+            _shell.Grid.Invalidate();
+        };
 
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 110, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
         btnRefresh.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _shell.ConnectionStatusLabel);
 
-        var btnBillingHistory = ClassicPageShell.CreateClassicButton("Lịch sử viện phí", 150, ClassicButtonVariant.Default, AppIcons.Side_Billing);
-        btnBillingHistory.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, ShowBillingHistoryAsync, _shell.ConnectionStatusLabel);
-
         _shell.ToolbarPanel.Controls.Add(btnRefresh);
-        _shell.ToolbarPanel.Controls.Add(btnBillingHistory);
 
         _txtSearch = NursePageHelper.CreateSearchTextBox("Họ tên, số điện thoại, CCCD...", 320);
         _txtSearch.Margin = new Padding(0, 4, 4, 4);
@@ -115,80 +117,37 @@ public sealed class NursePatientsPage : UserControl
                 : "-"
         }).ToList();
 
-        _shell.Grid.DataSource = rows;
-        SetHeader("PatientId", "Mã BN");
-        SetHeader("HoTen", "Họ tên");
-        SetHeader("NgaySinh", "Ngày sinh");
-        SetHeader("GioiTinh", "Giới tính");
-        SetHeader("SDT", "SĐT");
-        SetHeader("CCCD", "CCCD");
-        SetHeader("TongLuot", "Tổng lượt");
-        SetHeader("LanKhamGanNhat", "Lần khám gần nhất");
-        SetHeader("TrangThaiGanNhat", "Trạng thái gần nhất");
+        _shell.Grid.SuspendLayout();
+        try
+        {
+            _shell.Grid.DataSource = null;
+            _shell.Grid.DataSource = rows;
+            SetHeader("PatientId", "Mã BN");
+            SetHeader("HoTen", "Họ tên");
+            SetHeader("NgaySinh", "Ngày sinh");
+            SetHeader("GioiTinh", "Giới tính");
+            SetHeader("SDT", "SĐT");
+            SetHeader("CCCD", "CCCD");
+            SetHeader("TongLuot", "Lượt khám");
+            SetHeader("LanKhamGanNhat", "Khám gần nhất");
+            SetHeader("TrangThaiGanNhat", "Trạng thái");
 
-        DataGridViewHelper.ApplySmartColumnSizing(_shell.Grid);
+            DataGridViewHelper.ApplySmartColumnSizing(_shell.Grid);
+        }
+        finally
+        {
+            _shell.Grid.ResumeLayout(true);
+            _shell.Grid.PerformLayout();
+            _shell.Grid.Invalidate();
+        }
         _shell.RecordCountLabel.Text = $"Tổng số: {rows.Count} bệnh nhân";
         _shell.ConnectionStatusLabel.Text = $"Đã tải {rows.Count} hồ sơ.";
     }
 
-    private async Task ShowBillingHistoryAsync()
+    private static void EnableGridDoubleBuffering(DataGridView grid)
     {
-        if (_billingService == null)
-        {
-            _shell.ConnectionStatusLabel.Text = "Chưa đăng ký IBillingService.";
-            return;
-        }
-
-        if (!NursePageHelper.TryGetSelectedRowId(_shell.Grid, "PatientId", out int patientId))
-        {
-            MessageBox.Show(this, "Vui lòng chọn một bệnh nhân trong danh sách.", "Chưa chọn bệnh nhân",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        string patientName = _shell.Grid.CurrentRow?.Cells["HoTen"]?.Value?.ToString() ?? $"#{patientId}";
-        var history = await _billingService.GetPatientBillingHistoryAsync(patientId);
-        if (IsDisposed || Disposing) return;
-
-        using var dlg = new Form
-        {
-            Text = $"Lịch sử viện phí - {patientName}",
-            Size = new Size(900, 480),
-            StartPosition = FormStartPosition.CenterParent,
-            BackColor = ThemeColors.ContentBackground,
-            Font = ClassicThemeHelper.BodyFont
-        };
-
-        var grid = NursePageHelper.CreateFramedClassicGrid(
-            out var gridHost,
-            new GridColumnSpec("SoHoaDon", 120, 100),
-            new GridColumnSpec("NgayKham", 95, 85),
-            new GridColumnSpec("MaLich", 105, 90),
-            new GridColumnSpec("BacSi", 140, 110),
-            new GridColumnSpec("TongChiPhi", 100, 85, DataGridViewContentAlignment.MiddleRight),
-            new GridColumnSpec("BHYTChiTra", 100, 85, DataGridViewContentAlignment.MiddleRight),
-            new GridColumnSpec("BNPhaiTra", 100, 85, DataGridViewContentAlignment.MiddleRight),
-            new GridColumnSpec("TrangThai", 125, 100),
-            new GridColumnSpec("PhuongThuc", 95, 80),
-            new GridColumnSpec("NgayThu", 130, 110));
-
-        grid.DataSource = history.Select(h => new
-        {
-            SoHoaDon = h.InvoiceNumber,
-            NgayKham = h.ExamDate.ToString("dd/MM/yyyy"),
-            MaLich = h.AppointmentCode,
-            BacSi = h.DoctorName,
-            TongChiPhi = h.TotalAmount.ToString("N0"),
-            BHYTChiTra = h.InsuranceCoveredAmount.ToString("N0"),
-            BNPhaiTra = h.PatientAmount.ToString("N0"),
-            TrangThai = NursePageHelper.FormatInvoiceStatus(h.Status),
-            PhuongThuc = h.PaymentMethod ?? "-",
-            NgayThu = h.PaidAt?.ToString("dd/MM/yyyy HH:mm") ?? "-"
-        }).ToList();
-        DataGridViewHelper.ApplySmartColumnSizing(grid);
-
-        dlg.Controls.Add(gridHost);
-        dlg.ShowDialog(this);
+        typeof(DataGridView).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.SetValue(grid, true, null);
     }
 
     private void SetHeader(string col, string header)

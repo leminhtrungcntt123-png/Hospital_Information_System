@@ -860,7 +860,16 @@ public partial class MainForm : Form
         return $"{parts[^2][0]}{parts[^1][0]}".ToUpperInvariant();
     }
 
-    private void ClockTimer_Tick(object? sender, EventArgs e) => UpdateClock();
+    private void ClockTimer_Tick(object? sender, EventArgs e)
+    {
+        UpdateClock();
+        _sessionCheckTickCounter++;
+        if (_sessionCheckTickCounter >= 10)
+        {
+            _sessionCheckTickCounter = 0;
+            _ = EnsureDesktopSessionStillValidAsync();
+        }
+    }
 
     private void UpdateClock()
     {
