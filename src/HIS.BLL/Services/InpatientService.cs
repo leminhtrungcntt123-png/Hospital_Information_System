@@ -1072,8 +1072,22 @@ public class InpatientService : IInpatientService
                     return await RollbackAndReturnAsync<DischargeInpatientResultDto>(transaction, "INVALID_DISCHARGE_DATE", "Ngày ra viện không thể trước ngày nhập viện.", ct);
                 }
 
+                var lastTransferAt = await _context.AccessLogs
+                    .AsNoTracking()
+                    .Where(l => l.Action == "TRANSFER_BED"
+                        && l.EntityName == nameof(InpatientAdmission)
+                        && l.EntityId == admission.Id
+                        && l.IsSuccess)
+                    .OrderByDescending(l => l.OccurredAt)
+                    .Select(l => (DateTime?)l.OccurredAt)
+                    .FirstOrDefaultAsync(ct);
+
                 var daysStayed = CalculateDaysStayed(admission.AdmissionDate, dischargeDate);
-                var totalBedFee = daysStayed * admission.Bed.DailyRate;
+                var finalSegmentStart = lastTransferAt.HasValue && lastTransferAt.Value >= admission.AdmissionDate && lastTransferAt.Value <= dischargeDate
+                    ? lastTransferAt.Value
+                    : admission.AdmissionDate;
+                var finalSegmentDays = CalculateDaysStayed(finalSegmentStart, dischargeDate);
+                var finalBedFee = finalSegmentDays * admission.Bed.DailyRate;
 
                 admission.DischargeDate = dischargeDate;
                 admission.DischargeDiagnosis = request.DischargeDiagnosis.Trim();
@@ -1087,28 +1101,38 @@ public class InpatientService : IInpatientService
                 admission.Bed.Status = BedStatus.Available;
 
                 bool attachedToInvoice = false;
-                if (totalBedFee > 0)
+                decimal totalBedFee = finalBedFee;
+                if (finalBedFee > 0)
                 {
                     var inpatientAppointmentCode = InpatientBillingScope.AppointmentCode(admission.AdmissionCode);
                     var invoice = await _context.Invoices
                         .Include(i => i.InvoiceItems)
                         .FirstOrDefaultAsync(i => i.Appointment.AppointmentCode == inpatientAppointmentCode && i.Status != InvoiceStatus.Paid, ct);
 
-                    if (invoice is not null && !invoice.InvoiceItems.Any(IsBedFee))
+                    if (invoice is not null)
                     {
-                        invoice.InvoiceItems.Add(new InvoiceItem
-                        {
-                            Category = InvoiceCategory.Service,
-                            Description = $"Tiền giường nội trú ({daysStayed} ngày x {admission.Bed.DailyRate:N0} đ)",
-                            Amount = totalBedFee
-                        });
+                        var priorBedFees = invoice.InvoiceItems.Where(IsTransferSegmentBedFee).Sum(i => i.Amount);
+                        totalBedFee = priorBedFees + finalBedFee;
 
-                        var coveragePct = invoice.CoveragePctApplied ?? 0m;
-                        var covered = Math.Round(totalBedFee * (coveragePct / 100m), 0, MidpointRounding.AwayFromZero);
-                        invoice.TotalAmount += totalBedFee;
-                        invoice.InsuranceCoveredAmount += covered;
-                        invoice.PatientAmount += (totalBedFee - covered);
-                        attachedToInvoice = true;
+                        if (!invoice.InvoiceItems.Any(IsFinalBedFee))
+                        {
+                            var bedLabel = $"{admission.Bed.RoomNumber}/{admission.Bed.BedCode}";
+                            invoice.InvoiceItems.Add(new InvoiceItem
+                            {
+                                Category = InvoiceCategory.Service,
+                                Description = lastTransferAt.HasValue
+                                    ? $"Tiền giường nội trú — {bedLabel} ({finalSegmentDays} ngày x {admission.Bed.DailyRate:N0} đ)"
+                                    : $"Tiền giường nội trú ({finalSegmentDays} ngày x {admission.Bed.DailyRate:N0} đ)",
+                                Amount = finalBedFee
+                            });
+
+                            var coveragePct = invoice.CoveragePctApplied ?? 0m;
+                            var covered = Math.Round(finalBedFee * (coveragePct / 100m), 0, MidpointRounding.AwayFromZero);
+                            invoice.TotalAmount += finalBedFee;
+                            invoice.InsuranceCoveredAmount += covered;
+                            invoice.PatientAmount += (finalBedFee - covered);
+                            attachedToInvoice = true;
+                        }
                     }
                 }
 
@@ -2566,6 +2590,161 @@ public class InpatientService : IInpatientService
 
     private static bool IsBedFee(InvoiceItem item) =>
         item.Description.StartsWith("Tiền giường nội trú", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsTransferSegmentBedFee(InvoiceItem item) =>
+        IsBedFee(item) && item.Description.Contains("[Chặng chuyển giường]", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsFinalBedFee(InvoiceItem item) =>
+        IsBedFee(item) && !IsTransferSegmentBedFee(item);
+
+    public async Task<Result<TransferInpatientBedResultDto>> TransferBedAsync(
+        int actorAccountId,
+        TransferInpatientBedRequest request,
+        string? ipAddress = null,
+        CancellationToken ct = default)
+    {
+        if (request.AdmissionId <= 0 || request.TargetBedId <= 0)
+            return Result.Failure<TransferInpatientBedResultDto>("INVALID_INPUT", "Vui lòng chọn hồ sơ nội trú và giường đích hợp lệ.");
+
+        var resolvedScope = await InpatientAccess.ResolveAsync(_context, actorAccountId, ct);
+        if (resolvedScope is null || (!resolvedScope.IsAdmin && !resolvedScope.CanAdmitInpatient && !resolvedScope.CanWriteClinicalOrder))
+            return InpatientAccess.Denied<TransferInpatientBedResultDto>("Bạn không có quyền chuyển giường bệnh nhân nội trú.");
+
+        var scope = resolvedScope;
+
+        var strategy = _context.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = _context.Database.IsRelational() && _context.Database.CurrentTransaction == null
+                ? await _context.Database.BeginTransactionAsync(ct)
+                : null;
+            try
+            {
+                if (_context.Database.IsNpgsql())
+                {
+                    await _context.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT pg_advisory_xact_lock(7211, {request.AdmissionId})", ct);
+                }
+
+                var admission = await _context.InpatientAdmissions
+                    .Include(a => a.Bed)
+                    .Include(a => a.Department)
+                    .Include(a => a.Patient)
+                    .FirstOrDefaultAsync(a => a.Id == request.AdmissionId, ct);
+
+                if (admission is null)
+                    return await RollbackAndReturnAsync<TransferInpatientBedResultDto>(transaction, "ADMISSION_NOT_FOUND", "Không tìm thấy hồ sơ nội trú.", ct);
+
+                if (!scope.CanAccessDepartment(admission.DepartmentId))
+                    return await RollbackAndReturnAsync<TransferInpatientBedResultDto>(transaction, "FORBIDDEN", "Bạn không có quyền chuyển giường cho bệnh nhân thuộc khoa khác.", ct);
+
+                if (admission.Status != InpatientAdmissionStatus.Admitted)
+                    return await RollbackAndReturnAsync<TransferInpatientBedResultDto>(transaction, "ADMISSION_CLOSED", "Hồ sơ này đã xuất viện, không thể chuyển giường.", ct);
+
+                if (admission.BedId == request.TargetBedId)
+                    return await RollbackAndReturnAsync<TransferInpatientBedResultDto>(transaction, "SAME_BED", "Giường đích trùng với giường hiện tại của bệnh nhân.", ct);
+
+                var targetBed = await _context.InpatientBeds
+                    .Include(b => b.Department)
+                    .FirstOrDefaultAsync(b => b.Id == request.TargetBedId && b.IsActive, ct);
+
+                if (targetBed is null)
+                    return await RollbackAndReturnAsync<TransferInpatientBedResultDto>(transaction, "BED_NOT_FOUND", "Không tìm thấy giường đích hoặc giường đã ngừng sử dụng.", ct);
+
+                if (targetBed.Status != BedStatus.Available)
+                    return await RollbackAndReturnAsync<TransferInpatientBedResultDto>(transaction, "BED_UNAVAILABLE", "Giường đích hiện không trống (đang có người nằm hoặc đang bảo trì).", ct);
+
+                bool bedAlreadyOccupied = await _context.InpatientAdmissions
+                    .AnyAsync(a => a.BedId == targetBed.Id && a.Status == InpatientAdmissionStatus.Admitted, ct);
+                if (bedAlreadyOccupied)
+                    return await RollbackAndReturnAsync<TransferInpatientBedResultDto>(transaction, "BED_OCCUPIED", "Giường đích đã có bệnh nhân khác đang nằm.", ct);
+
+                var now = _timeProvider.GetLocalNow().DateTime;
+                var lastTransferAt = await _context.AccessLogs
+                    .AsNoTracking()
+                    .Where(l => l.Action == "TRANSFER_BED"
+                        && l.EntityName == nameof(InpatientAdmission)
+                        && l.EntityId == admission.Id
+                        && l.IsSuccess)
+                    .OrderByDescending(l => l.OccurredAt)
+                    .Select(l => (DateTime?)l.OccurredAt)
+                    .FirstOrDefaultAsync(ct);
+
+                var segmentStart = lastTransferAt.HasValue && lastTransferAt.Value >= admission.AdmissionDate && lastTransferAt.Value <= now
+                    ? lastTransferAt.Value
+                    : admission.AdmissionDate;
+                var daysOnOldBed = CalculateDaysStayed(segmentStart, now);
+                var oldBed = admission.Bed;
+                var oldRate = oldBed.DailyRate;
+                var oldBedAmount = daysOnOldBed * oldRate;
+                var fromLabel = $"{oldBed.RoomNumber}/{oldBed.BedCode}";
+                var toLabel = $"{targetBed.RoomNumber}/{targetBed.BedCode}";
+
+                // Chốt tiền giường chặng cũ vào hóa đơn nội trú (pro-rata theo từng giường)
+                if (oldBedAmount > 0)
+                {
+                    var invoice = await EnsureInpatientInvoiceAsync(admission, now, ct);
+                    invoice.InvoiceItems.Add(new InvoiceItem
+                    {
+                        Category = InvoiceCategory.Service,
+                        Description = $"Tiền giường nội trú — {fromLabel} ({daysOnOldBed} ngày x {oldRate:N0} đ) [Chặng chuyển giường]",
+                        Amount = oldBedAmount
+                    });
+
+                    var coveragePct = invoice.CoveragePctApplied ?? 0m;
+                    var covered = Math.Round(oldBedAmount * (coveragePct / 100m), 0, MidpointRounding.AwayFromZero);
+                    invoice.TotalAmount += oldBedAmount;
+                    invoice.InsuranceCoveredAmount += covered;
+                    invoice.PatientAmount += (oldBedAmount - covered);
+                }
+
+                // Giải phóng giường cũ, nhận giường mới (hỗ trợ chuyển khoa/phòng chức năng)
+                oldBed.Status = BedStatus.Available;
+                targetBed.Status = BedStatus.Occupied;
+                admission.BedId = targetBed.Id;
+                admission.Bed = targetBed;
+                admission.DepartmentId = targetBed.DepartmentId;
+                if (targetBed.Department is not null)
+                    admission.Department = targetBed.Department;
+                admission.UpdatedAt = now;
+
+                var cleanReason = string.IsNullOrWhiteSpace(request.Reason) ? "Chuyển phòng/giường điều trị" : request.Reason.Trim();
+                _context.AccessLogs.Add(new AccessLog
+                {
+                    AccountId = scope.AccountId,
+                    PatientId = admission.PatientId,
+                    Action = "TRANSFER_BED",
+                    EntityName = nameof(InpatientAdmission),
+                    EntityId = admission.Id,
+                    IsSuccess = true,
+                    Severity = "INFO",
+                    OccurredAt = now,
+                    IpAddress = ipAddress,
+                    Details = $"Chuyển giường {admission.AdmissionCode}: {fromLabel} ({oldRate:N0} đ/ngày) → {toLabel} ({targetBed.DailyRate:N0} đ/ngày). Chốt chặng cũ: {daysOnOldBed} ngày = {oldBedAmount:N0} đ. Lý do: {cleanReason}"
+                });
+
+                await _context.SaveChangesAsync(ct);
+                if (transaction is not null)
+                    await transaction.CommitAsync(ct);
+
+                return Result.Success(new TransferInpatientBedResultDto(
+                    admission.Id,
+                    admission.AdmissionCode,
+                    fromLabel,
+                    toLabel,
+                    daysOnOldBed,
+                    oldRate,
+                    oldBedAmount,
+                    targetBed.DailyRate));
+            }
+            catch
+            {
+                if (transaction is not null)
+                    await transaction.RollbackAsync(ct);
+                throw;
+            }
+        });
+    }
 
     private static string LimitPaymentNote(string note) => note.Length > 255 ? note[..255] : note;
 

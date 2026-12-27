@@ -90,6 +90,12 @@ public interface IInpatientService
 
     Task<Result<bool>> UpdateBedAsync(int actorAccountId, UpdateBedRequest request, CancellationToken ct = default);
 
+    Task<Result<TransferInpatientBedResultDto>> TransferBedAsync(
+        int actorAccountId,
+        TransferInpatientBedRequest request,
+        string? ipAddress = null,
+        CancellationToken ct = default);
+
     Task<IReadOnlyList<DepartmentDepositQuotaDto>> GetDepositQuotasAsync(CancellationToken ct = default);
     Task<Result<bool>> SaveDepositQuotaAsync(int actorAccountId, int departmentId, decimal standardAmount, decimal bhytAmount, CancellationToken ct = default);
 

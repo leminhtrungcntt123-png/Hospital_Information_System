@@ -153,6 +153,21 @@ public record DischargeInpatientRequest(
     DateTime? DischargeDate = null,
     string DischargeType = "Ra viện");
 
+public record TransferInpatientBedRequest(
+    int AdmissionId,
+    int TargetBedId,
+    string? Reason = null);
+
+public record TransferInpatientBedResultDto(
+    int AdmissionId,
+    string AdmissionCode,
+    string FromBedLabel,
+    string ToBedLabel,
+    int ChargedDaysOnOldBed,
+    decimal OldBedDailyRate,
+    decimal ChargedAmountOnOldBed,
+    decimal NewBedDailyRate);
+
 public record DischargeInpatientResultDto(
     int AdmissionId,
     string AdmissionCode,
