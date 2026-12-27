@@ -561,6 +561,16 @@ public sealed class PatientPortalService(
         return Result.Success(AppointmentQrBuilder.BuildPngDataUri(appointment.AppointmentCode));
     }
 
+    // Only applied deposits count. Returning unused deposit money does not reduce the applied amount.
+    internal static decimal OutpatientPaidAmount(PaymentType type, decimal amount, string? metadata, string? note) =>
+        type switch
+        {
+            PaymentType.Payment => amount,
+            PaymentType.Deposit => BillingService.AppliedDeposit(metadata),
+            PaymentType.Refund when note?.StartsWith("Hoàn tiền HĐ", StringComparison.OrdinalIgnoreCase) == true => -amount,
+            _ => 0m
+        };
+
     public async Task<Result<PatientMedicalRecordsResultDto>> GetMedicalRecordsAsync(
         int accountId,
         int? patientId = null,
@@ -718,6 +728,9 @@ public sealed class PatientPortalService(
                             .Select(p => new
                             {
                                 p.Amount,
+                                p.PaymentType,
+                                p.ReceiptEmail,
+                                p.Note,
                                 p.PaymentMethod,
                                 p.PaidAt
                             })
@@ -739,8 +752,11 @@ public sealed class PatientPortalService(
             PatientOutpatientBillingSummaryDto? billing = null;
             if (r.Invoice != null)
             {
-                var latestPayment = r.Invoice.Payments.FirstOrDefault(p => p.Amount > 0);
-                var totalPaid = r.Invoice.Payments.Where(p => p.Amount > 0).Sum(p => p.Amount);
+                var latestPayment = r.Invoice.Payments.FirstOrDefault(p =>
+                    (p.PaymentType == PaymentType.Payment && p.Amount > 0) ||
+                    (p.PaymentType == PaymentType.Deposit && BillingService.AppliedDeposit(p.ReceiptEmail) > 0));
+                var totalPaid = Math.Max(0m, r.Invoice.Payments.Sum(p =>
+                    OutpatientPaidAmount(p.PaymentType, p.Amount, p.ReceiptEmail, p.Note)));
                 var methodLabel = latestPayment?.PaymentMethod switch
                 {
                     PaymentMethod.Cash => "Tiền mặt",

@@ -5,7 +5,23 @@
         transition: none !important;
     }
 }
+.patient-record-print {
+    display: none;
+}
 @media print {
+    body > .patient-record-print {
+        display: block !important;
+        width: 100%;
+    }
+    body:has(> .patient-record-print) > :not(.patient-record-print) {
+        display: none !important;
+    }
+    body > .patient-record-print .mc-acc {
+        break-inside: auto;
+    }
+    .patient-record-print tr {
+        break-inside: avoid;
+    }
     body {
         background: white !important;
     }

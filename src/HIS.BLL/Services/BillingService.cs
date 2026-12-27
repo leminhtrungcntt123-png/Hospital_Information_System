@@ -2605,6 +2605,8 @@ public class BillingService : IBillingService
         return Truncate(result, 100)!;
     }
 
+    internal static decimal AppliedDeposit(string? metadata) => ParseDepositState(metadata).Used;
+
     private static DepositMeta ParseDepositState(string? receiptEmail)
     {
         if (string.IsNullOrWhiteSpace(receiptEmail) || !receiptEmail.StartsWith("#U=", StringComparison.Ordinal))

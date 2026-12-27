@@ -401,7 +401,16 @@ function setPatientRecordsSearch(q) {
     patientRecordsState.searchQuery = q || '';
     patientRecordsState.visibleOutpatientCount = 5;
     patientRecordsState.visibleInpatientCount = 5;
-    render();
+    // Keep the original input, caret and IME composition alive while filtering.
+    const results = document.getElementById('patient-record-results');
+    if (!results) return;
+    const template = document.createElement('template');
+    template.innerHTML = recordsPage();
+    for (const id of ['patient-record-tabs', 'patient-record-results']) {
+        const current = document.getElementById(id);
+        const next = template.content.getElementById(id);
+        if (current && next) current.replaceWith(next);
+    }
 }
 
 function showMorePatientRecords(kind) {
@@ -531,8 +540,20 @@ function jumpToRecordSection(sectionId) {
 }
 
 function printMedicalRecordDocument() {
-    document.querySelectorAll('details.mc-acc').forEach((d) => { d.open = true; });
-    window.print();
+    const record = document.querySelector('#app .mc-rec-wrap');
+    if (!record) return;
+    // The portal shell is hidden by the existing print stylesheet. Print only this record.
+    const copy = record.cloneNode(true);
+    copy.classList.add('patient-record-print');
+    copy.querySelectorAll('.no-print').forEach(el => el.remove());
+    copy.querySelectorAll('details').forEach(el => { el.open = true; });
+    copy.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+    document.body.appendChild(copy);
+    try {
+        window.print();
+    } finally {
+        copy.remove();
+    }
 }
 
 function formatRelationshipSubtitle(relLabel) {
@@ -1237,7 +1258,7 @@ function recordsPage() {
         </section>`;
     } else {
         const tabsBar = `<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
-            <div style="display:flex; gap:8px;">
+            <div id="patient-record-tabs" style="display:flex; gap:8px;">
                 <button type="button" class="${s.activeTab === 'outpatient' ? 'btn primary' : 'btn outline'}" onclick="setPatientRecordsTab('outpatient')">Ngoại trú (${filteredOp.length})</button>
                 <button type="button" class="${s.activeTab === 'inpatient' ? 'btn primary' : 'btn outline'}" onclick="setPatientRecordsTab('inpatient')">Nội trú (${filteredIp.length})</button>
             </div>
@@ -1289,7 +1310,7 @@ function recordsPage() {
                 }`
                 : `<p class="text-muted" style="padding:20px; margin:0;">${kw ? 'Không tìm thấy đợt điều trị nội trú phù hợp.' : 'Chưa có đợt điều trị nội trú đã ra viện.'}</p>`;
 
-            content = `${tabsBar}<section class="card">
+            content = `${tabsBar}<section id="patient-record-results" class="card">
                 <header class="card-header"><h2>Danh sách đợt điều trị nội trú (${filteredIp.length})</h2></header>
                 ${ipRowsHtml}
             </section>`;
@@ -1342,7 +1363,7 @@ function recordsPage() {
                 }`
                 : `<p class="text-muted" style="padding:20px; margin:0;">${kw ? 'Không tìm thấy lượt khám ngoại trú phù hợp.' : 'Chưa có lượt khám ngoại trú đã hoàn tất.'}</p>`;
 
-            content = `${tabsBar}<section class="card">
+            content = `${tabsBar}<section id="patient-record-results" class="card">
                 <header class="card-header"><h2>Danh sách lượt khám ngoại trú (${filteredOp.length})</h2></header>
                 ${opRowsHtml}
             </section>`;

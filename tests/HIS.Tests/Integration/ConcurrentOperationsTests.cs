@@ -447,6 +447,42 @@ public sealed class ConcurrentOperationsTests : IAsyncLifetime
         Assert.False(await check.Invoices.AnyAsync());
     }
 
+    [Fact]
+    public async Task PortalCountsOnlyAppliedDepositAndNetInvoicePayments()
+    {
+        await using var db = Open();
+        var app = await db.Appointments.SingleAsync();
+        app.StatusId = (int)AppointmentStatusId.Completed;
+        var account = new Account { Username = "patient", Email = "patient@test.local", PasswordHash = "unused", RoleId = (int)RoleId.Patient };
+        db.Add(new AccountPatientProfile
+        {
+            Account = account, PatientId = app.PatientId, Relationship = PatientRelationship.Self,
+            CanViewRecords = true, Status = LinkStatus.Active
+        });
+        db.Add(new MedicalRecord { AppointmentId = visit, DoctorId = app.DoctorId!.Value });
+        await db.SaveChangesAsync();
+        var portal = new PatientPortalService(db, TimeProvider.System,
+            Microsoft.Extensions.Options.Options.Create(new HIS.BLL.Options.BookingOptions()));
+        async Task<decimal> Paid()
+        {
+            var records = await portal.GetMedicalRecordsAsync(account.Id);
+            Assert.True(records.IsSuccess);
+            return Assert.Single(records.Value!.Items).BillingSummary!.TotalPaid;
+        }
+
+        var billing = new BillingService(db);
+        var deposit = await billing.CreateDepositAsync(new(app.PatientId, visit, 70000, PaymentMethod.Cash, null, null, null, cashier));
+        Assert.True(deposit.IsSuccess);
+        Assert.Equal(0m, await Paid());
+        var result = await billing.SettleDischargeAsync(new(visit, PaymentMethod.Cash, null, null, cashier,
+            RequireCompletedVisit: true, ExpectedPatientAmount: 50000, ExpectedDepositBalance: 70000));
+        Assert.True(result.IsSuccess);
+        Assert.Equal(20000m, await db.Payments.Where(p => p.PaymentType == PaymentType.Refund).SumAsync(p => p.Amount));
+        Assert.Equal(50000m, await Paid());
+        Assert.Equal(-10000m, PatientPortalService.OutpatientPaidAmount(PaymentType.Refund, 10000, null, "Hoàn tiền HĐ HD-000001"));
+        Assert.Equal(30000m, PatientPortalService.OutpatientPaidAmount(PaymentType.Payment, 30000, null, null));
+    }
+
     private static Func<int, Task> Rendezvous()
     {
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
