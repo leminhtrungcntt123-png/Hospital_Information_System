@@ -19,25 +19,26 @@ internal static class DoctorPageHelper
         IDoctorService? doctorService,
         IDepartmentHeadService? deptService,
         int actorId,
-        IDepartmentService? departmentCatalog = null)
+        IDepartmentService? departmentCatalog = null,
+        CancellationToken ct = default)
     {
         if (doctorService == null || actorId <= 0) return null;
 
-        var doctors = await doctorService.GetDoctorsAsync();
+        var doctors = await doctorService.GetDoctorsAsync(ct);
         var doc = doctors.FirstOrDefault(d => d.AccountId == actorId);
         if (doc == null) return null;
 
         int deptId = 0;
         if (departmentCatalog != null)
         {
-            var departments = await departmentCatalog.GetDepartmentsAsync();
+            var departments = await departmentCatalog.GetDepartmentsAsync(ct);
             deptId = departments.FirstOrDefault(d =>
                 string.Equals(d.Name, doc.DepartmentName, StringComparison.OrdinalIgnoreCase))?.Id ?? 0;
         }
 
         if (deptId <= 0 && deptService != null)
         {
-            var periods = await deptService.GetSchedulingPeriodsAsync(null);
+            var periods = await deptService.GetSchedulingPeriodsAsync(null, ct);
             deptId = periods.FirstOrDefault(p =>
                 p.DepartmentId.HasValue &&
                 string.Equals(p.DepartmentName, doc.DepartmentName, StringComparison.OrdinalIgnoreCase))?.DepartmentId ?? 0;
@@ -46,9 +47,9 @@ internal static class DoctorPageHelper
             {
                 try
                 {
-                    deptId = await deptService.ResolveDepartmentIdByAccountIdAsync(actorId);
+                    deptId = await deptService.ResolveDepartmentIdByAccountIdAsync(actorId, ct);
                 }
-                catch
+                catch when (!ct.IsCancellationRequested)
                 {
                     // Tài khoản bác sĩ thường không nằm trong bảng department_heads.
                 }
@@ -57,9 +58,6 @@ internal static class DoctorPageHelper
 
         return new DoctorContext(doc.Id, deptId, doc.FullName, doc.Specialty, doc.DepartmentName);
     }
-
-    public static Task RunExclusiveAsync(Control owner, SemaphoreSlim gate, Func<Task> action, Label? statusLabel = null)
-        => DepartmentHeadPageHelper.RunExclusiveAsync(owner, gate, action, statusLabel);
 
     public static bool TryGetSelectedRowId(DataGridView grid, string columnName, out int id)
         => DepartmentHeadPageHelper.TryGetSelectedRowId(grid, columnName, out id);

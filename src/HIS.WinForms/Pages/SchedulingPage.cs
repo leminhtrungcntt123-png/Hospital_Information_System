@@ -5,6 +5,7 @@ using HIS.BLL.Services;
 using HIS.Domain;
 using HIS.WinForms.Controls;
 using HIS.WinForms.Dialogs;
+using HIS.WinForms.Infrastructure;
 
 namespace HIS.WinForms.Pages;
 
@@ -121,16 +122,16 @@ public sealed class SchedulingPage : UserControl
         };
         _cboDepartment.SelectedIndexChanged += async (_, _) =>
         {
-            if (_isInitializing || !_session.IsAdmin) return;
+            if (_dbGate.IsBusy || _isInitializing || !_session.IsAdmin) return;
             if (_cboDepartment.SelectedItem is DepartmentListItemDto d && d.Id > 0 && d.Id != _currentDepartmentId)
             {
                 _currentDepartmentId = d.Id;
-                await _dbGate.RunAsync(LoadDepartmentDataAsync);
+                await RunUiAsync(LoadDepartmentDataAsync);
             }
         };
 
         var btnRefreshAll = UiHelpers.CreateButton("Làm mới dữ liệu", Theme.Surface, Theme.Navy, 130, 30);
-        btnRefreshAll.Click += async (_, _) => await _dbGate.RunAsync(LoadDepartmentDataAsync);
+        btnRefreshAll.Click += async (_, _) => await RunUiAsync(RefreshAsync);
 
         _lblRoleContext = new Label
         {
@@ -168,9 +169,9 @@ public sealed class SchedulingPage : UserControl
         var tabDoctor = new TabPage("Lịch của tôi & Xin nghỉ") { BackColor = Theme.Canvas, Padding = new Padding(0, 8, 0, 0) };
         var docBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Surface, Padding = new Padding(8, 6, 8, 6), WrapContents = false };
         var btnSendEx = UiHelpers.CreateButton("+ Xin nghỉ / Đổi ca", Theme.Amber, Color.White, 155, 29);
-        btnSendEx.Click += async (_, _) => await OnCreateExceptionAsync(false);
+        btnSendEx.Click += async (_, _) => await RunUiAsync(() => OnCreateExceptionAsync(false));
         var btnSendIncident = UiHelpers.CreateButton("+ Báo cáo sự cố quá giờ", Theme.Red, Color.White, 185, 29);
-        btnSendIncident.Click += async (_, _) => await OnCreateExceptionAsync(true);
+        btnSendIncident.Click += async (_, _) => await RunUiAsync(() => OnCreateExceptionAsync(true));
         docBar.Controls.AddRange([
             btnSendEx,
             btnSendIncident,
@@ -216,7 +217,7 @@ public sealed class SchedulingPage : UserControl
         var tabShiftBidding = new TabPage("Đăng ký ca tuần tới") { BackColor = Theme.Canvas, Padding = new Padding(0, 8, 0, 0) };
         var bidBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Surface, Padding = new Padding(8, 6, 8, 6), WrapContents = false };
         _cboBidPeriod = new ComboBox { Width = 210, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 9F), Margin = new Padding(0, 2, 8, 0) };
-        _cboBidPeriod.SelectedIndexChanged += (_, _) => SyncBidDateBounds();
+        _cboBidPeriod.SelectionChangeCommitted += (_, _) => SyncBidDateBounds();
         var today = DateTime.Today;
         var nextMonday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7) + 7);
         _dtpBidDate = new DateTimePicker { Width = 115, Format = DateTimePickerFormat.Short, Value = nextMonday, MinDate = nextMonday, Margin = new Padding(0, 2, 8, 0) };
@@ -227,8 +228,8 @@ public sealed class SchedulingPage : UserControl
         var btnBid = UiHelpers.CreateButton("+ Đăng ký ca", Theme.Blue, Color.White, 120, 29);
         var btnCancelBid = UiHelpers.CreateButton("Hủy đăng ký", Theme.Surface, Theme.Red, 115, 29);
 
-        btnBid.Click += async (_, _) => await OnRegisterBidAsync();
-        btnCancelBid.Click += async (_, _) => await OnCancelBidAsync();
+        btnBid.Click += async (_, _) => await RunUiAsync(OnRegisterBidAsync);
+        btnCancelBid.Click += async (_, _) => await RunUiAsync(OnCancelBidAsync);
         bidBar.Controls.AddRange([_cboBidPeriod, _dtpBidDate, _cboBidShift, _txtBidNote, btnBid, btnCancelBid]);
 
         _gridMyBids = UiHelpers.CreateGrid();
@@ -247,6 +248,25 @@ public sealed class SchedulingPage : UserControl
         var tabManage = new TabPage("Lịch mẫu, Duyệt ca & Sinh slot") { BackColor = Theme.Canvas, Padding = new Padding(0, 8, 0, 0) };
         var manageBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Surface, Padding = new Padding(8, 6, 8, 6), WrapContents = false };
         _cboManagePeriod = new ComboBox { Width = 185, DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 9F), Margin = new Padding(0, 2, 8, 0) };
+        _cboManagePeriod.SelectedIndexChanged += (_, _) =>
+        {
+            if (_isInitializing || _cboManagePeriod.SelectedItem is not SchedulingPeriodDto period) return;
+            var weekStart = WeeklyTimetableGridHelper.GetMondayOfWeek(period.StartDate.ToDateTime(TimeOnly.MinValue));
+            _manageScheduleHost?.RefreshTimetable(weekStart);
+            if (_lblStatus != null)
+            {
+                string phase = period.Status switch
+                {
+                    SchedulingPeriodStatus.Open when period.IsOpenForBidding => $"Đang mở đăng ký đến {period.BiddingClosesAt:dd/MM HH:mm}",
+                    SchedulingPeriodStatus.Open => "Đã đóng cổng đăng ký — chờ Trưởng khoa duyệt & xuất bản",
+                    SchedulingPeriodStatus.Published => "Đã xuất bản",
+                    SchedulingPeriodStatus.Closed => "Đã đóng",
+                    _ => period.Status.ToString()
+                };
+                _lblStatus.Text = $"Kỳ '{period.Name}' ({period.StartDate:dd/MM} – {period.EndDate:dd/MM/yyyy}) · {phase}.";
+                _lblStatus.ForeColor = Theme.Blue;
+            }
+        };
         var btnNewPeriod = UiHelpers.CreateButton("+ Tạo kỳ", Theme.Blue, Color.White, 85, 29);
         var btnPublish = UiHelpers.CreateButton("Xuất bản kỳ", Theme.Purple, Color.White, 100, 29);
         var btnGenSlots = UiHelpers.CreateButton("⚡ Sinh Slot", Theme.Green, Color.White, 105, 29);
@@ -254,12 +274,12 @@ public sealed class SchedulingPage : UserControl
         var btnEditSched = UiHelpers.CreateButton("Sửa lịch", Theme.Surface, Theme.Navy, 85, 29);
         var btnDelSched = UiHelpers.CreateButton("Xóa lịch", Theme.Red, Color.White, 85, 29);
 
-        btnNewPeriod.Click += async (_, _) => await OnCreatePeriodAsync();
-        btnPublish.Click += async (_, _) => await OnPublishPeriodAsync();
-        btnGenSlots.Click += async (_, _) => await OnGenerateSlotsAsync();
-        btnAddSched.Click += async (_, _) => await OnUpsertScheduleAsync(null);
-        btnEditSched.Click += async (_, _) => await OnEditSelectedScheduleAsync();
-        btnDelSched.Click += async (_, _) => await OnDeleteSelectedScheduleAsync();
+        btnNewPeriod.Click += async (_, _) => await RunUiAsync(OnCreatePeriodAsync);
+        btnPublish.Click += async (_, _) => await RunUiAsync(OnPublishPeriodAsync);
+        btnGenSlots.Click += async (_, _) => await RunUiAsync(OnGenerateSlotsAsync);
+        btnAddSched.Click += async (_, _) => await RunUiAsync(() => OnUpsertScheduleAsync(null));
+        btnEditSched.Click += async (_, _) => await RunUiAsync(OnEditSelectedScheduleAsync);
+        btnDelSched.Click += async (_, _) => await RunUiAsync(OnDeleteSelectedScheduleAsync);
         manageBar.Controls.AddRange([_cboManagePeriod, btnNewPeriod, btnPublish, btnGenSlots, btnAddSched, btnEditSched, btnDelSched]);
 
         var splitManage = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 210, SplitterWidth = 6 };
@@ -283,10 +303,10 @@ public sealed class SchedulingPage : UserControl
         var btnApproveShift = UiHelpers.CreateButton("✔ Duyệt gán phòng", Theme.Green, Color.White, 160, 28);
         var btnReallocShift = UiHelpers.CreateButton("⇄ Điều chuyển ca", Theme.Amber, Color.White, 135, 28);
 
-        btnLoadMatrix.Click += async (_, _) => await LoadDecisionMatrixAsync();
-        btnInspectShift.Click += async (_, _) => await OnInspectShiftDecisionAsync();
-        btnApproveShift.Click += async (_, _) => await OnApproveShiftAsync();
-        btnReallocShift.Click += async (_, _) => await OnReallocateShiftAsync();
+        btnLoadMatrix.Click += async (_, _) => await RunUiAsync(LoadDecisionMatrixAsync);
+        btnInspectShift.Click += async (_, _) => await RunUiAsync(OnInspectShiftDecisionAsync);
+        btnApproveShift.Click += async (_, _) => await RunUiAsync(OnApproveShiftAsync);
+        btnReallocShift.Click += async (_, _) => await RunUiAsync(OnReallocateShiftAsync);
         matrixBar.Controls.AddRange([_dtpMatrixDate, _cboMatrixShift, btnLoadMatrix, _cboAssignRoom, btnInspectShift, btnApproveShift, btnReallocShift]);
 
         _gridDecisionMatrix = UiHelpers.CreateGrid();
@@ -298,12 +318,12 @@ public sealed class SchedulingPage : UserControl
         _gridDecisionMatrix.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Tái khám", FillWeight = 40 });
         _gridDecisionMatrix.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Phòng / Trạng thái", FillWeight = 70 });
 
-        _gridSchedules.CellDoubleClick += async (_, _) => await OnScheduleRowDoubleClickAsync();
-        _gridDecisionMatrix.CellDoubleClick += async (_, _) => await OnInspectShiftDecisionAsync();
+        _gridSchedules.CellDoubleClick += async (_, _) => await RunUiAsync(OnScheduleRowDoubleClickAsync);
+        _gridDecisionMatrix.CellDoubleClick += async (_, _) => await RunUiAsync(OnInspectShiftDecisionAsync);
 
         _manageScheduleHost = new TimetableHostPanel(_gridSchedules, (weekStart, board) =>
             WeeklyTimetableGridHelper.BindShiftTimetable(board, weekStart, _cachedSchedules));
-        _manageScheduleHost.TimetableBoard.CardClicked += async item =>
+        _manageScheduleHost.TimetableBoard.CardClicked += async item => await RunUiAsync(async () =>
         {
             if (item.Tag is DepartmentScheduleItemDto sched)
             {
@@ -311,16 +331,30 @@ public sealed class SchedulingPage : UserControl
             }
             _dtpMatrixDate.Value = item.Day.ToDateTime(TimeOnly.MinValue);
             _cboMatrixShift.SelectedIndex = item.Shift == ExamShift.Afternoon ? 1 : 0;
-            await _dbGate.RunAsync(LoadDecisionMatrixAsync);
-        };
+            await LoadDecisionMatrixAsync();
+        }, Operation.CardRead);
         _manageScheduleHost.TimetableBoard.CardDoubleClicked += async item =>
+        {
+            if (_editingCard) return;
+            _editingCard = true;
+            try
+            {
+                await RunUiAsync(() => EditCardAsync(item), Operation.CardEdit);
+            }
+            finally
+            {
+                _editingCard = false;
+            }
+        };
+
+        async Task EditCardAsync(TimetableCardItem item)
         {
             if (item.Tag is DepartmentScheduleItemDto sched)
             {
                 SelectGridRowByTag(_gridSchedules, sched, s => ((DepartmentScheduleItemDto)s).Id == sched.Id);
                 await OnEditSelectedScheduleAsync();
             }
-        };
+        }
 
         splitManage.Panel1.Controls.Add(_manageScheduleHost);
         splitManage.Panel2.Controls.Add(_gridDecisionMatrix);
@@ -338,14 +372,14 @@ public sealed class SchedulingPage : UserControl
         var btnRejectEx = UiHelpers.CreateButton("✖ Từ chối", Theme.Red, Color.White, 95, 29);
         _lblImpactInfo = new Label { AutoSize = true, Margin = new Padding(8, 7, 0, 0), ForeColor = Theme.Blue, Font = new Font("Segoe UI", 9F, FontStyle.Italic) };
 
-        btnPreviewEx.Click += async (_, _) => await OnPreviewExceptionAsync();
-        btnInspectEx.Click += async (_, _) => await OnInspectExceptionAsync();
-        btnApproveEx.Click += async (_, _) => await OnApproveExceptionAsync();
-        btnRejectEx.Click += async (_, _) => await OnRejectExceptionAsync();
+        btnPreviewEx.Click += async (_, _) => await RunUiAsync(OnPreviewExceptionAsync);
+        btnInspectEx.Click += async (_, _) => await RunUiAsync(OnInspectExceptionAsync);
+        btnApproveEx.Click += async (_, _) => await RunUiAsync(OnApproveExceptionAsync);
+        btnRejectEx.Click += async (_, _) => await RunUiAsync(OnRejectExceptionAsync);
         exBar.Controls.AddRange([new Label { Text = "BS thay thế:", AutoSize = true, Margin = new Padding(0, 7, 6, 0), Font = new Font("Segoe UI", 9F, FontStyle.Bold) }, _cboReplacementDoc, btnPreviewEx, btnInspectEx, btnApproveEx, btnRejectEx, _lblImpactInfo]);
 
         _gridExceptions = UiHelpers.CreateGrid();
-        _gridExceptions.CellDoubleClick += async (_, _) => await OnInspectExceptionAsync();
+        _gridExceptions.CellDoubleClick += async (_, _) => await RunUiAsync(OnInspectExceptionAsync);
         _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "ID", FillWeight = 25 });
         _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Ngày", FillWeight = 50 });
         _gridExceptions.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Ca", FillWeight = 45 });
@@ -364,8 +398,8 @@ public sealed class SchedulingPage : UserControl
         var dutyBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Surface, Padding = new Padding(8, 6, 8, 6), WrapContents = false };
         var btnAssignDuty = UiHelpers.CreateButton("+ Phân công trực đêm", Theme.Blue, Color.White, 165, 29);
         var btnDelDuty = UiHelpers.CreateButton("Xóa phân công", Theme.Red, Color.White, 120, 29);
-        btnAssignDuty.Click += async (_, _) => await OnAssignDutyAsync();
-        btnDelDuty.Click += async (_, _) => await OnDeleteDutyAsync();
+        btnAssignDuty.Click += async (_, _) => await RunUiAsync(OnAssignDutyAsync);
+        btnDelDuty.Click += async (_, _) => await RunUiAsync(OnDeleteDutyAsync);
         dutyBar.Controls.AddRange([btnAssignDuty, btnDelDuty]);
 
         _gridDutyShifts = UiHelpers.CreateGrid();
@@ -404,9 +438,9 @@ public sealed class SchedulingPage : UserControl
                 b.ForeColor = isSel ? Color.White : Theme.Navy;
             }
         }
-        btnMonRecords.Click += async (_, _) => { HighlightMonBtn(btnMonRecords); await LoadDeptRecordsAsync(); };
-        btnMonPatients.Click += async (_, _) => { HighlightMonBtn(btnMonPatients); await LoadDeptPatientsAsync(); };
-        btnMonStaff.Click += async (_, _) => { HighlightMonBtn(btnMonStaff); await LoadDeptResourcesAsync(); };
+        btnMonRecords.Click += async (_, _) => await RunUiAsync(async () => { HighlightMonBtn(btnMonRecords); await LoadDeptRecordsAsync(); });
+        btnMonPatients.Click += async (_, _) => await RunUiAsync(async () => { HighlightMonBtn(btnMonPatients); await LoadDeptPatientsAsync(); });
+        btnMonStaff.Click += async (_, _) => await RunUiAsync(async () => { HighlightMonBtn(btnMonStaff); await LoadDeptResourcesAsync(); });
         monBar.Controls.AddRange([btnMonRecords, btnMonPatients, btnMonStaff]);
         _gridMonitoring = UiHelpers.CreateGrid();
         tabMonitor.Controls.Add(_gridMonitoring);
@@ -444,10 +478,63 @@ public sealed class SchedulingPage : UserControl
         Controls.Add(topBar);
         Controls.Add(header);
 
-        Load += async (_, _) => await _dbGate.RunAsync(InitializeDataAsync);
+        _tabs.Enabled = false;
+        Disposed += (_, _) => { _ = Lifetime.StopAsync(); };
+        Load += async (_, _) => await RunUiAsync(InitializeDataAsync);
     }
 
     private readonly UiDbGate _dbGate = new();
+    internal PageLifetime Lifetime { get; } = new();
+    private CancellationToken ReadToken => Lifetime.ReadToken;
+    private bool _initialized;
+    private bool _ready;
+    private bool _editingCard;
+
+    private enum Operation { Exclusive, CardRead, CardEdit }
+
+    // Only event handlers enter the gate. Follow-up reads stay in the same operation.
+    private Task RunUiAsync(Func<Task> action, Operation operation = Operation.Exclusive) => Lifetime.RunAsync(async () =>
+    {
+        async Task ExecuteAsync()
+        {
+            // The board raises Click before DoubleClick. Leave it interactive while reading
+            // the matrix so the edit event can be queued behind that read.
+            if (operation != Operation.Exclusive && !_ready) return;
+            if (operation != Operation.CardRead) Enabled = false;
+            else _cboDepartment.Enabled = false;
+            try
+            {
+                await action();
+            }
+            finally
+            {
+                if (!Lifetime.IsStopping && !IsDisposed && !Disposing)
+                {
+                    _cboDepartment.Enabled = _session.IsAdmin;
+                    _tabs.Enabled = _ready;
+                    Enabled = true;
+                }
+            }
+        }
+
+        try
+        {
+            if (operation != Operation.Exclusive) await _dbGate.RunAsync(ExecuteAsync, ReadToken);
+            else if (!await _dbGate.TryRunAsync(ExecuteAsync, ReadToken) && !Lifetime.IsStopping)
+            {
+                _lblStatus.Text = "Đang xử lý lịch. Vui lòng chờ thao tác hiện tại hoàn tất.";
+                _lblStatus.ForeColor = Theme.Blue;
+            }
+        }
+        catch (OperationCanceledException) when (ReadToken.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"SchedulingPage/{action.Method.Name}: {ex.GetType().Name}");
+            if (Lifetime.IsStopping || IsDisposed || Disposing) return;
+            _lblStatus.Text = "Không thể hoàn tất thao tác. Vui lòng kiểm tra lại lịch trước khi thử lại.";
+            _lblStatus.ForeColor = Theme.Red;
+        }
+    });
 
     private async Task InitializeDataAsync()
     {
@@ -459,11 +546,13 @@ public sealed class SchedulingPage : UserControl
 
             if (_session.IsAdmin)
             {
-                _departments = await _departmentService.GetDepartmentsAsync();
+                _departments = await _departmentService.GetDepartmentsAsync(ReadToken);
+                ReadToken.ThrowIfCancellationRequested();
                 _cboDepartment.DataSource = _departments.ToList();
                 _cboDepartment.Enabled = true;
 
-                var allDoctors = await _doctorService.GetDoctorsAsync();
+                var allDoctors = await _doctorService.GetDoctorsAsync(ReadToken);
+                ReadToken.ThrowIfCancellationRequested();
                 _currentDoctorId = allDoctors.FirstOrDefault(d => d.AccountId == _session.AccountId)?.Id ?? 0;
                 _currentDepartmentId = _departments.FirstOrDefault()?.Id ?? 0;
                 _lblRoleContext.Text = "Chế độ ADMIN (Toàn viện)";
@@ -471,7 +560,8 @@ public sealed class SchedulingPage : UserControl
             else if (_session.IsDepartmentHead)
             {
                 _cboDepartment.Enabled = false;
-                _currentDepartmentId = await _headService.ResolveDepartmentIdByAccountIdAsync(_session.AccountId);
+                _currentDepartmentId = await _headService.ResolveDepartmentIdByAccountIdAsync(_session.AccountId, ct: ReadToken);
+                ReadToken.ThrowIfCancellationRequested();
                 if (_currentDepartmentId <= 0)
                 {
                     _cboDepartment.DataSource = Array.Empty<DepartmentListItemDto>();
@@ -482,20 +572,24 @@ public sealed class SchedulingPage : UserControl
                     return;
                 }
 
-                _departments = await _departmentService.GetDepartmentsAsync();
+                _departments = await _departmentService.GetDepartmentsAsync(ReadToken);
+                ReadToken.ThrowIfCancellationRequested();
                 var ownDepartments = _departments.Where(d => d.Id == _currentDepartmentId).ToList();
                 _cboDepartment.DataSource = ownDepartments;
                 if (ownDepartments.Count > 0) _cboDepartment.SelectedItem = ownDepartments[0];
 
-                var deptDoctors = await _headService.GetDoctorsInDepartmentAsync(_currentDepartmentId);
+                var deptDoctors = await _headService.GetDoctorsInDepartmentAsync(_currentDepartmentId, ct: ReadToken);
+                ReadToken.ThrowIfCancellationRequested();
                 _currentDoctorId = deptDoctors.FirstOrDefault(d => d.AccountId == _session.AccountId)?.Id ?? 0;
                 _lblRoleContext.Text = $"Trưởng khoa · {ownDepartments.FirstOrDefault()?.Name ?? _session.DepartmentName}";
             }
             else
             {
                 _cboDepartment.Enabled = false;
-                _currentDepartmentId = await _headService.ResolveDepartmentIdByAccountIdAsync(_session.AccountId);
-                _departments = await _departmentService.GetDepartmentsAsync();
+                _currentDepartmentId = await _headService.ResolveDepartmentIdByAccountIdAsync(_session.AccountId, ct: ReadToken);
+                ReadToken.ThrowIfCancellationRequested();
+                _departments = await _departmentService.GetDepartmentsAsync(ReadToken);
+                ReadToken.ThrowIfCancellationRequested();
                 var ownDepartments = _currentDepartmentId > 0
                     ? _departments.Where(d => d.Id == _currentDepartmentId).ToList()
                     : _departments.Take(1).ToList();
@@ -507,17 +601,18 @@ public sealed class SchedulingPage : UserControl
                 }
 
                 var deptDoctors = _currentDepartmentId > 0
-                    ? await _headService.GetDoctorsInDepartmentAsync(_currentDepartmentId)
-                    : await _doctorService.GetDoctorsAsync();
+                    ? await _headService.GetDoctorsInDepartmentAsync(_currentDepartmentId, ct: ReadToken)
+                    : await _doctorService.GetDoctorsAsync(ReadToken);
+                ReadToken.ThrowIfCancellationRequested();
                 var myDoctor = deptDoctors.FirstOrDefault(d => d.AccountId == _session.AccountId);
                 _currentDoctorId = myDoctor?.Id ?? 0;
                 _lblRoleContext.Text = myDoctor != null ? $"Bác sĩ: {myDoctor.FullName}" : "Chế độ Bác sĩ";
             }
 
-            _tabs.Enabled = _currentDepartmentId > 0;
+            _initialized = true;
             await LoadDepartmentDataAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi khởi tạo lịch: {ex.Message}";
             _lblStatus.ForeColor = Theme.Red;
@@ -528,15 +623,21 @@ public sealed class SchedulingPage : UserControl
         }
     }
 
+    private Task RefreshAsync() => _initialized ? LoadDepartmentDataAsync() : InitializeDataAsync();
+
     private async Task LoadDepartmentDataAsync()
     {
         if (_currentDepartmentId <= 0) return;
 
         try
         {
-            _deptDoctors = await _headService.GetDoctorsInDepartmentAsync(_currentDepartmentId);
-            _deptRooms = await _headService.GetRoomsInDepartmentAsync(_currentDepartmentId);
-            _periods = await _headService.GetSchedulingPeriodsAsync(_currentDepartmentId);
+            _ready = false;
+            _deptDoctors = await _headService.GetDoctorsInDepartmentAsync(_currentDepartmentId, ct: ReadToken);
+            ReadToken.ThrowIfCancellationRequested();
+            _deptRooms = await _headService.GetRoomsInDepartmentAsync(_currentDepartmentId, ct: ReadToken);
+            ReadToken.ThrowIfCancellationRequested();
+            _periods = await _headService.GetSchedulingPeriodsAsync(_currentDepartmentId, ct: ReadToken);
+            ReadToken.ThrowIfCancellationRequested();
 
             _cboBidPeriod.DisplayMember = "Name";
             _cboBidPeriod.ValueMember = "Id";
@@ -558,9 +659,11 @@ public sealed class SchedulingPage : UserControl
             _cboReplacementDoc.DataSource = repList;
 
             // Load Doctor Tabs
-            var schedules = await _headService.GetSchedulesAsync(_currentDepartmentId);
+            var schedules = await _headService.GetSchedulesAsync(_currentDepartmentId, ct: ReadToken);
+            ReadToken.ThrowIfCancellationRequested();
             var mySchedules = schedules.Where(x => _currentDoctorId == 0 || x.DoctorId == _currentDoctorId).ToList();
-            var duties = await _headService.GetDutyShiftsAsync(_currentDepartmentId);
+            var duties = await _headService.GetDutyShiftsAsync(_currentDepartmentId, ct: ReadToken);
+            ReadToken.ThrowIfCancellationRequested();
             var myDuties = duties.Where(d => _currentDoctorId == 0 || d.AccountId == _session.AccountId).ToList();
 
             _cachedSchedules = schedules;
@@ -587,7 +690,8 @@ public sealed class SchedulingPage : UserControl
                 _gridMyBids.Rows[idx].Tag = s;
             }
 
-            var exceptions = await _headService.GetExceptionsAsync(_currentDepartmentId);
+            var exceptions = await _headService.GetExceptionsAsync(_currentDepartmentId, ct: ReadToken);
+            ReadToken.ThrowIfCancellationRequested();
             _gridMyExceptions.Rows.Clear();
             foreach (var e in exceptions.Where(x => _currentDoctorId == 0 || x.DoctorId == _currentDoctorId))
             {
@@ -600,10 +704,11 @@ public sealed class SchedulingPage : UserControl
                 await LoadManagementTabsAsync(schedules, exceptions, duties);
             }
 
+            _ready = true;
             _lblStatus.Text = $"Đã đồng bộ dữ liệu khoa (#{_currentDepartmentId}).";
             _lblStatus.ForeColor = Theme.Green;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi tải dữ liệu lịch: {ex.Message}";
             _lblStatus.ForeColor = Theme.Red;
@@ -621,7 +726,8 @@ public sealed class SchedulingPage : UserControl
         if (_session.IsAdmin)
         {
             var today = DateOnly.FromDateTime(DateTime.Today);
-            var board = await _headService.GetSchedulingBoardAsync(today, today.AddDays(6));
+            var board = await _headService.GetSchedulingBoardAsync(today, today.AddDays(6), ct: ReadToken);
+            ReadToken.ThrowIfCancellationRequested();
             _card1.Value = $"{board.Totals.DoctorsRegistered}/{board.Totals.DoctorsTotal}";
             _card2.Value = $"{board.Totals.DepartmentsReady}/{board.Totals.DepartmentsTotal}";
             _card3.Value = board.Totals.PendingShifts.ToString();
@@ -640,7 +746,8 @@ public sealed class SchedulingPage : UserControl
         }
         else
         {
-            var ov = await _headService.GetDepartmentOverviewAsync(_currentDepartmentId);
+            var ov = await _headService.GetDepartmentOverviewAsync(_currentDepartmentId, ct: ReadToken);
+            ReadToken.ThrowIfCancellationRequested();
             _card1.Value = ov.TotalDoctors.ToString();
             _card2.Value = ov.TotalRooms.ToString();
             _card3.Value = ov.PendingExceptionsCount.ToString();
@@ -730,6 +837,7 @@ public sealed class SchedulingPage : UserControl
         var shift = _cboBidShift.SelectedIndex == 0 ? ExamShift.Morning : ExamShift.Afternoon;
         var res = await _headService.RegisterShiftBidAsync(new RegisterShiftBidRequest(
             _currentDoctorId, period.Id, DateOnly.FromDateTime(_dtpBidDate.Value), shift, _txtBidNote.Text));
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Không thể đăng ký ca", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -744,6 +852,7 @@ public sealed class SchedulingPage : UserControl
             ?? _gridMySchedules.CurrentRow?.Tag as DepartmentScheduleItemDto;
         if (_currentDoctorId <= 0 || sched == null) return;
         var res = await _headService.CancelShiftBidAsync(_currentDoctorId, sched.Id);
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Không thể hủy ca", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -764,6 +873,7 @@ public sealed class SchedulingPage : UserControl
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
         var res = await _scheduleChangeService.CreateExceptionAsync(_session.AccountId, dlg.Date, dlg.Shift, dlg.ExceptionType, dlg.Reason, null, CancellationToken.None, isIncident);
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, isIncident ? "Lỗi báo cáo sự cố" : "Lỗi gửi đơn", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -781,6 +891,7 @@ public sealed class SchedulingPage : UserControl
 
         var res = await _headService.CreateSchedulingPeriodAsync(new CreateSchedulingPeriodRequest(
             _currentDepartmentId, dlg.PeriodName, dlg.StartDate, dlg.EndDate, dlg.BiddingOpensAt, dlg.BiddingClosesAt, _session.AccountId));
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Lỗi tạo kỳ", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -793,6 +904,7 @@ public sealed class SchedulingPage : UserControl
     {
         if (_cboManagePeriod.SelectedItem is not SchedulingPeriodDto period) return;
         var res = await _headService.PublishSchedulingPeriodAsync(period.Id, _session.AccountId, _session.IsAdmin ? null : _currentDepartmentId);
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Không thể xuất bản kỳ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -807,6 +919,7 @@ public sealed class SchedulingPage : UserControl
         var from = _cboManagePeriod.SelectedItem is SchedulingPeriodDto p ? p.StartDate : DateOnly.FromDateTime(DateTime.Today);
         var to = _cboManagePeriod.SelectedItem is SchedulingPeriodDto p2 ? p2.EndDate : from.AddDays(13);
         var res = await _slotService.GenerateSlotsAsync(from, to, _currentDepartmentId);
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Lỗi sinh slot", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -826,6 +939,7 @@ public sealed class SchedulingPage : UserControl
 
         var res = await _headService.UpsertDoctorScheduleAsync(new UpsertDoctorScheduleRequest(
             existing?.Id, periodId, dlg.DoctorId, _currentDepartmentId, dlg.RoomId, dlg.WorkDate, dlg.Shift, start, end, dlg.SlotMinutes, dlg.ScheduleStatus));
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Lỗi lưu lịch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -845,7 +959,8 @@ public sealed class SchedulingPage : UserControl
     private async Task OnDeleteSelectedScheduleAsync()
     {
         if (_gridSchedules.CurrentRow?.Tag is not DepartmentScheduleItemDto s) return;
-        var impact = await _headService.GetScheduleCancelImpactAsync(s.Id);
+        var impact = await _headService.GetScheduleCancelImpactAsync(s.Id, ct: ReadToken);
+        ReadToken.ThrowIfCancellationRequested();
         if (!impact.CanCancel)
         {
             MessageBox.Show(this, impact.Message ?? "Không thể xóa lịch này.", "Bị chặn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -854,6 +969,7 @@ public sealed class SchedulingPage : UserControl
 
         if (MessageBox.Show(this, $"Xóa lịch #{s.Id} của {s.DoctorName} ({s.WorkDate:dd/MM})?\nLịch hẹn bị ảnh hưởng: {impact.AffectedAppointmentsCount}", "Xác nhận xóa", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         var res = await _headService.DeleteDoctorScheduleAsync(s.Id, _currentDepartmentId, _session.AccountId);
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Lỗi xóa lịch", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -866,7 +982,8 @@ public sealed class SchedulingPage : UserControl
     {
         var date = DateOnly.FromDateTime(_dtpMatrixDate.Value);
         var shift = _cboMatrixShift.SelectedIndex == 0 ? ExamShift.Morning : ExamShift.Afternoon;
-        var matrix = await _headService.GetDecisionMatrixAsync(_currentDepartmentId, date, shift);
+        var matrix = await _headService.GetDecisionMatrixAsync(_currentDepartmentId, date, shift, ct: ReadToken);
+        ReadToken.ThrowIfCancellationRequested();
 
         _gridDecisionMatrix.Rows.Clear();
         foreach (var c in matrix.Candidates)
@@ -923,6 +1040,7 @@ public sealed class SchedulingPage : UserControl
         if (dlg.Action == ShiftDecisionAction.Approve)
         {
             var res = await _headService.ApproveShiftAsync(new ApproveShiftRequest(c.ScheduleId, dlg.SelectedRoomId, _session.AccountId, _session.IsAdmin ? null : _currentDepartmentId));
+            ReadToken.ThrowIfCancellationRequested();
             if (!res.IsSuccess)
             {
                 MessageBox.Show(this, res.Error.Message, "Lỗi duyệt ca", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -934,6 +1052,7 @@ public sealed class SchedulingPage : UserControl
         else if (dlg.Action == ShiftDecisionAction.Reallocate)
         {
             var res = await _headService.ReallocateShiftAsync(new ReallocateShiftRequest(c.ScheduleId, dlg.TargetDate, dlg.TargetShift, dlg.SelectedRoomId, _session.AccountId, _session.IsAdmin ? null : _currentDepartmentId));
+            ReadToken.ThrowIfCancellationRequested();
             if (!res.IsSuccess)
             {
                 MessageBox.Show(this, res.Error.Message, "Lỗi điều chuyển ca", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -948,6 +1067,7 @@ public sealed class SchedulingPage : UserControl
     {
         if (_gridDecisionMatrix.CurrentRow?.Tag is not DecisionMatrixCandidateDto c || _cboAssignRoom.SelectedItem is not ClinicRoomDto room) return;
         var res = await _headService.ApproveShiftAsync(new ApproveShiftRequest(c.ScheduleId, room.Id, _session.AccountId, _session.IsAdmin ? null : _currentDepartmentId));
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Lỗi duyệt ca", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -963,6 +1083,7 @@ public sealed class SchedulingPage : UserControl
         var targetDate = DateOnly.FromDateTime(_dtpMatrixDate.Value);
         var targetShift = _cboMatrixShift.SelectedIndex == 0 ? ExamShift.Morning : ExamShift.Afternoon;
         var res = await _headService.ReallocateShiftAsync(new ReallocateShiftRequest(c.ScheduleId, targetDate, targetShift, room.Id, _session.AccountId, _session.IsAdmin ? null : _currentDepartmentId));
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Lỗi điều chuyển ca", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -975,7 +1096,8 @@ public sealed class SchedulingPage : UserControl
     private async Task OnPreviewExceptionAsync()
     {
         if (_gridExceptions.CurrentRow?.Tag is not DepartmentExceptionItemDto ex) return;
-        var res = await _headService.GetExceptionApprovalPreviewAsync(ex.Id, _currentDepartmentId);
+        var res = await _headService.GetExceptionApprovalPreviewAsync(ex.Id, _currentDepartmentId, ct: ReadToken);
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Không xem được tác động", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -995,7 +1117,8 @@ public sealed class SchedulingPage : UserControl
         ExceptionApprovalPreviewDto? preview = null;
         if (ex.Status == ScheduleExceptionStatus.Pending)
         {
-            var previewRes = await _headService.GetExceptionApprovalPreviewAsync(ex.Id, _currentDepartmentId);
+            var previewRes = await _headService.GetExceptionApprovalPreviewAsync(ex.Id, _currentDepartmentId, ct: ReadToken);
+            ReadToken.ThrowIfCancellationRequested();
             if (previewRes.IsSuccess)
             {
                 preview = previewRes.Value;
@@ -1008,6 +1131,7 @@ public sealed class SchedulingPage : UserControl
         if (dlg.Action == ExceptionReviewAction.Approve)
         {
             var res = await _headService.ApproveExceptionAsync(new ApproveExceptionRequest(ex.Id, _session.AccountId, _currentDepartmentId, dlg.SelectedReplacementDoctorId));
+            ReadToken.ThrowIfCancellationRequested();
             if (!res.IsSuccess)
             {
                 MessageBox.Show(this, res.Error.Message, "Không thể duyệt đơn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1019,6 +1143,7 @@ public sealed class SchedulingPage : UserControl
         else if (dlg.Action == ExceptionReviewAction.Reject)
         {
             var res = await _headService.RejectExceptionAsync(new RejectExceptionRequest(ex.Id, _session.AccountId, dlg.RejectReason ?? "Từ chối bởi quản lý khoa.", _currentDepartmentId));
+            ReadToken.ThrowIfCancellationRequested();
             if (!res.IsSuccess)
             {
                 MessageBox.Show(this, res.Error.Message, "Không thể từ chối", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1033,6 +1158,7 @@ public sealed class SchedulingPage : UserControl
         if (_gridExceptions.CurrentRow?.Tag is not DepartmentExceptionItemDto ex) return;
         int? repId = _cboReplacementDoc.SelectedItem is DoctorListItemDto d && d.Id > 0 ? d.Id : null;
         var res = await _headService.ApproveExceptionAsync(new ApproveExceptionRequest(ex.Id, _session.AccountId, _currentDepartmentId, repId));
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Không thể duyệt đơn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1046,6 +1172,7 @@ public sealed class SchedulingPage : UserControl
     {
         if (_gridExceptions.CurrentRow?.Tag is not DepartmentExceptionItemDto ex) return;
         var res = await _headService.RejectExceptionAsync(new RejectExceptionRequest(ex.Id, _session.AccountId, "Từ chối bởi quản lý khoa.", _currentDepartmentId));
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Không thể từ chối", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1056,11 +1183,13 @@ public sealed class SchedulingPage : UserControl
 
     private async Task OnAssignDutyAsync()
     {
-        var staff = await _headService.GetStaffInDepartmentAsync(_currentDepartmentId);
+        var staff = await _headService.GetStaffInDepartmentAsync(_currentDepartmentId, ct: ReadToken);
+        ReadToken.ThrowIfCancellationRequested();
         using var dlg = new AssignDutyShiftDialog(staff);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
         var res = await _headService.AssignDutyShiftAsync(new AssignDutyShiftRequest(dlg.StaffAccountId, _currentDepartmentId, dlg.StartTime, dlg.EndTime, dlg.Note, _session.AccountId));
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Lỗi phân công trực đêm", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1073,6 +1202,7 @@ public sealed class SchedulingPage : UserControl
     {
         if (_gridDutyShifts.CurrentRow?.Tag is not DepartmentDutyShiftDto ds) return;
         var res = await _headService.DeleteDutyShiftAsync(ds.Id, _currentDepartmentId);
+        ReadToken.ThrowIfCancellationRequested();
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Không thể xóa ca trực", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1083,7 +1213,8 @@ public sealed class SchedulingPage : UserControl
 
     private async Task LoadDeptRecordsAsync()
     {
-        var records = await _headService.GetMedicalRecordsAsync(_currentDepartmentId, _session.AccountId, "127.0.0.1");
+        var records = await _headService.GetMedicalRecordsAsync(_currentDepartmentId, _session.AccountId, "127.0.0.1", ct: ReadToken);
+        ReadToken.ThrowIfCancellationRequested();
         _gridMonitoring.Columns.Clear();
         _gridMonitoring.Rows.Clear();
         _gridMonitoring.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Mã phiếu", FillWeight = 55 });
@@ -1101,7 +1232,8 @@ public sealed class SchedulingPage : UserControl
 
     private async Task LoadDeptPatientsAsync()
     {
-        var patients = await _headService.GetPatientsAsync(_currentDepartmentId);
+        var patients = await _headService.GetPatientsAsync(_currentDepartmentId, ct: ReadToken);
+        ReadToken.ThrowIfCancellationRequested();
         _gridMonitoring.Columns.Clear();
         _gridMonitoring.Rows.Clear();
         _gridMonitoring.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Mã BN", FillWeight = 55 });

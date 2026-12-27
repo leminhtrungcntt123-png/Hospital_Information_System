@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Globalization;
 using HIS.BLL.DTOs;
 using HIS.BLL.Interfaces;
@@ -6,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace HIS.WinForms.Pages;
 
-public partial class DashboardPage : UserControl
+public partial class DashboardPage : OperationPage
 {
     private readonly IServiceProvider? _serviceProvider;
     private readonly UserSession? _session;
@@ -32,11 +33,11 @@ public partial class DashboardPage : UserControl
         }
         else
         {
-            Load += async (_, _) =>
+            Load += async (_, _) => await RunPageAsync(async () =>
             {
-                await RefreshAsync();
+                await RefreshCoreAsync();
                 await LoadInpatientMetricsAsync();
-            };
+            }, lblSubtitle);
         }
 
         Load += (_, _) => ApplyDateTime();
@@ -44,16 +45,16 @@ public partial class DashboardPage : UserControl
 
     private async Task LoadInpatientMetricsAsync()
     {
-        var inpatientService = _serviceProvider?.GetService<IInpatientService>();
+        var inpatientService = Service(_serviceProvider)?.GetService<IInpatientService>();
         if (inpatientService is null) return;
         try
         {
-            var summary = await inpatientService.GetBedOccupancySummaryAsync();
+            var summary = await CurrentAsync(inpatientService.GetBedOccupancySummaryAsync(ct: ReadToken));
             if (IsDisposed || Disposing) return;
             lblInpatientValue.Text = summary.ActiveInpatientsCount.ToString();
             lblInpatientMeta.Text = $"Công suất giường {summary.OccupancyRatePercent:0.#}% ({summary.OccupiedBeds}/{summary.TotalActiveBeds})";
         }
-        catch
+        catch when (!ReadToken.IsCancellationRequested)
         {
             // Giữ nguyên giá trị mặc định nếu chưa kết nối DB
         }
@@ -80,7 +81,9 @@ public partial class DashboardPage : UserControl
         gridPriority.CellFormatting += GridPriority_CellFormatting;
     }
 
-    public async Task RefreshAsync()
+    public Task RefreshAsync() => RunPageAsync(RefreshCoreAsync, lblSubtitle);
+
+    private async Task RefreshCoreAsync()
     {
         if (_serviceProvider == null || _session == null) return;
 
@@ -92,16 +95,16 @@ public partial class DashboardPage : UserControl
             var today = DateOnly.FromDateTime(DateTime.Today);
             var from = _isWeekMode ? today.AddDays(-6) : today;
 
-            var headService = _serviceProvider.GetRequiredService<IDepartmentHeadService>();
-            var catalogService = _serviceProvider.GetRequiredService<IHospitalCatalogService>();
+            var headService = Service(_serviceProvider).GetRequiredService<IDepartmentHeadService>();
+            var catalogService = Service(_serviceProvider).GetRequiredService<IHospitalCatalogService>();
 
             if (_session.IsAdmin)
             {
-                var reportService = _serviceProvider.GetRequiredService<IAdminReportService>();
-                var rev = await reportService.GetRevenueAsync(_session.AccountId, from, today);
-                var series = await reportService.GetRevenueSeriesAsync(_session.AccountId, "week", today);
-                var board = await headService.GetSchedulingBoardAsync(today, today.AddDays(6));
-                var rooms = await catalogService.GetRoomsAsync();
+                var reportService = Service(_serviceProvider).GetRequiredService<IAdminReportService>();
+                var rev = await CurrentAsync(reportService.GetRevenueAsync(_session.AccountId, from, today, ct: ReadToken));
+                var series = await CurrentAsync(reportService.GetRevenueSeriesAsync(_session.AccountId, "week", today, ct: ReadToken));
+                var board = await CurrentAsync(headService.GetSchedulingBoardAsync(today, today.AddDays(6), ct: ReadToken));
+                var rooms = await CurrentAsync(catalogService.GetRoomsAsync(ct: ReadToken));
 
                 lblPatientsTitle.Text = _isWeekMode ? "Lượt tiếp nhận (7 ngày)" : "Bệnh nhân tiếp nhận hôm nay";
                 lblPatientsValue.Text = rev.Visits.ToString("N0");
@@ -125,7 +128,7 @@ public partial class DashboardPage : UserControl
             }
             else if (_session.IsDepartmentHead)
             {
-                var deptId = await headService.ResolveDepartmentIdByAccountIdAsync(_session.AccountId);
+                var deptId = await CurrentAsync(headService.ResolveDepartmentIdByAccountIdAsync(_session.AccountId, ct: ReadToken));
                 if (deptId <= 0)
                 {
                     lblPatientsTitle.Text = "Lượt khám khoa hôm nay";
@@ -136,8 +139,8 @@ public partial class DashboardPage : UserControl
                     return;
                 }
 
-                var ov = await headService.GetDepartmentOverviewAsync(deptId);
-                var rooms = await headService.GetRoomsInDepartmentAsync(deptId);
+                var ov = await CurrentAsync(headService.GetDepartmentOverviewAsync(deptId, ct: ReadToken));
+                var rooms = await CurrentAsync(headService.GetRoomsInDepartmentAsync(deptId, ct: ReadToken));
 
                 lblPatientsTitle.Text = "Lượt khám khoa hôm nay";
                 lblPatientsValue.Text = ov.TodayAppointmentsCount.ToString("N0");
@@ -159,7 +162,7 @@ public partial class DashboardPage : UserControl
                 BindQueueRows(ov.QueueItems ?? []);
             }
         }
-        catch
+        catch when (!ReadToken.IsCancellationRequested)
         {
             // Giữ UI ổn định nếu chưa có dữ liệu thống kê
         }
@@ -217,7 +220,7 @@ public partial class DashboardPage : UserControl
         var items = new List<DepartmentQueueItemDto>();
         foreach (var deptId in departmentIds.Take(6))
         {
-            var ov = await headService.GetDepartmentOverviewAsync(deptId);
+            var ov = await CurrentAsync(headService.GetDepartmentOverviewAsync(deptId, ct: ReadToken));
             if (ov.QueueItems != null)
             {
                 items.AddRange(ov.QueueItems);

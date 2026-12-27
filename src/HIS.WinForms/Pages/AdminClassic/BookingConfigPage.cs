@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Interfaces;
@@ -11,12 +12,11 @@ namespace HIS.WinForms.Pages.AdminClassic;
 /// Trang quản lý cấu hình nghiệp vụ tập trung (SystemConfigurations &amp; SystemConfigurationHistories).
 /// Hỗ trợ lọc theo Category, xem mô tả/đơn vị, chỉnh sửa key IsEditable = true kèm lý do và xem lịch sử.
 /// </summary>
-public sealed class BookingConfigPage : UserControl
+public sealed class BookingConfigPage : OperationPage
 {
     private readonly ISystemConfigurationService? _configService;
     private readonly int _actorId;
     private readonly BookingOptions _fallbackDefaults;
-    private readonly UiDbGate _dbGate = new();
 
     private ClassicPageShell _shell = null!;
     private ComboBox _cboCategory = null!;
@@ -30,6 +30,7 @@ public sealed class BookingConfigPage : UserControl
 
     private IReadOnlyList<SystemConfigItemDto> _items = Array.Empty<SystemConfigItemDto>();
     private SystemConfigItemDto? _selected;
+    private bool _bindingGrid;
 
     private sealed record CategoryOption(ConfigCategory? Value, string Label);
 
@@ -43,7 +44,7 @@ public sealed class BookingConfigPage : UserControl
         _fallbackDefaults = fallbackDefaults ?? new BookingOptions();
 
         BuildLayout();
-        Load += async (_, _) => await _dbGate.RunAsync(LoadConfigsAsync);
+        Load += async (_, _) => await RunPageAsync(LoadConfigsAsync, _shell.ConnectionStatusLabel);
     }
 
     public BookingConfigPage(BookingOptions defaults)
@@ -78,7 +79,7 @@ public sealed class BookingConfigPage : UserControl
                 new(ConfigCategory.Medical, "Khám bệnh (Medical)")
             }
         };
-        _cboCategory.SelectedIndexChanged += (_, _) => BindFilteredGrid();
+        _cboCategory.SelectedIndexChanged += async (_, _) => await ApplyFilterAsync();
 
         _txtSearch = new TextBox
         {
@@ -87,10 +88,10 @@ public sealed class BookingConfigPage : UserControl
             Font = UiHelper.BodyFont,
             PlaceholderText = "Tìm mã hoặc mô tả..."
         };
-        _txtSearch.TextChanged += (_, _) => BindFilteredGrid();
+        _txtSearch.TextChanged += async (_, _) => await ApplyFilterAsync();
 
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 105, ClassicButtonVariant.Primary, AppIcons.Act_Filter);
-        btnRefresh.Click += async (_, _) => await _dbGate.RunAsync(LoadConfigsAsync);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadConfigsAsync, _shell.ConnectionStatusLabel);
 
         _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Nhóm:"));
         _shell.FilterPanel.Controls.Add(_cboCategory);
@@ -112,8 +113,8 @@ public sealed class BookingConfigPage : UserControl
         };
 
         _shell.BodyPanel.Controls.Clear();
-        _shell.Grid.CellClick += async (_, _) => await OnGridSelectionChangedAsync();
-        _shell.Grid.SelectionChanged += async (_, _) => await OnGridSelectionChangedAsync();
+        _shell.Grid.CellClick += async (_, _) => await SelectRowAsync();
+        _shell.Grid.SelectionChanged += async (_, _) => await SelectRowAsync();
         splitMain.Panel1.Controls.Add(DataGridViewHelper.CreateBlueGridFrame(_shell.Grid));
 
         // Right panel: Editor (top) + History (fill)
@@ -155,7 +156,7 @@ public sealed class BookingConfigPage : UserControl
         _txtReason = new TextBox { Dock = DockStyle.Fill, Font = UiHelper.BodyFont, PlaceholderText = "Bắt buộc nhập lý do thay đổi..." };
         _btnSave = ClassicPageShell.CreateClassicButton("Lưu cấu hình", 130, ClassicButtonVariant.Success);
         _btnSave.Enabled = false;
-        _btnSave.Click += async (_, _) => await _dbGate.RunAsync(SaveConfigAsync);
+        _btnSave.Click += async (_, _) => await RunPageAsync(SaveConfigAsync, _shell.ConnectionStatusLabel);
 
         editTbl.Controls.Add(new Label { Text = "Mã cấu hình:", AutoSize = true, Margin = new Padding(0, 4, 4, 4) }, 0, 0);
         editTbl.Controls.Add(_lblSelectedKey, 1, 0);
@@ -210,18 +211,41 @@ public sealed class BookingConfigPage : UserControl
 
         try
         {
-            _items = await _configService.GetAllAsync();
+            _items = await CurrentAsync(Service(_configService).GetAllAsync(ct: ReadToken));
             if (IsDisposed || Disposing) return;
 
-            BindFilteredGrid();
             _shell.ConnectionStatusLabel.Text = "Đã kết nối PostgreSQL (ISystemConfigurationService)";
+            _selected = null;
+            await BindAndSelectAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi tải cấu hình: {ex.Message}";
         }
     }
+
+    private Task ApplyFilterAsync() =>
+        SelectLatestAsync(_shell.Grid, BindAndSelectAsync, _shell.ConnectionStatusLabel);
+
+    private async Task BindAndSelectAsync()
+    {
+        _bindingGrid = true;
+        try
+        {
+            BindFilteredGrid();
+        }
+        finally
+        {
+            _bindingGrid = false;
+        }
+
+        await OnGridSelectionChangedAsync();
+    }
+
+    private Task SelectRowAsync() => _bindingGrid
+        ? Task.CompletedTask
+        : SelectLatestAsync(_shell.Grid, OnGridSelectionChangedAsync, _shell.ConnectionStatusLabel);
 
     private void BindFilteredGrid()
     {
@@ -259,12 +283,25 @@ public sealed class BookingConfigPage : UserControl
 
     private async Task OnGridSelectionChangedAsync()
     {
-        if (_shell.Grid.CurrentRow == null || _shell.Grid.CurrentRow.Cells["Id"]?.Value is not int id)
+        if (_shell.Grid.CurrentRow?.Cells["Id"]?.Value is not int id)
+        {
+            _selected = null;
+            _btnSave.Enabled = _txtValue.Enabled = _txtReason.Enabled = false;
+            _txtValue.Clear();
+            _txtReason.Clear();
+            _lblSelectedKey.Text = "Chưa chọn cấu hình";
+            _lblSelectedMeta.Text = string.Empty;
+            _gridHistory.DataSource = null;
             return;
+        }
 
         var item = _items.FirstOrDefault(x => x.Id == id);
-        if (item == null || (_selected != null && _selected.Id == item.Id))
+        if (item == null) return;
+        if (_selected?.Id == item.Id)
+        {
+            if (_gridHistory.DataSource == null) await LoadHistoriesAsync(id);
             return;
+        }
 
         _selected = item;
         _lblSelectedKey.Text = $"{item.ConfigKey} ({item.Category})";
@@ -281,7 +318,8 @@ public sealed class BookingConfigPage : UserControl
         _txtReason.Clear();
         _btnSave.Enabled = item.IsEditable && _configService != null && _actorId > 0;
 
-        await _dbGate.RunAsync(() => LoadHistoriesAsync(item.Id));
+        _gridHistory.DataSource = null;
+        await LoadHistoriesAsync(item.Id);
     }
 
     private async Task LoadHistoriesAsync(int configId)
@@ -289,7 +327,7 @@ public sealed class BookingConfigPage : UserControl
         if (_configService == null || IsDisposed || Disposing) return;
         try
         {
-            var histories = await _configService.GetHistoriesAsync(configId);
+            var histories = await CurrentAsync(Service(_configService).GetHistoriesAsync(configId, ct: ReadToken));
             if (IsDisposed || Disposing) return;
 
             _gridHistory.DataSource = histories.Select(h => new
@@ -307,7 +345,7 @@ public sealed class BookingConfigPage : UserControl
             if (_gridHistory.Columns["NguoiSua"] is { } h4) h4.HeaderText = "Người sửa";
             if (_gridHistory.Columns["LyDo"] is { } h5) h5.HeaderText = "Lý do";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (!IsDisposed && !Disposing)
                 _shell.ConnectionStatusLabel.Text = $"Lỗi tải lịch sử: {ex.Message}";
@@ -318,12 +356,12 @@ public sealed class BookingConfigPage : UserControl
     {
         if (_configService == null || _selected == null) return;
 
-        var res = await _configService.UpdateAsync(new UpdateSystemConfigRequest(
+        var res = await CurrentAsync(Service(_configService).UpdateAsync(new UpdateSystemConfigRequest(
             _selected.ConfigKey,
             _txtValue.Text,
             _actorId,
             _txtReason.Text,
-            _selected.RowVersion));
+            _selected.RowVersion)));
 
         if (!res.IsSuccess)
         {

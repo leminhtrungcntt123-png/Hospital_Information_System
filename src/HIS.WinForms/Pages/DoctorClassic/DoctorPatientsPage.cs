@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
@@ -8,13 +9,12 @@ namespace HIS.WinForms.Pages.DoctorClassic;
 /// <summary>
 /// Trang tra cứu danh sách bệnh nhân thuộc chuyên khoa của bác sĩ.
 /// </summary>
-public sealed class DoctorPatientsPage : UserControl
+public sealed class DoctorPatientsPage : OperationPage
 {
     private readonly IDoctorService? _doctorService;
     private readonly IDepartmentHeadService? _deptService;
     private readonly IDepartmentService? _departmentCatalog;
     private readonly int _actorId;
-    private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private DoctorPageHelper.DoctorContext? _ctx;
     private IReadOnlyList<DepartmentPatientListItemDto> _patients = Array.Empty<DepartmentPatientListItemDto>();
@@ -35,13 +35,13 @@ public sealed class DoctorPatientsPage : UserControl
         _actorId = actorId;
         _departmentCatalog = departmentCatalog;
         BuildLayout();
-        Load += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
+        Load += async (_, _) => await RunPageAsync(LoadDataAsync, _lblStatus);
     }
 
     private void BuildLayout()
     {
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 105, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
-        btnRefresh.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadDataAsync, _lblStatus);
 
         var btnView = ClassicPageShell.CreateClassicButton("Xem chi tiết", 125, ClassicButtonVariant.Default, AppIcons.Act_View);
         btnView.Click += (_, _) => ShowSelectedDetail();
@@ -78,14 +78,15 @@ public sealed class DoctorPatientsPage : UserControl
         }
 
         _lblStatus.Text = "Đang tải danh sách bệnh nhân...";
-        _ctx = await DoctorPageHelper.ResolveDoctorContextAsync(_doctorService, _deptService, _actorId, _departmentCatalog);
+        _ctx = await CurrentAsync(DoctorPageHelper.ResolveDoctorContextAsync(
+            Service(_doctorService), Service(_deptService), _actorId, Service(_departmentCatalog), ReadToken));
         if (_ctx == null || _ctx.DepartmentId <= 0)
         {
             _lblStatus.Text = "Không xác định được khoa của bác sĩ.";
             return;
         }
 
-        _patients = await _deptService.GetPatientsAsync(_ctx.DepartmentId);
+        _patients = await CurrentAsync(Service(_deptService).GetPatientsAsync(_ctx.DepartmentId, ct: ReadToken));
         BindGrid();
         _lblStatus.Text = $"Đã tải {_patients.Count} bệnh nhân thuộc khoa {_ctx.DepartmentName}.";
     }

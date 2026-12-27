@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
@@ -5,7 +6,7 @@ using HIS.WinForms.Controls;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
-public sealed class WeeklyScheduleBoardPage : UserControl
+public sealed class WeeklyScheduleBoardPage : OperationPage
 {
     private readonly IDepartmentService? _departmentService;
     private readonly IDepartmentHeadService? _deptHeadService;
@@ -17,6 +18,7 @@ public sealed class WeeklyScheduleBoardPage : UserControl
     private WeeklyTimetableBoard _timetableBoard = null!;
     private IReadOnlyList<DepartmentListItemDto> _departments = [];
     private bool _isLoading;
+    private bool _initializing;
 
     public WeeklyScheduleBoardPage(IDepartmentService? departmentService, IDepartmentHeadService? deptHeadService)
     {
@@ -24,7 +26,7 @@ public sealed class WeeklyScheduleBoardPage : UserControl
         _deptHeadService = deptHeadService;
 
         BuildLayout();
-        Load += async (_, _) => await InitializeAsync();
+        Load += async (_, _) => await RunPageAsync(InitializeAsync, _shell.ConnectionStatusLabel);
     }
 
     private void BuildLayout()
@@ -43,14 +45,17 @@ public sealed class WeeklyScheduleBoardPage : UserControl
             Margin = new Padding(4),
             Value = DateTime.Today
         };
-        _dtpWeek.ValueChanged += async (_, _) => await LoadBoardAsync();
+        _dtpWeek.ValueChanged += async (_, _) => await RefreshBoardAsync();
         _cmbDepartment = new ComboBox
         {
             Width = 260,
             DropDownStyle = ComboBoxStyle.DropDownList,
             Margin = new Padding(4)
         };
-        _cmbDepartment.SelectedIndexChanged += async (_, _) => await LoadBoardAsync();
+        _cmbDepartment.SelectedIndexChanged += async (_, _) =>
+        {
+            if (!_initializing) await RefreshBoardAsync();
+        };
         _txtSearch = new TextBox
         {
             Width = 210,
@@ -63,11 +68,11 @@ public sealed class WeeklyScheduleBoardPage : UserControl
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                await LoadBoardAsync();
+                await RefreshBoardAsync();
             }
         };
         var btnLoad = ClassicPageShell.CreateClassicButton("Xem lịch tuần", 130, ClassicButtonVariant.Primary, AppIcons.Act_Search);
-        btnLoad.Click += async (_, _) => await LoadBoardAsync();
+        btnLoad.Click += async (_, _) => await RefreshBoardAsync();
 
         _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Tuần chứa ngày:"));
         _shell.FilterPanel.Controls.Add(_dtpWeek);
@@ -92,25 +97,33 @@ public sealed class WeeklyScheduleBoardPage : UserControl
         Controls.Add(_shell);
     }
 
+    private Task RefreshBoardAsync() => SelectLatestAsync(_cmbDepartment, LoadBoardAsync, _shell.ConnectionStatusLabel);
+
     private async Task InitializeAsync()
     {
         try
         {
+            _initializing = true;
             _cmbDepartment.Items.Clear();
             _cmbDepartment.Items.Add("Tất cả khoa");
             if (_departmentService != null)
             {
-                _departments = await _departmentService.GetDepartmentsAsync();
+                _departments = await CurrentAsync(Service(_departmentService).GetDepartmentsAsync(cancellationToken: ReadToken));
                 foreach (var d in _departments)
                 {
                     _cmbDepartment.Items.Add(d.Name);
                 }
             }
             _cmbDepartment.SelectedIndex = 0;
+            await LoadBoardAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _shell.ConnectionStatusLabel.Text = $"Lỗi tải khoa: {ex.Message}";
+        }
+        finally
+        {
+            _initializing = false;
         }
     }
 
@@ -139,8 +152,8 @@ public sealed class WeeklyScheduleBoardPage : UserControl
 
             if (selectedDept != null)
             {
-                var schedules = await _deptHeadService.GetSchedulesAsync(selectedDept.Id);
-                var duties = await _deptHeadService.GetDutyShiftsAsync(selectedDept.Id);
+                var schedules = await CurrentAsync(Service(_deptHeadService).GetSchedulesAsync(selectedDept.Id, ct: ReadToken));
+                var duties = await CurrentAsync(Service(_deptHeadService).GetDutyShiftsAsync(selectedDept.Id, ct: ReadToken));
                 if (IsDisposed || Disposing) return;
 
                 var filteredScheds = string.IsNullOrEmpty(kw)
@@ -167,7 +180,7 @@ public sealed class WeeklyScheduleBoardPage : UserControl
             if (_shell.Grid.Parent != null) _shell.Grid.Parent.Visible = true;
             _shell.Grid.Visible = true;
 
-            var board = await _deptHeadService.GetSchedulingBoardAsync(weekStart, weekEnd);
+            var board = await CurrentAsync(Service(_deptHeadService).GetSchedulingBoardAsync(weekStart, weekEnd, ct: ReadToken));
             if (IsDisposed || Disposing) return;
 
             var rows = board.Departments
@@ -188,7 +201,7 @@ public sealed class WeeklyScheduleBoardPage : UserControl
             _shell.RecordCountLabel.Text = $"Tổng số: {rows.Count} khoa (Tuần {weekStart:dd/MM} - {weekEnd:dd/MM})";
             _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (GetSchedulingBoardAsync) — Nhấp đúp 1 khoa để xem Lưới TKB tuần";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi: {ex.Message}";

@@ -186,7 +186,11 @@ public sealed class SurgeryRecoveryDialog : Form
         UiHelper.ApplyDarkBlueTitleBar(this);
 
         BuildLayout();
-        Load += async (_, _) => await LoadListAsync();
+        Load += async (_, _) => await RunExclusiveAsync(LoadListAsync);
+        FormClosing += (_, e) =>
+        {
+            if (_busy) e.Cancel = true;
+        };
     }
 
     private void BuildLayout()
@@ -364,7 +368,7 @@ public sealed class SurgeryRecoveryDialog : Form
         btnClose.Margin = new Padding(10, 0, 0, 0);
         btnSave.Margin = new Padding(0);
         btnClose.Click += (_, _) => Close();
-        btnSave.Click += async (_, _) => await SaveAsync();
+        btnSave.Click += async (_, _) => await RunExclusiveAsync(SaveAsync);
 
         var btnBar = ClassicDialogChrome.CreateFooterBar(
             "",
@@ -377,6 +381,30 @@ public sealed class SurgeryRecoveryDialog : Form
         Controls.Add(btnBar);
         mainSplit.BringToFront();
         CancelButton = btnClose;
+    }
+
+    private bool _busy;
+
+    // The dialog borrows its parent operation's scope until ShowDialog returns.
+    private async Task RunExclusiveAsync(Func<Task> action)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            Enabled = false;
+            await action();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError($"SurgeryRecoveryDialog: {ex.GetType().Name}");
+            MessageBox.Show(this, "Không thể hoàn tất thao tác. Vui lòng kiểm tra lại hồ sơ.", "Phẫu thuật");
+        }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed) Enabled = true;
+        }
     }
 
     private async Task LoadListAsync()

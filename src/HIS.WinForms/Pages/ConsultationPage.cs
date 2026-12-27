@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Printing;
@@ -10,7 +11,7 @@ using HIS.WinForms.Dialogs;
 
 namespace HIS.WinForms.Pages;
 
-public sealed class ConsultationPage : UserControl
+public sealed class ConsultationPage : OperationPage
 {
     private readonly IDoctorService _doctorService;
     private readonly IQueueService _queueService;
@@ -31,7 +32,6 @@ public sealed class ConsultationPage : UserControl
     private int _selectedAppointmentId;
     private bool _isInitializing;
     private bool _suppressQueueSelection;
-    private readonly UiDbGate _dbGate = new();
     private readonly List<CreateLabOrderItemDto> _pendingLabs = [];
     private readonly List<CreatePrescriptionItemDto> _pendingRx = [];
 
@@ -100,6 +100,7 @@ public sealed class ConsultationPage : UserControl
         _departmentService = departmentService;
         _headService = headService;
         _session = session;
+        _lblStatus = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8.5F), ForeColor = Theme.Muted, Text = "Đang tải..." };
 
         Dock = DockStyle.Fill;
         BackColor = Theme.Canvas;
@@ -131,9 +132,12 @@ public sealed class ConsultationPage : UserControl
             if (_isInitializing) return;
             if (_cboDoctor.SelectedItem is DoctorListItemDto d)
             {
-                _selectedDoctorId = d.Id;
-                _selectedDoctorAccountId = d.AccountId > 0 ? d.AccountId : _session.AccountId;
-                await RefreshAllTabsAsync();
+                await SelectLatestAsync(_cboDoctor, () =>
+                {
+                    _selectedDoctorId = d.Id;
+                    _selectedDoctorAccountId = d.AccountId > 0 ? d.AccountId : _session.AccountId;
+                    return RefreshAllTabsCoreAsync();
+                }, _lblStatus, lockPage: true);
             }
         };
 
@@ -148,8 +152,8 @@ public sealed class ConsultationPage : UserControl
         var btnStartExam = UiHelpers.CreateButton("Bắt đầu khám", Theme.Green, Color.White, 115, 30);
 
         btnRefresh.Click += async (_, _) => await RefreshAllTabsAsync();
-        btnCallNext.Click += async (_, _) => await OnCallNextAsync();
-        btnStartExam.Click += async (_, _) => await OnStartExamAsync();
+        btnCallNext.Click += async (_, _) => await RunPageAsync(OnCallNextAsync, _lblStatus);
+        btnStartExam.Click += async (_, _) => await RunPageAsync(OnStartExamAsync, _lblStatus);
 
         topBar.Controls.AddRange([
             new Label { Text = "BS:", AutoSize = true, Margin = new Padding(0, 7, 4, 0), Font = new Font("Segoe UI", 9F, FontStyle.Bold) },
@@ -189,7 +193,11 @@ public sealed class ConsultationPage : UserControl
         _gridQueue.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Bệnh nhân", FillWeight = 95 });
         _gridQueue.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Ưu tiên", FillWeight = 40 });
         _gridQueue.SelectionChanged += async (_, _) => await OnQueueSelectedAsync();
-        _gridQueue.CellClick += async (_, _) => await OnQueueSelectedAsync();
+        _gridQueue.CellClick += async (_, _) =>
+        {
+            if (_gridQueue.CurrentRow?.Tag is QueuePatientDto q && q.AppointmentId != _selectedAppointmentId)
+                await OnQueueSelectedAsync();
+        };
 
         var pnlVitals = new Panel { Dock = DockStyle.Bottom, Height = 120, BackColor = Theme.BlueSoft, Padding = new Padding(10) };
         _lblVitals = new Label { Dock = DockStyle.Fill, ForeColor = Theme.Navy, Font = new Font("Segoe UI", 8.5F), Text = "Chọn bệnh nhân để xem sinh hiệu..." };
@@ -443,6 +451,11 @@ public sealed class ConsultationPage : UserControl
         _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Đã có KQ", FillWeight = 45 });
         _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Dịch vụ chỉ định", FillWeight = 160 });
         _gridLabOrders.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Trạng thái ca", FillWeight = 75 });
+        _gridLabOrders.CellClick += async (_, _) =>
+        {
+            if (_gridLabOrders.CurrentRow?.Tag is int id && id != _selectedLabRecordId)
+                await OnLabCaseSelectedAsync();
+        };
         _gridLabOrders.SelectionChanged += async (_, _) => await OnLabCaseSelectedAsync();
         splitMasterDetail.Panel1.Controls.Add(_gridLabOrders);
 
@@ -580,7 +593,6 @@ public sealed class ConsultationPage : UserControl
         _tabs.TabPages.AddRange([tabConsult, tabLabs]);
 
         var statusPanel = new Panel { Dock = DockStyle.Bottom, Height = 26, BackColor = Theme.Canvas };
-        _lblStatus = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8.5F), ForeColor = Theme.Muted, Text = "Đang tải..." };
         statusPanel.Controls.Add(_lblStatus);
 
         Controls.Add(_tabs);
@@ -591,7 +603,7 @@ public sealed class ConsultationPage : UserControl
         Load += async (_, _) => await InitializeAsync();
     }
 
-    private Task InitializeAsync() => _dbGate.RunAsync(async () =>
+    private Task InitializeAsync() => RunPageAsync(async () =>
     {
         _isInitializing = true;
         try
@@ -599,11 +611,11 @@ public sealed class ConsultationPage : UserControl
             int scopedDeptId = 0;
             if (_session.IsAdmin)
             {
-                _doctors = await _doctorService.GetDoctorsAsync();
+                _doctors = await CurrentAsync(Service(_doctorService).GetDoctorsAsync(cancellationToken: ReadToken));
             }
             else if (_session.IsDepartmentHead)
             {
-                scopedDeptId = await _headService.ResolveDepartmentIdByAccountIdAsync(_session.AccountId);
+                scopedDeptId = await CurrentAsync(Service(_headService).ResolveDepartmentIdByAccountIdAsync(_session.AccountId, ct: ReadToken));
                 if (scopedDeptId <= 0)
                 {
                     _doctors = [];
@@ -618,14 +630,14 @@ public sealed class ConsultationPage : UserControl
                     return;
                 }
 
-                _doctors = await _headService.GetDoctorsInDepartmentAsync(scopedDeptId);
+                _doctors = await CurrentAsync(Service(_headService).GetDoctorsInDepartmentAsync(scopedDeptId, ct: ReadToken));
             }
             else
             {
-                scopedDeptId = await _headService.ResolveDepartmentIdByAccountIdAsync(_session.AccountId);
+                scopedDeptId = await CurrentAsync(Service(_headService).ResolveDepartmentIdByAccountIdAsync(_session.AccountId, ct: ReadToken));
                 var allDoctors = scopedDeptId > 0
-                    ? await _headService.GetDoctorsInDepartmentAsync(scopedDeptId)
-                    : await _doctorService.GetDoctorsAsync();
+                    ? await CurrentAsync(Service(_headService).GetDoctorsInDepartmentAsync(scopedDeptId, ct: ReadToken))
+                    : await CurrentAsync(Service(_doctorService).GetDoctorsAsync(cancellationToken: ReadToken));
                 _doctors = allDoctors.Where(d => d.AccountId == _session.AccountId).ToList();
             }
 
@@ -646,7 +658,7 @@ public sealed class ConsultationPage : UserControl
                 _selectedDoctorAccountId = _session.AccountId;
             }
 
-            var allRooms = await _catalogService.GetRoomsAsync();
+            var allRooms = await CurrentAsync(Service(_catalogService).GetRoomsAsync(ct: ReadToken));
             _rooms = _session.IsAdmin
                 ? allRooms
                 : (scopedDeptId > 0
@@ -656,12 +668,12 @@ public sealed class ConsultationPage : UserControl
             _cboRoom.ValueMember = "Id";
             _cboRoom.DataSource = _rooms.ToList();
 
-            _services = await _catalogService.GetServicesAsync();
+            _services = await CurrentAsync(Service(_catalogService).GetServicesAsync(ct: ReadToken));
             _cboLabService.DisplayMember = "Name";
             _cboLabService.ValueMember = "Id";
             _cboLabService.DataSource = _services.Where(s => s.IsActive).ToList();
 
-            _medications = await _catalogService.GetMedicationsAsync();
+            _medications = await CurrentAsync(Service(_catalogService).GetMedicationsAsync(ct: ReadToken));
             _cboMed.DisplayMember = "Name";
             _cboMed.ValueMember = "Id";
             _cboMed.DataSource = _medications.Where(m => m.IsActive).ToList();
@@ -669,9 +681,9 @@ public sealed class ConsultationPage : UserControl
             _cboPostMed.ValueMember = "Id";
             _cboPostMed.DataSource = _medications.Where(m => m.IsActive).ToList();
 
-            await RefreshAllTabsAsync();
+            await RefreshAllTabsCoreAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi khởi tạo khám bệnh: {ex.Message}";
             _lblStatus.ForeColor = Theme.Red;
@@ -680,9 +692,11 @@ public sealed class ConsultationPage : UserControl
         {
             _isInitializing = false;
         }
-    });
+    }, _lblStatus);
 
-    private Task RefreshAllTabsAsync() => _dbGate.RunAsync(async () =>
+    private Task RefreshAllTabsAsync() => RunPageAsync(RefreshAllTabsCoreAsync, _lblStatus);
+
+    private async Task RefreshAllTabsCoreAsync()
     {
         if (_selectedDoctorId <= 0) return;
         try
@@ -691,8 +705,8 @@ public sealed class ConsultationPage : UserControl
             IReadOnlyList<QueuePatientDto> queue;
             if (_cboShift.SelectedIndex == 0)
             {
-                var morning = await _doctorService.GetQueuePatientsAsync(_selectedDoctorId, date, ExamShift.Morning);
-                var afternoon = await _doctorService.GetQueuePatientsAsync(_selectedDoctorId, date, ExamShift.Afternoon);
+                var morning = await CurrentAsync(Service(_doctorService).GetQueuePatientsAsync(_selectedDoctorId, date, ExamShift.Morning, cancellationToken: ReadToken));
+                var afternoon = await CurrentAsync(Service(_doctorService).GetQueuePatientsAsync(_selectedDoctorId, date, ExamShift.Afternoon, cancellationToken: ReadToken));
                 queue = morning.Concat(afternoon)
                     .GroupBy(q => q.AppointmentId)
                     .Select(g => g.First())
@@ -703,7 +717,7 @@ public sealed class ConsultationPage : UserControl
             else
             {
                 var shift = _cboShift.SelectedIndex == 1 ? ExamShift.Morning : ExamShift.Afternoon;
-                queue = await _doctorService.GetQueuePatientsAsync(_selectedDoctorId, date, shift);
+                queue = await CurrentAsync(Service(_doctorService).GetQueuePatientsAsync(_selectedDoctorId, date, shift, cancellationToken: ReadToken));
             }
             _suppressQueueSelection = true;
             try
@@ -727,7 +741,7 @@ public sealed class ConsultationPage : UserControl
                 _suppressQueueSelection = false;
             }
 
-            _labOrders = await _doctorService.GetLabOrdersAsync(_selectedDoctorId);
+            _labOrders = await CurrentAsync(Service(_doctorService).GetLabOrdersAsync(_selectedDoctorId, cancellationToken: ReadToken));
             var activeCases = _labOrders
                 .Where(o => o.AppointmentStatusId != (int)AppointmentStatusId.Completed)
                 .GroupBy(o => o.MedicalRecordId)
@@ -773,7 +787,7 @@ public sealed class ConsultationPage : UserControl
 
             if (_gridLabOrders.Rows.Count > 0)
             {
-                await OnLabCaseSelectedAsync();
+                await OnLabCaseSelectedCoreAsync();
             }
             else
             {
@@ -782,7 +796,7 @@ public sealed class ConsultationPage : UserControl
 
             if (_gridQueue.Rows.Count > 0)
             {
-                await OnQueueSelectedAsync();
+                await OnQueueSelectedCoreAsync();
             }
             else
             {
@@ -794,21 +808,30 @@ public sealed class ConsultationPage : UserControl
             _lblStatus.Text = $"Hàng đợi: {queue.Count} ca · Chỉ định CLS: {_labOrders.Count}.";
             _lblStatus.ForeColor = Theme.Green;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi tải dữ liệu khám: {ex.Message}";
             _lblStatus.ForeColor = Theme.Red;
         }
-    });
+    }
 
-    private Task OnQueueSelectedAsync() => _dbGate.RunAsync(async () =>
+    private Task OnQueueSelectedAsync() => _suppressQueueSelection ? Task.CompletedTask : SelectLatestAsync(_gridQueue, OnQueueSelectedCoreAsync, _lblStatus);
+
+    private async Task OnQueueSelectedCoreAsync()
     {
         if (_suppressQueueSelection) return;
-        if (_gridQueue.CurrentRow?.Tag is not QueuePatientDto q) return;
+        if (_gridQueue.CurrentRow?.Tag is not QueuePatientDto q)
+        {
+            _selectedAppointmentId = 0;
+            _lblPatientBanner.Text = "Chưa chọn bệnh nhân";
+            _lblVitals.Text = string.Empty;
+            return;
+        }
+        _lblVitals.Text = string.Empty;
         _selectedAppointmentId = q.AppointmentId;
         _lblPatientBanner.Text = $"Đang chọn: {q.PatientName} · Mã phiếu: {q.AppointmentCode} · STT: {q.QueueNumber ?? "—"}";
 
-        var vitals = await _vitalSignsService.GetDetailAsync(_session.AccountId, q.AppointmentId);
+        var vitals = await CurrentAsync(Service(_vitalSignsService).GetDetailAsync(_session.AccountId, q.AppointmentId, ct: ReadToken));
         if (vitals.IsSuccess && vitals.Value != null)
         {
             var v = vitals.Value;
@@ -821,19 +844,19 @@ public sealed class ConsultationPage : UserControl
         {
             _lblVitals.Text = "Chưa ghi nhận sinh hiệu cho lượt khám này.";
         }
-    });
+    }
 
     private async Task OnCallNextAsync()
     {
         if (_cboRoom.SelectedItem is not AdminRoomRow room) return;
-        var res = await _queueService.CallNextPatientAsync(room.Id, _selectedDoctorAccountId);
+        var res = await CurrentAsync(Service(_queueService).CallNextPatientAsync(room.Id, _selectedDoctorAccountId));
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Gọi bệnh nhân", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         MessageBox.Show(this, $"Đã gọi bệnh nhân tiếp theo (Appointment #{res.Value}) vào phòng {room.RoomNumber}.", "Gọi khám", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        await RefreshAllTabsAsync();
+        await RefreshAllTabsCoreAsync();
     }
 
     private async Task OnStartExamAsync()
@@ -847,7 +870,7 @@ public sealed class ConsultationPage : UserControl
             MessageBox.Show(this, "Vui lòng chọn bệnh nhân trong hàng đợi.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        var res = await _doctorService.StartConsultationAsync(_selectedDoctorAccountId, _selectedAppointmentId);
+        var res = await CurrentAsync(Service(_doctorService).StartConsultationAsync(_selectedDoctorAccountId, _selectedAppointmentId));
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Không thể bắt đầu khám", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -855,7 +878,7 @@ public sealed class ConsultationPage : UserControl
         }
         _lblStatus.Text = $"Đã bắt đầu khám cho lượt #{_selectedAppointmentId} (Đang khám).";
         _lblStatus.ForeColor = Theme.Blue;
-        await RefreshAllTabsAsync();
+        await RefreshAllTabsCoreAsync();
     }
 
     private void UpdateSaveActionButtons()
@@ -891,7 +914,7 @@ public sealed class ConsultationPage : UserControl
         _txtMedDosage.Clear();
     }
 
-    private Task OnSaveMedicalRecordAsync(bool holdForLabs) => _dbGate.RunAsync(async () =>
+    private Task OnSaveMedicalRecordAsync(bool holdForLabs) => RunPageAsync(async () =>
     {
         if (_selectedAppointmentId <= 0 || _selectedDoctorId <= 0)
         {
@@ -941,7 +964,7 @@ public sealed class ConsultationPage : UserControl
                 PrescriptionItems = [.. _pendingRx]
             };
 
-            int recordId = await _doctorService.CreateMedicalRecordAsync(req);
+            int recordId = await CurrentAsync(Service(_doctorService).CreateMedicalRecordAsync(req));
 
             _pendingLabs.Clear();
             _pendingRx.Clear();
@@ -965,14 +988,14 @@ public sealed class ConsultationPage : UserControl
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
 
-            await RefreshAllTabsAsync();
+            await RefreshAllTabsCoreAsync();
             if (holdForLabs) _tabs.SelectedIndex = 1;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             MessageBox.Show(this, ex.Message, "Lỗi lưu bệnh án", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
-    });
+    }, _lblStatus);
 
     private void OnPrintLabSlip()
     {
@@ -1033,7 +1056,9 @@ public sealed class ConsultationPage : UserControl
         _btnCompleteAfterLab.Enabled = false;
     }
 
-    private Task OnLabCaseSelectedAsync() => _dbGate.RunAsync(async () =>
+    private Task OnLabCaseSelectedAsync() => _suppressLabSelection ? Task.CompletedTask : SelectLatestAsync(_gridLabOrders, OnLabCaseSelectedCoreAsync, _lblStatus);
+
+    private async Task OnLabCaseSelectedCoreAsync()
     {
         if (_suppressLabSelection) return;
         if (_gridLabOrders.CurrentRow?.Tag is not int recordId)
@@ -1042,14 +1067,15 @@ public sealed class ConsultationPage : UserControl
             return;
         }
 
-        _selectedLabRecordId = recordId;
-        var detail = await _doctorService.GetMedicalRecordDetailAsync(recordId);
+        ClearLabCaseDetail();
+        var detail = await CurrentAsync(Service(_doctorService).GetMedicalRecordDetailAsync(recordId, cancellationToken: ReadToken));
         if (detail == null)
         {
             ClearLabCaseDetail();
             return;
         }
 
+        _selectedLabRecordId = recordId;
         _labResultsViewer.BindLabOrders(
             detail.LabOrders,
             $"Bệnh nhân: {detail.PatientName} ({detail.AppointmentCode}) — {detail.LabOrders.Count} xét nghiệm");
@@ -1078,7 +1104,7 @@ public sealed class ConsultationPage : UserControl
             });
         }
         RebindPostRxGrid();
-    });
+    }
 
     private void OnAddPostPrescriptionItem()
     {
@@ -1104,7 +1130,7 @@ public sealed class ConsultationPage : UserControl
         }
     }
 
-    private Task OnCompleteAfterLabsAsync() => _dbGate.RunAsync(async () =>
+    private Task OnCompleteAfterLabsAsync() => RunPageAsync(async () =>
     {
         if (_selectedLabRecordId <= 0)
         {
@@ -1118,7 +1144,7 @@ public sealed class ConsultationPage : UserControl
             return;
         }
 
-        var res = await _doctorService.CompleteRecordAfterLabsAsync(new CompleteRecordAfterLabsRequest
+        var res = await CurrentAsync(Service(_doctorService).CompleteRecordAfterLabsAsync(new CompleteRecordAfterLabsRequest
         {
             MedicalRecordId = _selectedLabRecordId,
             DoctorId = _selectedDoctorId,
@@ -1130,7 +1156,7 @@ public sealed class ConsultationPage : UserControl
             ReplaceExistingPrescriptions = _chkPostReplaceRx.Checked,
             PrescriptionItems = _postRxItems.ToList(),
             IpAddress = "127.0.0.1"
-        });
+        }));
 
         if (!res.IsSuccess)
         {
@@ -1139,6 +1165,6 @@ public sealed class ConsultationPage : UserControl
         }
 
         MessageBox.Show(this, "Đã hoàn tất chẩn đoán cuối cùng và chốt ca khám! Hồ sơ đã chuyển sang mục 'Hồ sơ đã hoàn tất'.", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        await RefreshAllTabsAsync();
-    });
+        await RefreshAllTabsCoreAsync();
+    }, _lblStatus);
 }

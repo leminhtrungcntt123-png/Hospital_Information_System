@@ -1,9 +1,10 @@
+using HIS.WinForms.Infrastructure;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
 
 namespace HIS.WinForms.Pages;
 
-public sealed class LabParameterConfigPage : UserControl
+public sealed class LabParameterConfigPage : OperationPage
 {
     private readonly IDoctorService? _doctorService;
     private readonly IHospitalCatalogService? _catalogService;
@@ -24,7 +25,6 @@ public sealed class LabParameterConfigPage : UserControl
     private List<AdminServiceRow> _services = [];
     private List<LabTestParameterDto> _parameters = [];
     private int? _editingId;
-    private readonly Controls.UiDbGate _dbGate = new();
 
     public LabParameterConfigPage(
         IDoctorService? doctorService,
@@ -87,7 +87,7 @@ public sealed class LabParameterConfigPage : UserControl
             Width = 360,
             Font = new Font("Segoe UI", 9.5F)
         };
-        _cboService.SelectedIndexChanged += async (_, _) => await LoadParametersAsync();
+        _cboService.SelectionChangeCommitted += async (_, _) => await LoadParametersAsync();
         filterPanel.Controls.Add(_cboService);
 
         var btnRefresh = new Button
@@ -247,34 +247,36 @@ public sealed class LabParameterConfigPage : UserControl
         Controls.Add(root);
     }
 
-    private Task LoadServicesAsync() => _dbGate.RunAsync(async () =>
+    private Task LoadServicesAsync() => RunPageAsync(async () =>
     {
         if (_catalogService == null) return;
         try
         {
-            var all = await _catalogService.GetServicesAsync();
+            var all = await CurrentAsync(Service(_catalogService).GetServicesAsync(ct: ReadToken));
             _services = all.Where(s => s.IsActive).OrderBy(s => s.Name).ToList();
             _cboService.DataSource = _services;
             _cboService.DisplayMember = nameof(AdminServiceRow.Name);
             _cboService.ValueMember = nameof(AdminServiceRow.Id);
             if (_services.Count > 0)
             {
-                await LoadParametersAsync();
+                await LoadParametersCoreAsync();
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi tải danh sách dịch vụ: {ex.Message}";
             _lblStatus.ForeColor = ThemeColors.Danger;
         }
-    });
+    }, _lblStatus);
 
-    private Task LoadParametersAsync() => _dbGate.RunAsync(async () =>
+    private Task LoadParametersAsync() => RunPageAsync(LoadParametersCoreAsync, _lblStatus);
+
+    private async Task LoadParametersCoreAsync()
     {
         if (_doctorService == null || _cboService.SelectedValue is not int serviceId) return;
         try
         {
-            _parameters = (await _doctorService.GetLabTestParametersAsync(serviceId, activeOnly: false)).ToList();
+            _parameters = (await CurrentAsync(Service(_doctorService).GetLabTestParametersAsync(serviceId, activeOnly: false, cancellationToken: ReadToken))).ToList();
             _grid.DataSource = null;
             _grid.DataSource = _parameters;
             _lblStatus.Text = $"Tìm thấy {_parameters.Count} chỉ số cho dịch vụ đang chọn.";
@@ -284,12 +286,12 @@ public sealed class LabParameterConfigPage : UserControl
                 ClearEditor();
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi tải chỉ số: {ex.Message}";
             _lblStatus.ForeColor = ThemeColors.Danger;
         }
-    });
+    }
 
     private void BindSelectedParameter()
     {
@@ -317,10 +319,10 @@ public sealed class LabParameterConfigPage : UserControl
         _txtName.Focus();
     }
 
-    private Task SaveParameterAsync() => _dbGate.RunAsync(async () =>
+    private Task SaveParameterAsync() => RunPageAsync(async () =>
     {
         if (_doctorService == null || _cboService.SelectedValue is not int serviceId) return;
-        var res = await _doctorService.SaveLabTestParameterAsync(
+        var res = await CurrentAsync(Service(_doctorService).SaveLabTestParameterAsync(
             _actorAccountId,
             new SaveLabTestParameterRequest(
                 _editingId,
@@ -329,7 +331,7 @@ public sealed class LabParameterConfigPage : UserControl
                 _txtUnit.Text,
                 _txtRange.Text,
                 (int)_numOrder.Value,
-                _chkActive.Checked));
+                _chkActive.Checked)));
 
         if (!res.IsSuccess)
         {
@@ -339,11 +341,11 @@ public sealed class LabParameterConfigPage : UserControl
 
         _lblStatus.Text = "Đã lưu cấu hình chỉ số xét nghiệm.";
         _lblStatus.ForeColor = ThemeColors.Success;
-        await LoadParametersAsync();
+        await LoadParametersCoreAsync();
         ClearEditor();
-    });
+    }, _lblStatus);
 
-    private Task DeleteParameterAsync() => _dbGate.RunAsync(async () =>
+    private Task DeleteParameterAsync() => RunPageAsync(async () =>
     {
         if (_doctorService == null || _editingId is null)
         {
@@ -356,7 +358,7 @@ public sealed class LabParameterConfigPage : UserControl
             return;
         }
 
-        var res = await _doctorService.DeleteLabTestParameterAsync(_actorAccountId, _editingId.Value);
+        var res = await CurrentAsync(Service(_doctorService).DeleteLabTestParameterAsync(_actorAccountId, _editingId.Value));
         if (!res.IsSuccess)
         {
             MessageBox.Show(res.Error.Message, "Không thể xóa chỉ số", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -366,6 +368,6 @@ public sealed class LabParameterConfigPage : UserControl
         _lblStatus.Text = "Đã xóa chỉ số xét nghiệm.";
         _lblStatus.ForeColor = ThemeColors.Success;
         ClearEditor();
-        await LoadParametersAsync();
-    });
+        await LoadParametersCoreAsync();
+    }, _lblStatus);
 }

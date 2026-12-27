@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using HIS.BLL;
 using HIS.DAL;
 using HIS.DAL.Seed;
@@ -29,6 +30,7 @@ static class Program
                 services.AddHisBusiness(context.Configuration);
 
                 services.AddScoped<UserSession>();
+                services.AddSingleton<IUiOperationRunner, UiOperationRunner>();
                 services.AddTransient<LoginForm>();
                 services.AddTransient<MainForm>();
             })

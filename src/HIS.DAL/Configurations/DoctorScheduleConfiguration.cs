@@ -12,7 +12,7 @@ public class DoctorScheduleConfiguration : IEntityTypeConfiguration<DoctorSchedu
         builder.ToTable("doctor_schedules", t =>
         {
             t.HasCheckConstraint("ck_doctor_schedules_shift", "shift IN ('MORNING','AFTERNOON')");
-            t.HasCheckConstraint("ck_doctor_schedules_status", "status IN ('BIDDING','APPROVED','REJECTED','REALLOCATED','CANCELLED')");
+            t.HasCheckConstraint("ck_doctor_schedules_status", "status IN ('BIDDING','APPROVED','REJECTED','REALLOCATED','CANCELLED','EXPIRED')");
             t.HasCheckConstraint("ck_schedule_time", "end_time > start_time");
             t.HasCheckConstraint("ck_approved_requires_room", "status <> 'APPROVED' OR room_id IS NOT NULL");
         });

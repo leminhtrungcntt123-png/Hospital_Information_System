@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
@@ -14,12 +15,11 @@ namespace HIS.WinForms.Pages;
 /// - B1: Chờ chuyển từ Ngoại trú (những lượt khám có chỉ định nhập viện của Bác sĩ từ D1).
 /// - B2: Tiếp nhận nhập viện trực tiếp (tra cứu BN chưa nằm viện -> chọn nguồn nhập viện -> xếp giường & BS trực).
 /// </summary>
-public sealed class InpatientAdmissionPage : UserControl
+public sealed class InpatientAdmissionPage : OperationPage
 {
     private readonly IInpatientService? _inpatientService;
     private readonly IDepartmentService? _departmentService;
     private readonly int _actorAccountId;
-    private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private readonly Button[] _tabButtons = new Button[2];
     private readonly Panel[] _tabPanels = new Panel[2];
@@ -74,7 +74,7 @@ public sealed class InpatientAdmissionPage : UserControl
         Font = ClassicThemeHelper.BodyFont;
 
         BuildLayout();
-        Load += async (_, _) => await InitializeAsync();
+        Load += async (_, _) => await RunPageAsync(InitializeAsync, _lblStatus);
     }
 
     private void BuildLayout()
@@ -114,7 +114,7 @@ public sealed class InpatientAdmissionPage : UserControl
         };
         var btnRefresh = CreateClassicButton("Làm mới", false, 92, 28);
         btnRefresh.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        btnRefresh.Click += async (_, _) => await RefreshAllAsync();
+        btnRefresh.Click += async (_, _) => await RunPageAsync(RefreshAllAsync, _lblStatus);
 
         header.Resize += (_, _) =>
         {
@@ -153,7 +153,11 @@ public sealed class InpatientAdmissionPage : UserControl
                 Cursor = Cursors.Hand,
                 Margin = new Padding(i == 0 ? 0 : 6, 0, 0, 0)
             };
-            btn.Click += (_, _) => SwitchTab(idx);
+            btn.Click += async (_, _) =>
+            {
+                SwitchTab(idx);
+                if (idx == 1 && _unadmittedPatients.Count == 0) await SelectLatestAsync(_tabPanels[1], LoadUnadmittedPatientsAsync, _lblStatus, lockPage: true);
+            };
             _tabButtons[i] = btn;
             tabBar.Controls.Add(btn, i, 0);
         }
@@ -208,7 +212,7 @@ public sealed class InpatientAdmissionPage : UserControl
         _cboB1FilterDept = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         _cboB1FilterDept.SelectedIndexChanged += async (_, _) =>
         {
-            if (!_suppressEvents) await LoadPendingOrdersAsync();
+            if (!_suppressEvents) await SelectLatestAsync(_gridPendingOrders, LoadPendingOrdersAsync, _lblStatus, lockPage: true);
         };
         _txtB1Search = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Tìm mã lượt khám, tên BN, SĐT..." };
         _txtB1Search.KeyDown += async (_, e) =>
@@ -216,12 +220,12 @@ public sealed class InpatientAdmissionPage : UserControl
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                await LoadPendingOrdersAsync();
+                await SelectLatestAsync(_gridPendingOrders, LoadPendingOrdersAsync, _lblStatus, lockPage: true);
             }
         };
         var btnFindB1 = CreateClassicButton("Tìm", true, 60, 24);
         btnFindB1.Dock = DockStyle.Fill;
-        btnFindB1.Click += async (_, _) => await LoadPendingOrdersAsync();
+        btnFindB1.Click += async (_, _) => await SelectLatestAsync(_gridPendingOrders, LoadPendingOrdersAsync, _lblStatus, lockPage: true);
 
         filterRow.Controls.Add(_cboB1FilterDept, 0, 0);
         filterRow.Controls.Add(_txtB1Search, 1, 0);
@@ -232,8 +236,18 @@ public sealed class InpatientAdmissionPage : UserControl
         DataGridViewHelper.ConfigureGrid(_gridPendingOrders);
         _gridPendingOrders.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _gridPendingOrders.ScrollBars = ScrollBars.Both;
-        _gridPendingOrders.SelectionChanged += async (_, _) => await OnPendingOrderSelectedAsync();
-        _gridPendingOrders.CellClick += async (_, _) => await OnPendingOrderSelectedAsync();
+        _gridPendingOrders.SelectionChanged += async (_, _) => await SelectRowAsync();
+        _gridPendingOrders.CellClick += async (_, _) => await SelectRowAsync();
+
+        Task SelectRowAsync()
+        {
+            if (_suppressEvents) return Task.CompletedTask;
+            // SelectionChanged and CellClick can refer to the same row. Preserve edits.
+            if (_gridPendingOrders.CurrentRow?.Cells["AppointmentId"]?.Value is int id &&
+                _selectedOrder?.AppointmentId == id && _btnB1Confirm.Enabled) return Task.CompletedTask;
+            return SelectLatestAsync(_gridPendingOrders, OnPendingOrderSelectedAsync, _lblStatus);
+        }
+
         leftLayout.Controls.Add(_gridPendingOrders, 0, 2);
 
         leftCard.Controls.Add(leftLayout);
@@ -261,9 +275,9 @@ public sealed class InpatientAdmissionPage : UserControl
         form.SetColumnSpan(infoBox, 2);
 
         _cboB1Dept = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-        _cboB1Dept.SelectedIndexChanged += async (_, _) =>
+        _cboB1Dept.SelectionChangeCommitted += async (_, _) =>
         {
-            if (!_suppressEvents) await LoadDepartmentBedsAndDoctorsAsync(_cboB1Dept, _cboB1Bed, _cboB1Doctor);
+            if (!_suppressEvents) await SelectLatestAsync(_gridPendingOrders, () => LoadDepartmentBedsAndDoctorsAsync(_cboB1Dept, _cboB1Bed, _cboB1Doctor), _lblStatus, lockPage: true);
         };
         _cboB1Bed = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         _cboB1Doctor = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -287,7 +301,7 @@ public sealed class InpatientAdmissionPage : UserControl
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(0, 10, 0, 4) };
         _btnB1Confirm = CreateClassicButton("Xác nhận tiếp nhận & Xếp giường", true, 235, 34);
         _btnB1Confirm.Enabled = false;
-        _btnB1Confirm.Click += async (_, _) => await ConfirmTransferFromOutpatientAsync();
+        _btnB1Confirm.Click += async (_, _) => await RunPageAsync(ConfirmTransferFromOutpatientAsync, _lblStatus);
 
         _btnB1CancelOrder = new Button
         {
@@ -302,7 +316,7 @@ public sealed class InpatientAdmissionPage : UserControl
             Enabled = false
         };
         _btnB1CancelOrder.FlatAppearance.BorderColor = ThemeColors.Danger;
-        _btnB1CancelOrder.Click += async (_, _) => await CancelSelectedOrderAsync();
+        _btnB1CancelOrder.Click += async (_, _) => await RunPageAsync(CancelSelectedOrderAsync, _lblStatus);
 
         actions.Controls.AddRange([_btnB1Confirm, _btnB1CancelOrder]);
         form.Controls.Add(actions, 1, 7);
@@ -348,12 +362,12 @@ public sealed class InpatientAdmissionPage : UserControl
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                await LoadUnadmittedPatientsAsync();
+                await RunPageAsync(LoadUnadmittedPatientsAsync, _lblStatus);
             }
         };
         var btnFindB2 = CreateClassicButton("Tìm", true, 66, 24);
         btnFindB2.Dock = DockStyle.Fill;
-        btnFindB2.Click += async (_, _) => await LoadUnadmittedPatientsAsync();
+        btnFindB2.Click += async (_, _) => await RunPageAsync(LoadUnadmittedPatientsAsync, _lblStatus);
 
         searchRow.Controls.Add(_txtB2Search, 0, 0);
         searchRow.Controls.Add(btnFindB2, 1, 0);
@@ -398,9 +412,9 @@ public sealed class InpatientAdmissionPage : UserControl
         _txtB2ReferralNo = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Số giấy chuyển tuyến / Giấy hẹn (nếu có)" };
 
         _cboB2Dept = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-        _cboB2Dept.SelectedIndexChanged += async (_, _) =>
+        _cboB2Dept.SelectionChangeCommitted += async (_, _) =>
         {
-            if (!_suppressEvents) await LoadDepartmentBedsAndDoctorsAsync(_cboB2Dept, _cboB2Bed, _cboB2Doctor);
+            if (!_suppressEvents) await SelectLatestAsync(_cboB2Dept, () => LoadDepartmentBedsAndDoctorsAsync(_cboB2Dept, _cboB2Bed, _cboB2Doctor), _lblStatus, lockPage: true);
         };
         _cboB2Bed = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         _cboB2Doctor = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -428,7 +442,7 @@ public sealed class InpatientAdmissionPage : UserControl
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(0, 10, 0, 4) };
         _btnB2Confirm = CreateClassicButton("Tạo hồ sơ nhập viện & Xếp giường", true, 245, 34);
         _btnB2Confirm.Enabled = false;
-        _btnB2Confirm.Click += async (_, _) => await ConfirmDirectAdmissionAsync();
+        _btnB2Confirm.Click += async (_, _) => await RunPageAsync(ConfirmDirectAdmissionAsync, _lblStatus);
         actions.Controls.Add(_btnB2Confirm);
         form.Controls.Add(actions, 1, 9);
 
@@ -443,13 +457,12 @@ public sealed class InpatientAdmissionPage : UserControl
     {
         if (_inpatientService is null) return;
 
-        await _dbGate.WaitAsync();
         try
         {
             _suppressEvents = true;
             if (_departmentService != null)
             {
-                _departments = (await _departmentService.GetDepartmentsAsync()).ToList();
+                _departments = (await CurrentAsync(Service(_departmentService).GetDepartmentsAsync(cancellationToken: ReadToken))).ToList();
             }
 
             _cboB1FilterDept.Items.Clear();
@@ -467,11 +480,10 @@ public sealed class InpatientAdmissionPage : UserControl
             _cboB1FilterDept.SelectedIndex = 0;
             if (_cboB1Dept.Items.Count > 0) _cboB1Dept.SelectedIndex = 0;
             if (_cboB2Dept.Items.Count > 0) _cboB2Dept.SelectedIndex = 0;
-            _suppressEvents = false;
         }
         finally
         {
-            _dbGate.Release();
+            _suppressEvents = false;
         }
 
         await RefreshAllAsync();
@@ -482,7 +494,8 @@ public sealed class InpatientAdmissionPage : UserControl
         try
         {
             await LoadPendingOrdersAsync();
-            await LoadDepartmentBedsAndDoctorsAsync(_cboB1Dept, _cboB1Bed, _cboB1Doctor);
+            if (_selectedOrder?.TargetDepartmentId is null)
+                await LoadDepartmentBedsAndDoctorsAsync(_cboB1Dept, _cboB1Bed, _cboB1Doctor);
             await LoadDepartmentBedsAndDoctorsAsync(_cboB2Dept, _cboB2Bed, _cboB2Doctor);
             if (_tabPanels[1].Visible)
             {
@@ -490,7 +503,7 @@ public sealed class InpatientAdmissionPage : UserControl
             }
             _lblStatus.Text = $"Chờ ngoại trú: {_pendingOrders.Count} | BN chưa nằm viện: {_unadmittedPatients.Count} — {DateTime.Now:HH:mm:ss}";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi tải dữ liệu: {ex.Message}";
         }
@@ -500,11 +513,11 @@ public sealed class InpatientAdmissionPage : UserControl
     {
         if (_inpatientService is null) return;
 
-        await _dbGate.WaitAsync();
+        _suppressEvents = true;
         try
         {
             var deptId = (_cboB1FilterDept.SelectedItem as ComboItem)?.Id;
-            _pendingOrders = (await _inpatientService.GetPendingOutpatientAdmissionOrdersAsync(deptId, _txtB1Search.Text)).ToList();
+            _pendingOrders = (await CurrentAsync(Service(_inpatientService).GetPendingOutpatientAdmissionOrdersAsync(deptId, _txtB1Search.Text, ct: ReadToken))).ToList();
 
             _gridPendingOrders.DataSource = _pendingOrders.Select(o => new
             {
@@ -539,7 +552,7 @@ public sealed class InpatientAdmissionPage : UserControl
         }
         finally
         {
-            _dbGate.Release();
+            _suppressEvents = false;
         }
 
         await OnPendingOrderSelectedAsync();
@@ -556,6 +569,8 @@ public sealed class InpatientAdmissionPage : UserControl
             return;
         }
 
+        _btnB1Confirm.Enabled = false;
+        _btnB1CancelOrder.Enabled = false;
         _selectedOrder = _pendingOrders.FirstOrDefault(o => o.AppointmentId == apptId);
         if (_selectedOrder is null) return;
 
@@ -587,43 +602,35 @@ public sealed class InpatientAdmissionPage : UserControl
     {
         if (_inpatientService is null) return;
 
-        await _dbGate.WaitAsync();
-        try
-        {
-            _unadmittedPatients = (await _inpatientService.GetUnadmittedPatientsAsync(_txtB2Search.Text)).ToList();
+        _unadmittedPatients = (await CurrentAsync(Service(_inpatientService).GetUnadmittedPatientsAsync(_txtB2Search.Text, ct: ReadToken))).ToList();
 
-            _gridUnadmitted.DataSource = _unadmittedPatients.Select(p => new
-            {
-                p.PatientId,
-                MaBN = p.PatientCode,
-                HoTen = p.PatientName,
-                NgaySinh = p.DateOfBirth.ToString("dd/MM/yyyy"),
-                GioiTinh = p.Gender,
-                SDT = p.PhoneNumber,
-                CCCD = p.NationalId ?? "—",
-                BHYT = string.IsNullOrWhiteSpace(p.InsuranceCardNumber) ? "Viện phí" : $"BHYT ({p.InsuranceCoveragePct:0}%)"
-            }).ToList();
-
-            DataGridViewHelper.ApplyFixedColumns(_gridUnadmitted,
-                ("PatientId", "Id", 0, DataGridViewContentAlignment.MiddleLeft),
-                ("MaBN", "Mã BN", 90, DataGridViewContentAlignment.MiddleCenter),
-                ("HoTen", "Họ tên bệnh nhân", 160, DataGridViewContentAlignment.MiddleLeft),
-                ("NgaySinh", "Ngày sinh", 95, DataGridViewContentAlignment.MiddleCenter),
-                ("GioiTinh", "Giới tính", 75, DataGridViewContentAlignment.MiddleCenter),
-                ("SDT", "SĐT", 100, DataGridViewContentAlignment.MiddleCenter),
-                ("CCCD", "CCCD", 115, DataGridViewContentAlignment.MiddleCenter),
-                ("BHYT", "Đối tượng", 95, DataGridViewContentAlignment.MiddleCenter));
-            if (_gridUnadmitted.Columns["PatientId"] is { } patCol) patCol.Visible = false;
-            if (_gridUnadmitted.Rows.Count > 0 && _gridUnadmitted.Columns["MaBN"] != null)
-            {
-                _gridUnadmitted.ClearSelection();
-                _gridUnadmitted.CurrentCell = _gridUnadmitted.Rows[0].Cells["MaBN"];
-                _gridUnadmitted.Rows[0].Selected = true;
-            }
-        }
-        finally
+        _gridUnadmitted.DataSource = _unadmittedPatients.Select(p => new
         {
-            _dbGate.Release();
+            p.PatientId,
+            MaBN = p.PatientCode,
+            HoTen = p.PatientName,
+            NgaySinh = p.DateOfBirth.ToString("dd/MM/yyyy"),
+            GioiTinh = p.Gender,
+            SDT = p.PhoneNumber,
+            CCCD = p.NationalId ?? "—",
+            BHYT = string.IsNullOrWhiteSpace(p.InsuranceCardNumber) ? "Viện phí" : $"BHYT ({p.InsuranceCoveragePct:0}%)"
+        }).ToList();
+
+        DataGridViewHelper.ApplyFixedColumns(_gridUnadmitted,
+            ("PatientId", "Id", 0, DataGridViewContentAlignment.MiddleLeft),
+            ("MaBN", "Mã BN", 90, DataGridViewContentAlignment.MiddleCenter),
+            ("HoTen", "Họ tên bệnh nhân", 160, DataGridViewContentAlignment.MiddleLeft),
+            ("NgaySinh", "Ngày sinh", 95, DataGridViewContentAlignment.MiddleCenter),
+            ("GioiTinh", "Giới tính", 75, DataGridViewContentAlignment.MiddleCenter),
+            ("SDT", "SĐT", 100, DataGridViewContentAlignment.MiddleCenter),
+            ("CCCD", "CCCD", 115, DataGridViewContentAlignment.MiddleCenter),
+            ("BHYT", "Đối tượng", 95, DataGridViewContentAlignment.MiddleCenter));
+        if (_gridUnadmitted.Columns["PatientId"] is { } patCol) patCol.Visible = false;
+        if (_gridUnadmitted.Rows.Count > 0 && _gridUnadmitted.Columns["MaBN"] != null)
+        {
+            _gridUnadmitted.ClearSelection();
+            _gridUnadmitted.CurrentCell = _gridUnadmitted.Rows[0].Cells["MaBN"];
+            _gridUnadmitted.Rows[0].Selected = true;
         }
 
         OnUnadmittedPatientSelected();
@@ -654,32 +661,24 @@ public sealed class InpatientAdmissionPage : UserControl
     private async Task LoadDepartmentBedsAndDoctorsAsync(ComboBox cboDept, ComboBox cboBed, ComboBox cboDoctor)
     {
         if (_inpatientService is null) return;
+        cboBed.Items.Clear();
+        cboDoctor.Items.Clear();
         var deptId = (cboDept.SelectedItem as ComboItem)?.Id;
         if (!deptId.HasValue) return;
 
-        await _dbGate.WaitAsync();
-        try
+        var beds = await CurrentAsync(Service(_inpatientService).GetBedsAsync(deptId.Value, BedStatus.Available, ct: ReadToken));
+        foreach (var b in beds)
         {
-            var beds = await _inpatientService.GetBedsAsync(deptId.Value, BedStatus.Available);
-            cboBed.Items.Clear();
-            foreach (var b in beds)
-            {
-                cboBed.Items.Add(new ComboItem(b.Id, $"{b.RoomNumber} — {b.BedCode}"));
-            }
-            if (cboBed.Items.Count > 0) cboBed.SelectedIndex = 0;
+            cboBed.Items.Add(new ComboItem(b.Id, $"{b.RoomNumber} — {b.BedCode}"));
+        }
+        if (cboBed.Items.Count > 0) cboBed.SelectedIndex = 0;
 
-            var doctors = await _inpatientService.GetDoctorsForAdmissionAsync(deptId.Value, DateOnly.FromDateTime(DateTime.Today));
-            cboDoctor.Items.Clear();
-            foreach (var doc in doctors)
-            {
-                cboDoctor.Items.Add(new ComboItem(doc.Id, doc.DisplayText));
-            }
-            if (cboDoctor.Items.Count > 0) cboDoctor.SelectedIndex = 0;
-        }
-        finally
+        var doctors = await CurrentAsync(Service(_inpatientService).GetDoctorsForAdmissionAsync(deptId.Value, DateOnly.FromDateTime(DateTime.Today), ct: ReadToken));
+        foreach (var doc in doctors)
         {
-            _dbGate.Release();
+            cboDoctor.Items.Add(new ComboItem(doc.Id, doc.DisplayText));
         }
+        if (cboDoctor.Items.Count > 0) cboDoctor.SelectedIndex = 0;
     }
 
     private async Task ConfirmTransferFromOutpatientAsync()
@@ -704,19 +703,11 @@ public sealed class InpatientAdmissionPage : UserControl
             _txtB1Reason.Text,
             _txtB1Diagnosis.Text);
 
-        await _dbGate.WaitAsync();
-        try
+        var res = await CurrentAsync(Service(_inpatientService).TransferOutpatientToInpatientAsync(_actorAccountId, req));
+        if (!res.IsSuccess)
         {
-            var res = await _inpatientService.TransferOutpatientToInpatientAsync(_actorAccountId, req);
-            if (!res.IsSuccess)
-            {
-                MessageBox.Show(res.Error.Message ?? "Không thể tiếp nhận nhập viện.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-        }
-        finally
-        {
-            _dbGate.Release();
+            MessageBox.Show(res.Error.Message ?? "Không thể tiếp nhận nhập viện.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
         }
 
         MessageBox.Show(
@@ -738,19 +729,11 @@ public sealed class InpatientAdmissionPage : UserControl
             MessageBoxIcon.Question);
         if (confirm != DialogResult.Yes) return;
 
-        await _dbGate.WaitAsync();
-        try
+        var res = await CurrentAsync(Service(_inpatientService).CancelOutpatientAdmissionOrderAsync(_actorAccountId, _selectedOrder.AppointmentId, "Điều dưỡng hủy chờ nhập viện"));
+        if (!res.IsSuccess)
         {
-            var res = await _inpatientService.CancelOutpatientAdmissionOrderAsync(_actorAccountId, _selectedOrder.AppointmentId, "Điều dưỡng hủy chờ nhập viện");
-            if (!res.IsSuccess)
-            {
-                MessageBox.Show(res.Error.Message ?? "Không thể hủy chờ.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-        }
-        finally
-        {
-            _dbGate.Release();
+            MessageBox.Show(res.Error.Message ?? "Không thể hủy chờ.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
         }
 
         await RefreshAllAsync();
@@ -785,19 +768,11 @@ public sealed class InpatientAdmissionPage : UserControl
             _txtB2Diagnosis.Text,
             _dtpB2AdmitTime.Value);
 
-        await _dbGate.WaitAsync();
-        try
+        var res = await CurrentAsync(Service(_inpatientService).AdmitPatientAsync(_actorAccountId, req));
+        if (!res.IsSuccess)
         {
-            var res = await _inpatientService.AdmitPatientAsync(_actorAccountId, req);
-            if (!res.IsSuccess)
-            {
-                MessageBox.Show(res.Error.Message ?? "Không thể tạo hồ sơ nhập viện.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-        }
-        finally
-        {
-            _dbGate.Release();
+            MessageBox.Show(res.Error.Message ?? "Không thể tạo hồ sơ nhập viện.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
         }
 
         _txtB2ReferralNo.Clear();
@@ -821,11 +796,6 @@ public sealed class InpatientAdmissionPage : UserControl
             _tabButtons[i].BackColor = active ? ThemeColors.PrimaryBlue : Color.White;
             _tabButtons[i].ForeColor = active ? Color.White : ThemeColors.DarkBlue;
             _tabButtons[i].FlatAppearance.BorderColor = active ? ThemeColors.PrimaryBlue : ThemeColors.GridBorder;
-        }
-
-        if (idx == 1 && _unadmittedPatients.Count == 0 && IsHandleCreated)
-        {
-            _ = LoadUnadmittedPatientsAsync();
         }
     }
 

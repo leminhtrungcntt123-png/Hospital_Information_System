@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
@@ -10,11 +11,10 @@ namespace HIS.WinForms.Pages.NurseClassic;
 /// <summary>
 /// Trang Tiếp đón & Gọi số cho vai trò Điều dưỡng / Lễ tân (Classic UI).
 /// </summary>
-public sealed class NurseReceptionPage : UserControl
+public sealed class NurseReceptionPage : OperationPage
 {
     private readonly IReceptionService? _receptionService;
     private readonly int _staffAccountId;
-    private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private readonly ClassicPageShell _shell;
     private readonly TextBox _txtSearch;
@@ -51,13 +51,13 @@ public sealed class NurseReceptionPage : UserControl
         _shell.Grid.SizeChanged += (_, _) => DataGridViewHelper.ApplySmartColumnSizing(_shell.Grid);
 
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 110, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
-        btnRefresh.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _shell.ConnectionStatusLabel);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadDataAsync, _shell.ConnectionStatusLabel);
 
         _btnWalkIn = ClassicPageShell.CreateClassicButton("Đăng ký Walk-in", 150, ClassicButtonVariant.Success, AppIcons.Act_Add);
-        _btnWalkIn.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, OpenWalkInAsync, _shell.ConnectionStatusLabel);
+        _btnWalkIn.Click += async (_, _) => await RunPageAsync(OpenWalkInAsync, _shell.ConnectionStatusLabel);
 
         _btnCheckIn = ClassicPageShell.CreateClassicButton("Check-in & Cấp STT", 165, ClassicButtonVariant.Primary, AppIcons.Act_Approve);
-        _btnCheckIn.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, CheckInSelectedAsync, _shell.ConnectionStatusLabel);
+        _btnCheckIn.Click += async (_, _) => await RunPageAsync(CheckInSelectedAsync, _shell.ConnectionStatusLabel);
 
         _shell.ToolbarPanel.Controls.Add(btnRefresh);
         _shell.ToolbarPanel.Controls.Add(_btnWalkIn);
@@ -70,7 +70,7 @@ public sealed class NurseReceptionPage : UserControl
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _shell.ConnectionStatusLabel);
+                await RunPageAsync(LoadDataAsync, _shell.ConnectionStatusLabel);
             }
         };
 
@@ -99,7 +99,7 @@ public sealed class NurseReceptionPage : UserControl
 
         var btnSearch = NursePageHelper.CreateIconFilterButton(AppIcons.Act_Search, "Tìm kiếm");
         btnSearch.Anchor = AnchorStyles.Left;
-        btnSearch.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _shell.ConnectionStatusLabel);
+        btnSearch.Click += async (_, _) => await RunPageAsync(LoadDataAsync, _shell.ConnectionStatusLabel);
 
         _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Từ khóa:"));
         _shell.FilterPanel.Controls.Add(_txtSearch);
@@ -111,7 +111,7 @@ public sealed class NurseReceptionPage : UserControl
         _shell.Grid.SelectionChanged += (_, _) => UpdateActionState();
 
         Controls.Add(_shell);
-        Load += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _shell.ConnectionStatusLabel);
+        Load += async (_, _) => await RunPageAsync(LoadDataAsync, _shell.ConnectionStatusLabel);
     }
 
     private async Task LoadDataAsync()
@@ -124,7 +124,7 @@ public sealed class NurseReceptionPage : UserControl
 
         _shell.ConnectionStatusLabel.Text = "Đang tải danh sách tiếp đón...";
         string keyword = _txtSearch.Text.Trim();
-        var result = await _receptionService.GetDeskAsync(_staffAccountId, keyword);
+        var result = await CurrentAsync(Service(_receptionService).GetDeskAsync(_staffAccountId, keyword, ct: ReadToken));
         if (IsDisposed || Disposing) return;
 
         if (!result.IsSuccess || result.Value is null)
@@ -141,7 +141,7 @@ public sealed class NurseReceptionPage : UserControl
         // Fallback lọc theo tên BN / khớp gần đúng trong ngày khi BLL không khớp chính xác mã hẹn/SĐT/CCCD
         if (keyword.Length > 0 && _desk.Visits.Count == 0)
         {
-            var allRes = await _receptionService.GetDeskAsync(_staffAccountId, null);
+            var allRes = await CurrentAsync(Service(_receptionService).GetDeskAsync(_staffAccountId, null, ct: ReadToken));
             if (IsDisposed || Disposing) return;
             if (allRes.IsSuccess && allRes.Value is not null)
             {
@@ -243,7 +243,7 @@ public sealed class NurseReceptionPage : UserControl
             return;
         }
 
-        var res = await _receptionService.CheckInAsync(_staffAccountId, appointmentId, _chkIdentityVerified.Checked);
+        var res = await CurrentAsync(Service(_receptionService).CheckInAsync(_staffAccountId, appointmentId, _chkIdentityVerified.Checked));
         if (IsDisposed || Disposing) return;
 
         if (!res.IsSuccess)
@@ -281,7 +281,7 @@ public sealed class NurseReceptionPage : UserControl
             return;
         }
 
-        var res = await _receptionService.RegisterWalkInAsync(_staffAccountId, dialog.ResultRequest);
+        var res = await CurrentAsync(Service(_receptionService).RegisterWalkInAsync(_staffAccountId, dialog.ResultRequest));
         if (IsDisposed || Disposing) return;
 
         if (!res.IsSuccess)

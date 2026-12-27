@@ -1,9 +1,10 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.Services;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
-public sealed class DepartmentStatsPage : UserControl
+public sealed class DepartmentStatsPage : OperationPage
 {
     private readonly IAdminReportService? _reportService;
     private readonly int _actorId;
@@ -22,7 +23,7 @@ public sealed class DepartmentStatsPage : UserControl
         _actorId = actorId;
 
         BuildLayout();
-        Load += async (_, _) => await LoadStatsAsync();
+        Load += async (_, _) => await RunPageAsync(LoadStatsAsync, _shell.ConnectionStatusLabel);
     }
 
     private void BuildLayout()
@@ -45,7 +46,7 @@ public sealed class DepartmentStatsPage : UserControl
         };
         _txtSearch.TextChanged += (_, _) => BindStats();
         var btnLoad = ClassicPageShell.CreateClassicButton("Thống kê", 115, ClassicButtonVariant.Primary, AppIcons.Act_Filter);
-        btnLoad.Click += async (_, _) => await LoadStatsAsync();
+        btnLoad.Click += async (_, _) => await RunPageAsync(LoadStatsAsync, _shell.ConnectionStatusLabel);
 
         _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Từ ngày:"));
         _shell.FilterPanel.Controls.Add(_dtpFrom);
@@ -107,13 +108,13 @@ public sealed class DepartmentStatsPage : UserControl
         _isLoading = true;
         try
         {
-            _stats = await _reportService.GetDepartmentStatsAsync(_actorId, from, to);
+            _stats = await CurrentAsync(Service(_reportService).GetDepartmentStatsAsync(_actorId, from, to, ct: ReadToken));
             if (IsDisposed || Disposing) return;
 
             BindStats();
             _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (GetDepartmentStatsAsync)";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi: {ex.Message}";

@@ -756,6 +756,27 @@ public partial class DepartmentHeadService : IDepartmentHeadService
             if (schedule.Status == DoctorScheduleStatus.Cancelled)
                 return Result.Failure("ALREADY_CANCELLED", "Ca khám này đã được hủy trước đó.");
 
+            if (schedule.Status == DoctorScheduleStatus.Expired)
+                return Result.Failure("ALREADY_EXPIRED", "Ca trực đã hết hạn (Expired), không thể xóa để bảo toàn lịch sử.");
+
+            if (schedule.Status == DoctorScheduleStatus.Bidding && schedule.WorkDate.ToDateTime(schedule.StartTime) <= LocalNow)
+            {
+                schedule.Status = DoctorScheduleStatus.Expired;
+                _context.AccessLogs.Add(new AccessLog
+                {
+                    AccountId = cancelledByAccountId is > 0 ? cancelledByAccountId : null,
+                    Action = "AUTO_EXPIRE",
+                    EntityName = nameof(DoctorSchedule),
+                    EntityId = schedule.Id,
+                    IsSuccess = true,
+                    Severity = "INFO",
+                    OccurredAt = LocalNow,
+                    Details = $"Bidding -> Expired | Nguồn: DeleteDoctorSchedule | Ca trực đã qua giờ bắt đầu ({schedule.WorkDate:dd/MM/yyyy} {schedule.StartTime:HH:mm})"
+                });
+                await _context.SaveChangesAsync(ct);
+                return Result.Failure("ALREADY_EXPIRED", "Ca trực đã quá giờ bắt đầu nên được chuyển sang trạng thái Hết hạn (Expired) và không thể xóa.");
+            }
+
             var slotIds = await _context.AppointmentSlots
                 .Where(s => s.ScheduleId == scheduleId)
                 .Select(s => s.Id)

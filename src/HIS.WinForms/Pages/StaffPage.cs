@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
 using HIS.WinForms.Pages.AdminClassic;
@@ -6,7 +7,7 @@ using System.Windows.Forms;
 
 namespace HIS.WinForms.Pages;
 
-public partial class StaffPage : UserControl
+public partial class StaffPage : OperationPage
 {
     private readonly IStaffService _staffService = null!;
 
@@ -120,17 +121,17 @@ public partial class StaffPage : UserControl
     {
         if (!DesignMode && _staffService != null)
         {
-            await LoadStaffAsync();
+            await RunPageAsync(LoadStaffAsync, _statusLabel);
         }
     }
 
-    private async void AddButton_Click(object? sender, EventArgs e) => await OnAddStaffAsync();
-    private async void EditButton_Click(object? sender, EventArgs e) => await OnEditStaffAsync();
-    private async void DeleteButton_Click(object? sender, EventArgs e) => await OnDeleteStaffAsync();
+    private async void AddButton_Click(object? sender, EventArgs e) => await RunPageAsync(OnAddStaffAsync, _statusLabel);
+    private async void EditButton_Click(object? sender, EventArgs e) => await RunPageAsync(OnEditStaffAsync, _statusLabel);
+    private async void DeleteButton_Click(object? sender, EventArgs e) => await RunPageAsync(OnDeleteStaffAsync, _statusLabel);
     private async void RefreshButton_Click(object? sender, EventArgs e)
     {
         ClearEditor();
-        await LoadStaffAsync();
+        await RunPageAsync(LoadStaffAsync, _statusLabel);
     }
 
     private void PopulateEditorFromSelection()
@@ -180,13 +181,13 @@ public partial class StaffPage : UserControl
 
         try
         {
-            await _staffService.CreateStaffAsync(username, password, fullName, roleId, _chkEditActive.Checked);
+            await CurrentAsync(Service(_staffService).CreateStaffAsync(username, password, fullName, roleId, _chkEditActive.Checked));
             _statusLabel.Text = $"Đã thêm tài khoản '{username}' thành công.";
             _statusLabel.ForeColor = Theme.Green;
             ClearEditor();
             await LoadStaffAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             MessageBox.Show(ex.Message, "Lỗi thêm nhân sự", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -209,13 +210,13 @@ public partial class StaffPage : UserControl
 
         try
         {
-            await _staffService.UpdateStaffAsync(selected.Id, _txtEditPassword.Text, fullName, roleId, _chkEditActive.Checked);
+            await CurrentAsync(Service(_staffService).UpdateStaffAsync(selected.Id, _txtEditPassword.Text, fullName, roleId, _chkEditActive.Checked));
             _statusLabel.Text = $"Đã cập nhật tài khoản '{selected.Username}' thành công.";
             _statusLabel.ForeColor = Theme.Green;
             _txtEditPassword.Clear();
             await LoadStaffAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             MessageBox.Show(ex.Message, "Lỗi cập nhật", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
@@ -240,12 +241,12 @@ public partial class StaffPage : UserControl
         {
             try
             {
-                await _staffService.DeleteStaffAsync(selected.Id);
+                await CurrentAsync(Service(_staffService).DeleteStaffAsync(selected.Id));
                 _statusLabel.Text = $"Đã xóa tài khoản '{selected.Username}' thành công.";
                 _statusLabel.ForeColor = Theme.Green;
                 await LoadStaffAsync();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ReadToken.IsCancellationRequested)
             {
                 MessageBox.Show(ex.Message, "Không thể xóa nhân sự", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -263,8 +264,8 @@ public partial class StaffPage : UserControl
 
         try
         {
-            _allStaff = await _staffService.GetStaffAsync();
-            var roles = await _staffService.GetRolesAsync();
+            _allStaff = await CurrentAsync(Service(_staffService).GetStaffAsync(cancellationToken: ReadToken));
+            var roles = await CurrentAsync(Service(_staffService).GetRolesAsync(cancellationToken: ReadToken));
             if (IsDisposed || Disposing) return;
             _cmbEditRole.DisplayMember = nameof(RoleOptionDto.Name);
             _cmbEditRole.ValueMember = nameof(RoleOptionDto.Id);
@@ -282,7 +283,7 @@ public partial class StaffPage : UserControl
             _shell.BindWithoutSelection(ApplyFilter, ClearEditor);
             _statusLabel.Text = $"Đã tải {_allStaff.Count} tài khoản lúc {DateTime.Now:HH:mm:ss}.";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _suppressFilter = false;

@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
@@ -12,12 +13,11 @@ namespace HIS.WinForms.Pages;
 /// Hiển thị 4 thẻ KPI công suất giường, bộ lọc khoa/trạng thái và bảng giường bệnh.
 /// KHÔNG hiển thị đơn giá tiền giường và KHÔNG có nút Thêm/Xóa giường (thuộc quyền Admin).
 /// </summary>
-public sealed class InpatientBedMapPage : UserControl
+public sealed class InpatientBedMapPage : OperationPage
 {
     private readonly IInpatientService? _inpatientService;
     private readonly IDepartmentService? _departmentService;
     private readonly Action<int>? _onOpenAdmission;
-    private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private Label _lblTotalBeds = null!;
     private Label _lblOccupiedBeds = null!;
@@ -46,7 +46,7 @@ public sealed class InpatientBedMapPage : UserControl
         Font = ClassicThemeHelper.BodyFont;
 
         BuildLayout();
-        Load += async (_, _) => await InitializeAsync();
+        Load += async (_, _) => await RunPageAsync(InitializeAsync, _lblStatus);
     }
 
     private void BuildLayout()
@@ -118,7 +118,7 @@ public sealed class InpatientBedMapPage : UserControl
         _cboDept = new ComboBox { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 3, 8, 0) };
         _cboDept.SelectedIndexChanged += async (_, _) =>
         {
-            if (!_suppressReload) await LoadBedsAsync();
+            if (!_suppressReload) await SelectLatestAsync(_cboDept, LoadBedsAsync, _lblStatus, lockPage: true);
         };
 
         _cboStatus = new ComboBox { Width = 195, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 3, 10, 0) };
@@ -126,7 +126,7 @@ public sealed class InpatientBedMapPage : UserControl
         _cboStatus.SelectedIndex = 0;
         _cboStatus.SelectedIndexChanged += async (_, _) =>
         {
-            if (!_suppressReload) await LoadBedsAsync();
+            if (!_suppressReload) await SelectLatestAsync(_cboDept, LoadBedsAsync, _lblStatus, lockPage: true);
         };
 
         var btnRefresh = new Button
@@ -142,7 +142,7 @@ public sealed class InpatientBedMapPage : UserControl
             Cursor = Cursors.Hand
         };
         btnRefresh.FlatAppearance.BorderColor = ThemeColors.GridBorder;
-        btnRefresh.Click += async (_, _) => await LoadBedsAsync();
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadBedsAsync, _lblStatus);
 
         _btnOpenRecord = new Button
         {
@@ -191,7 +191,6 @@ public sealed class InpatientBedMapPage : UserControl
     {
         if (_inpatientService is null) return;
 
-        await _dbGate.WaitAsync();
         try
         {
             _suppressReload = true;
@@ -199,15 +198,14 @@ public sealed class InpatientBedMapPage : UserControl
             _cboDept.Items.Add(new DeptItem(null, "Tất cả khoa"));
             if (_departmentService != null)
             {
-                var depts = await _departmentService.GetDepartmentsAsync();
+                var depts = await CurrentAsync(Service(_departmentService).GetDepartmentsAsync(cancellationToken: ReadToken));
                 foreach (var d in depts) _cboDept.Items.Add(new DeptItem(d.Id, d.Name));
             }
             _cboDept.SelectedIndex = 0;
-            _suppressReload = false;
         }
         finally
         {
-            _dbGate.Release();
+            _suppressReload = false;
         }
 
         await LoadBedsAsync();
@@ -217,61 +215,53 @@ public sealed class InpatientBedMapPage : UserControl
     {
         if (_inpatientService is null) return;
 
-        await _dbGate.WaitAsync();
-        try
+        var deptId = (_cboDept.SelectedItem as DeptItem)?.Id;
+        BedStatus? status = _cboStatus.SelectedIndex switch
         {
-            var deptId = (_cboDept.SelectedItem as DeptItem)?.Id;
-            BedStatus? status = _cboStatus.SelectedIndex switch
-            {
-                1 => BedStatus.Available,
-                2 => BedStatus.Occupied,
-                3 => BedStatus.Maintenance,
-                _ => null
-            };
+            1 => BedStatus.Available,
+            2 => BedStatus.Occupied,
+            3 => BedStatus.Maintenance,
+            _ => null
+        };
 
-            var summary = await _inpatientService.GetBedOccupancySummaryAsync(deptId);
-            _lblTotalBeds.Text = summary.TotalActiveBeds.ToString();
-            _lblOccupiedBeds.Text = summary.OccupiedBeds.ToString();
-            _lblAvailableBeds.Text = summary.AvailableBeds.ToString();
-            _lblOccupancyRate.Text = $"{summary.OccupancyRatePercent:0.0}%";
+        var summary = await CurrentAsync(Service(_inpatientService).GetBedOccupancySummaryAsync(deptId, ct: ReadToken));
+        _lblTotalBeds.Text = summary.TotalActiveBeds.ToString();
+        _lblOccupiedBeds.Text = summary.OccupiedBeds.ToString();
+        _lblAvailableBeds.Text = summary.AvailableBeds.ToString();
+        _lblOccupancyRate.Text = $"{summary.OccupancyRatePercent:0.0}%";
 
-            var beds = await _inpatientService.GetBedsAsync(deptId, status);
-            _beds = beds.ToList();
+        var beds = await CurrentAsync(Service(_inpatientService).GetBedsAsync(deptId, status, ct: ReadToken));
+        _beds = beds.ToList();
 
-            _gridBeds.DataSource = _beds.Select(b => new
-            {
-                b.Id,
-                b.CurrentAdmissionId,
-                Khoa = b.DepartmentName,
-                Phong = b.RoomNumber,
-                MaGiuong = b.BedCode,
-                TrangThai = b.Status switch
-                {
-                    BedStatus.Available => "Trống",
-                    BedStatus.Occupied => "Đang có bệnh nhân",
-                    _ => "Bảo trì"
-                },
-                BenhNhanDangNam = string.IsNullOrWhiteSpace(b.CurrentPatientName) ? "—" : b.CurrentPatientName
-            }).ToList();
-
-            DataGridViewHelper.ApplyFixedColumns(_gridBeds,
-                ("Id", "Id", 0, DataGridViewContentAlignment.MiddleLeft),
-                ("CurrentAdmissionId", "AdmId", 0, DataGridViewContentAlignment.MiddleLeft),
-                ("Khoa", "Khoa điều trị", 180, DataGridViewContentAlignment.MiddleLeft),
-                ("Phong", "Phòng", 100, DataGridViewContentAlignment.MiddleCenter),
-                ("MaGiuong", "Mã giường", 110, DataGridViewContentAlignment.MiddleCenter),
-                ("TrangThai", "Trạng thái giường", 150, DataGridViewContentAlignment.MiddleCenter),
-                ("BenhNhanDangNam", "Bệnh nhân đang nằm", 240, DataGridViewContentAlignment.MiddleLeft));
-
-            if (_gridBeds.Columns["Id"] is { } idCol) idCol.Visible = false;
-            if (_gridBeds.Columns["CurrentAdmissionId"] is { } admCol) admCol.Visible = false;
-
-            UpdateOpenButtonState();
-        }
-        finally
+        _gridBeds.DataSource = _beds.Select(b => new
         {
-            _dbGate.Release();
-        }
+            b.Id,
+            b.CurrentAdmissionId,
+            Khoa = b.DepartmentName,
+            Phong = b.RoomNumber,
+            MaGiuong = b.BedCode,
+            TrangThai = b.Status switch
+            {
+                BedStatus.Available => "Trống",
+                BedStatus.Occupied => "Đang có bệnh nhân",
+                _ => "Bảo trì"
+            },
+            BenhNhanDangNam = string.IsNullOrWhiteSpace(b.CurrentPatientName) ? "—" : b.CurrentPatientName
+        }).ToList();
+
+        DataGridViewHelper.ApplyFixedColumns(_gridBeds,
+            ("Id", "Id", 0, DataGridViewContentAlignment.MiddleLeft),
+            ("CurrentAdmissionId", "AdmId", 0, DataGridViewContentAlignment.MiddleLeft),
+            ("Khoa", "Khoa điều trị", 180, DataGridViewContentAlignment.MiddleLeft),
+            ("Phong", "Phòng", 100, DataGridViewContentAlignment.MiddleCenter),
+            ("MaGiuong", "Mã giường", 110, DataGridViewContentAlignment.MiddleCenter),
+            ("TrangThai", "Trạng thái giường", 150, DataGridViewContentAlignment.MiddleCenter),
+            ("BenhNhanDangNam", "Bệnh nhân đang nằm", 240, DataGridViewContentAlignment.MiddleLeft));
+
+        if (_gridBeds.Columns["Id"] is { } idCol) idCol.Visible = false;
+        if (_gridBeds.Columns["CurrentAdmissionId"] is { } admCol) admCol.Visible = false;
+
+        UpdateOpenButtonState();
     }
 
     private void UpdateOpenButtonState()

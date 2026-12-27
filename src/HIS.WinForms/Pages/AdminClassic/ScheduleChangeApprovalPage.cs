@@ -1,10 +1,11 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
-public sealed class ScheduleChangeApprovalPage : UserControl
+public sealed class ScheduleChangeApprovalPage : OperationPage
 {
     private readonly IScheduleChangeService? _scheduleChangeService;
     private readonly int _actorId;
@@ -27,7 +28,7 @@ public sealed class ScheduleChangeApprovalPage : UserControl
         _actorId = actorId;
 
         BuildLayout();
-        Load += async (_, _) => await LoadRequestsAsync();
+        Load += async (_, _) => await RunPageAsync(LoadRequestsAsync, _shell.ConnectionStatusLabel);
     }
 
     private void BuildLayout()
@@ -42,9 +43,9 @@ public sealed class ScheduleChangeApprovalPage : UserControl
         var btnReject = ClassicPageShell.CreateClassicButton("Từ chối", 105, ClassicButtonVariant.Danger, AppIcons.Act_Reject);
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 110, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
 
-        btnApprove.Click += async (_, _) => await ReviewSelectedAsync(true);
-        btnReject.Click += async (_, _) => await ReviewSelectedAsync(false);
-        btnRefresh.Click += async (_, _) => await LoadRequestsAsync();
+        btnApprove.Click += async (_, _) => await RunPageAsync(() => ReviewSelectedAsync(true), _shell.ConnectionStatusLabel);
+        btnReject.Click += async (_, _) => await RunPageAsync(() => ReviewSelectedAsync(false), _shell.ConnectionStatusLabel);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadRequestsAsync, _shell.ConnectionStatusLabel);
 
         _shell.ToolbarPanel.Controls.AddRange(new Control[] { btnApprove, btnReject, btnRefresh });
 
@@ -99,12 +100,12 @@ public sealed class ScheduleChangeApprovalPage : UserControl
         _isLoading = true;
         try
         {
-            _requests = await _scheduleChangeService.GetRequestsAsync(_actorId);
+            _requests = await CurrentAsync(Service(_scheduleChangeService).GetRequestsAsync(_actorId, ct: ReadToken));
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (IScheduleChangeService)";
             _shell.BindWithoutSelection(BindFiltered, ClearDetail);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi: {ex.Message}";
@@ -190,7 +191,8 @@ public sealed class ScheduleChangeApprovalPage : UserControl
         }
 
         var selectedRow = _shell.Grid.SelectedRows.Count > 0 ? _shell.Grid.SelectedRows[0] : _shell.Grid.CurrentRow;
-        if (selectedRow?.Cells["Id"]?.Value is not int id)
+        if (selectedRow?.Cells["Id"]?.Value is not int id ||
+            _requests.FirstOrDefault(r => r.Id == id) is not { } selected)
         {
             MessageBox.Show(this, "Vui lòng chọn một yêu cầu để xử lý.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
@@ -198,7 +200,8 @@ public sealed class ScheduleChangeApprovalPage : UserControl
 
         try
         {
-            var result = await _scheduleChangeService.ReviewAsync(_actorId, new ScheduleDecisionRequest(id, approve, null));
+            var request = new ScheduleDecisionRequest(id, approve, null, selected.DepartmentId);
+            var result = await CurrentAsync(Service(_scheduleChangeService).ReviewAsync(_actorId, request));
             MessageBox.Show(
                 this,
                 $"Đã xử lý. Chuyển lịch: {result.Transferred}, Cần đặt lại: {result.NeedsRebooking}, Hết hạn giữ: {result.ExpiredHolds}.",
@@ -207,7 +210,7 @@ public sealed class ScheduleChangeApprovalPage : UserControl
                 MessageBoxIcon.Information);
             await LoadRequestsAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             MessageBox.Show(this, ex.Message, "Lỗi duyệt yêu cầu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }

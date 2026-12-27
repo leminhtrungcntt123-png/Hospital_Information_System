@@ -48,7 +48,8 @@ public enum DoctorScheduleStatus
     Approved,
     Rejected,
     Reallocated,
-    Cancelled
+    Cancelled,
+    Expired
 }
 
 public enum AuditSeverity

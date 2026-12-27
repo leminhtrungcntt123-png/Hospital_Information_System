@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
@@ -12,7 +13,7 @@ namespace HIS.WinForms.Pages.DoctorClassic;
 /// <summary>
 /// Trang hàng đợi khám ngoại trú, bắt đầu khám và lập bệnh án cho bác sĩ.
 /// </summary>
-public sealed class DoctorConsultationPage : UserControl
+public sealed class DoctorConsultationPage : OperationPage
 {
     private readonly IDoctorService? _doctorService;
     private readonly IDepartmentHeadService? _deptService;
@@ -21,7 +22,6 @@ public sealed class DoctorConsultationPage : UserControl
     private readonly IQueueService? _queueService;
     private readonly IInpatientService? _inpatientService;
     private readonly int _actorId;
-    private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private DoctorPageHelper.DoctorContext? _ctx;
     private IReadOnlyList<QueuePatientDto> _queue = Array.Empty<QueuePatientDto>();
@@ -60,7 +60,7 @@ public sealed class DoctorConsultationPage : UserControl
         _queueService = queueService;
         _inpatientService = inpatientService;
         BuildLayout();
-        Load += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
+        Load += async (_, _) => await RunPageAsync(LoadDataAsync, _lblStatus);
     }
 
     private void BuildLayout()
@@ -109,22 +109,22 @@ public sealed class DoctorConsultationPage : UserControl
         };
 
         _btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 110, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
-        _btnRefresh.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
+        _btnRefresh.Click += async (_, _) => await RunPageAsync(LoadDataAsync, _lblStatus);
 
         _btnCallNext = ClassicPageShell.CreateClassicButton("Gọi số tiếp theo", 155, ClassicButtonVariant.Primary, AppIcons.Side_Appointments);
-        _btnCallNext.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, CallNextPatientAsync, _lblStatus);
+        _btnCallNext.Click += async (_, _) => await RunPageAsync(CallNextPatientAsync, _lblStatus);
 
         _btnStart = ClassicPageShell.CreateClassicButton("Bắt đầu khám", 140, ClassicButtonVariant.Success, AppIcons.Act_Approve);
-        _btnStart.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, StartSelectedConsultationAsync, _lblStatus);
+        _btnStart.Click += async (_, _) => await RunPageAsync(StartSelectedConsultationAsync, _lblStatus);
 
         _btnRecord = ClassicPageShell.CreateClassicButton("Lập bệnh án & Kê đơn", 185, ClassicButtonVariant.Primary, AppIcons.Act_Add);
-        _btnRecord.Click += async (_, _) => await OpenCreateRecordDialogAsync();
+        _btnRecord.Click += async (_, _) => await RunPageAsync(OpenCreateRecordDialogAsync, _lblStatus);
 
         var btnAdmitOrder = ClassicPageShell.CreateClassicButton("Chỉ định nhập viện →", 175, ClassicButtonVariant.Warning, AppIcons.Act_Approve);
-        btnAdmitOrder.Click += async (_, _) => await OpenAdmissionOrderDialogAsync();
+        btnAdmitOrder.Click += async (_, _) => await RunPageAsync(OpenAdmissionOrderDialogAsync, _lblStatus);
 
         _btnEmergencyAdmit = ClassicPageShell.CreateClassicButton("Tiếp nhận Cấp cứu", 165, ClassicButtonVariant.Danger, AppIcons.Act_Approve);
-        _btnEmergencyAdmit.Click += async (_, _) => await OpenEmergencyAdmitDialogAsync();
+        _btnEmergencyAdmit.Click += async (_, _) => await RunPageAsync(OpenEmergencyAdmitDialogAsync, _lblStatus);
 
         _lblDoctorHeader = new Label
         {
@@ -252,13 +252,13 @@ public sealed class DoctorConsultationPage : UserControl
 
         _dtpDate = new DateTimePicker { Width = 125, Format = DateTimePickerFormat.Short, Value = DateTime.Today, Font = UiHelper.BodyFont, Margin = new Padding(0, 2, 8, 2) };
         UiHelper.StyleInputControl(_dtpDate);
-        _dtpDate.ValueChanged += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadQueueOnlyAsync, _lblStatus);
+        _dtpDate.ValueChanged += async (_, _) => await RunPageAsync(LoadQueueOnlyAsync, _lblStatus);
 
         _cboShift = new ComboBox { Width = 115, DropDownStyle = ComboBoxStyle.DropDownList, Font = UiHelper.BodyFont, Margin = new Padding(0, 2, 8, 2) };
         UiHelper.StyleInputControl(_cboShift);
         _cboShift.Items.AddRange(new object[] { "Ca sáng", "Ca chiều" });
         _cboShift.SelectedIndex = DateTime.Now.Hour < 12 ? 0 : 1;
-        _cboShift.SelectedIndexChanged += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadQueueOnlyAsync, _lblStatus);
+        _cboShift.SelectedIndexChanged += async (_, _) => await RunPageAsync(LoadQueueOnlyAsync, _lblStatus);
 
         _txtSearch = new TextBox { Width = 200, Margin = new Padding(0, 2, 8, 2), Font = UiHelper.BodyFont, PlaceholderText = "Tìm mã hẹn, tên BN, số TT..." };
         _txtSearch.TextChanged += (_, _) => BindQueue();
@@ -297,7 +297,7 @@ public sealed class DoctorConsultationPage : UserControl
         _dgvQueue.SelectionChanged += (_, _) => UpdateActionButtonsState();
         _dgvQueue.CellDoubleClick += async (_, e) =>
         {
-            if (e.RowIndex >= 0) await OpenCreateRecordDialogAsync();
+            if (e.RowIndex >= 0) await RunPageAsync(OpenCreateRecordDialogAsync, _lblStatus);
         };
 
         var gridBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 8, 10, 10), BackColor = ThemeColors.PanelBackground };
@@ -435,7 +435,8 @@ public sealed class DoctorConsultationPage : UserControl
         }
 
         _lblStatus.Text = "Đang tải thông tin bác sĩ và hàng đợi...";
-        _ctx = await DoctorPageHelper.ResolveDoctorContextAsync(_doctorService, _deptService, _actorId, _departmentCatalog);
+        _ctx = await CurrentAsync(DoctorPageHelper.ResolveDoctorContextAsync(
+            Service(_doctorService), Service(_deptService), _actorId, Service(_departmentCatalog), ReadToken));
         if (_ctx == null)
         {
             _lblDoctorHeader.Text = "Không tìm thấy hồ sơ bác sĩ tương ứng tài khoản hiện tại.";
@@ -462,7 +463,7 @@ public sealed class DoctorConsultationPage : UserControl
         var date = DateOnly.FromDateTime(_dtpDate.Value);
         var shift = SelectedShift;
         _lblShiftVal.Text = shift == ExamShift.Morning ? "Sáng" : "Chiều";
-        _queue = await _doctorService.GetQueuePatientsAsync(_ctx.DoctorId, date, shift);
+        _queue = await CurrentAsync(Service(_doctorService).GetQueuePatientsAsync(_ctx.DoctorId, date, shift, cancellationToken: ReadToken));
         BindQueue();
         _lblStatus.Text = $"Đã tải {_queue.Count} lượt chờ khám ngày {date:dd/MM/yyyy} ({_lblShiftVal.Text}).";
     }
@@ -573,7 +574,7 @@ public sealed class DoctorConsultationPage : UserControl
         }
 
         // Truyền roomId = 0 để QueueService gọi theo bác sĩ đăng nhập (không giới hạn 1 phòng cố định).
-        var res = await _queueService.CallNextPatientAsync(0, _actorId);
+        var res = await CurrentAsync(Service(_queueService).CallNextPatientAsync(0, _actorId));
         if (res.IsSuccess)
         {
             await LoadQueueOnlyAsync();
@@ -610,7 +611,7 @@ public sealed class DoctorConsultationPage : UserControl
             return;
         }
 
-        var res = await _doctorService.StartConsultationAsync(_actorId, selected.AppointmentId);
+        var res = await CurrentAsync(Service(_doctorService).StartConsultationAsync(_actorId, selected.AppointmentId));
         if (res.IsSuccess)
         {
             _lblStatus.Text = $"Đã bắt đầu khám cho {selected.PatientName} ({selected.AppointmentCode}).";
@@ -650,11 +651,8 @@ public sealed class DoctorConsultationPage : UserControl
         IReadOnlyList<AdminMedicationRow> medications = Array.Empty<AdminMedicationRow>();
         if (_catalogService != null)
         {
-            await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
-            {
-                services = (await _catalogService.GetServicesAsync()).Where(s => s.IsActive).ToList();
-                medications = (await _catalogService.GetMedicationsAsync()).Where(m => m.IsActive).ToList();
-            }, _lblStatus);
+            services = (await CurrentAsync(Service(_catalogService).GetServicesAsync(ct: ReadToken))).Where(s => s.IsActive).ToList();
+            medications = (await CurrentAsync(Service(_catalogService).GetMedicationsAsync(ct: ReadToken))).Where(m => m.IsActive).ToList();
         }
 
         var wa = Screen.FromControl(this).WorkingArea;
@@ -1237,12 +1235,9 @@ public sealed class DoctorConsultationPage : UserControl
             PrescriptionItems = rxItems
         };
 
-        await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
-        {
-            int recordId = await _doctorService.CreateMedicalRecordAsync(req);
-            _lblStatus.Text = $"Đã lập bệnh án #{recordId} cho {selected.PatientName}.";
-            await LoadQueueOnlyAsync();
-        }, _lblStatus);
+        int recordId = await CurrentAsync(Service(_doctorService).CreateMedicalRecordAsync(req));
+        _lblStatus.Text = $"Đã lập bệnh án #{recordId} cho {selected.PatientName}.";
+        await LoadQueueOnlyAsync();
     }
 
     private async Task OpenAdmissionOrderDialogAsync()
@@ -1260,11 +1255,7 @@ public sealed class DoctorConsultationPage : UserControl
             return;
         }
 
-        IReadOnlyList<DepartmentListItemDto> departments = Array.Empty<DepartmentListItemDto>();
-        await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
-        {
-            departments = await _departmentCatalog.GetDepartmentsAsync();
-        }, _lblStatus);
+        var departments = await CurrentAsync(Service(_departmentCatalog).GetDepartmentsAsync(cancellationToken: ReadToken));
 
         if (departments.Count == 0)
         {
@@ -1360,22 +1351,19 @@ public sealed class DoctorConsultationPage : UserControl
             txtDiagnosis.Text.Trim(),
             txtNote.Text.Trim());
 
-        await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
+        var res = await CurrentAsync(Service(_inpatientService).CreateOutpatientAdmissionOrderAsync(_actorId, orderReq));
+        if (!res.IsSuccess)
         {
-            var res = await _inpatientService.CreateOutpatientAdmissionOrderAsync(_actorId, orderReq);
-            if (!res.IsSuccess)
-            {
-                MessageBox.Show(res.Error.Message ?? "Không thể tạo chỉ định nhập viện.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
+            MessageBox.Show(res.Error.Message ?? "Không thể tạo chỉ định nhập viện.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
-            _lblStatus.Text = $"Đã gửi chỉ định nhập viện vào {chosenDept.Name} cho {selected.PatientName}.";
-            MessageBox.Show(
-                $"Đã lập chỉ định nhập viện vào khoa {chosenDept.Name} cho bệnh nhân {selected.PatientName}.\n\nBệnh nhân đã xuất hiện trong danh sách 'Chờ chuyển từ Ngoại trú' của Điều dưỡng.",
-                "Chỉ định nhập viện thành công",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-        }, _lblStatus);
+        _lblStatus.Text = $"Đã gửi chỉ định nhập viện vào {chosenDept.Name} cho {selected.PatientName}.";
+        MessageBox.Show(
+            $"Đã lập chỉ định nhập viện vào khoa {chosenDept.Name} cho bệnh nhân {selected.PatientName}.\n\nBệnh nhân đã xuất hiện trong danh sách 'Chờ chuyển từ Ngoại trú' của Điều dưỡng.",
+            "Chỉ định nhập viện thành công",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
     }
 
     private sealed record DeptOption(int Id, string Name)
@@ -1389,17 +1377,14 @@ public sealed class DoctorConsultationPage : UserControl
         using var dlg = new EmergencyAdmitDialog();
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.ResultRequest == null) return;
 
-        await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
+        var res = await CurrentAsync(Service(_doctorService).AdmitEmergencyPatientAsync(_actorId, dlg.ResultRequest));
+        if (!res.IsSuccess)
         {
-            var res = await _doctorService.AdmitEmergencyPatientAsync(_actorId, dlg.ResultRequest);
-            if (!res.IsSuccess)
-            {
-                MessageBox.Show(this, res.Error.Message, "Không thể tiếp nhận", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-            _lblStatus.Text = "Đã tiếp nhận bệnh nhân cấp cứu vào phòng khám.";
-            await LoadQueueOnlyAsync();
-            SelectAppointmentRow(res.Value);
-        }, _lblStatus);
+            MessageBox.Show(this, res.Error.Message, "Không thể tiếp nhận", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        _lblStatus.Text = "Đã tiếp nhận bệnh nhân cấp cứu vào phòng khám.";
+        await LoadQueueOnlyAsync();
+        SelectAppointmentRow(res.Value);
     }
 }

@@ -1,10 +1,11 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
-public class ServiceCatalogPage : UserControl
+public class ServiceCatalogPage : OperationPage
 {
     private readonly IHospitalCatalogService? _catalog;
     private readonly ClassicPageShell _shell;
@@ -31,13 +32,17 @@ public class ServiceCatalogPage : UserControl
         var btnEdit = ClassicPageShell.CreateClassicButton("Sửa", 95, ClassicButtonVariant.Primary, AppIcons.Act_Edit);
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 105, ClassicButtonVariant.Default, AppIcons.Act_Refresh);
         var btnExport = ClassicPageShell.CreateClassicButton("Xuất Excel", 130, ClassicButtonVariant.Success, AppIcons.Act_Export);
-        btnAdd.Click += async (_, _) => await UpsertAsync(null);
+        btnAdd.Click += async (_, _) => await RunPageAsync(() => UpsertAsync(null), _shell.ConnectionStatusLabel);
         btnEdit.Click += async (_, _) =>
         {
-            if (_shell.Grid.CurrentRow?.DataBoundItem is AdminServiceRow r) await UpsertAsync(r);
+            if (_shell.Grid.CurrentRow?.DataBoundItem is AdminServiceRow r) await RunPageAsync(() => UpsertAsync(r), _shell.ConnectionStatusLabel);
             else MessageBox.Show("Vui lòng chọn dịch vụ cần sửa.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
-        btnRefresh.Click += async (_, _) => { ClearEditor(); await LoadDataAsync(); };
+        btnRefresh.Click += async (_, _) => await RunPageAsync(() =>
+        {
+            ClearEditor();
+            return LoadDataAsync();
+        }, _shell.ConnectionStatusLabel);
         btnExport.Click += (_, _) => UiHelper.ExportGridToCsv(_shell.Grid, "dich-vu", this);
         _shell.ToolbarPanel.Controls.AddRange(new Control[] { btnAdd, btnEdit, btnRefresh, btnExport });
 
@@ -64,7 +69,7 @@ public class ServiceCatalogPage : UserControl
         _cmbType = new ComboBox { Width = 240, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(4), Font = UiHelper.BodyFont };
         _cmbType.SelectedIndexChanged += async (_, _) =>
         {
-            if (!_suppressFilter) await LoadServicesOnlyAsync();
+            if (!_suppressFilter) await SelectLatestAsync(_cmbType, LoadServicesOnlyAsync, _shell.ConnectionStatusLabel);
         };
         _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Từ khóa:"));
         _shell.FilterPanel.Controls.Add(_txtSearch);
@@ -72,7 +77,7 @@ public class ServiceCatalogPage : UserControl
         _shell.FilterPanel.Controls.Add(_cmbType);
 
         Controls.Add(_shell);
-        Load += async (_, _) => await LoadDataAsync();
+        Load += async (_, _) => await RunPageAsync(LoadDataAsync, _shell.ConnectionStatusLabel);
     }
 
     private async Task LoadDataAsync()
@@ -86,7 +91,7 @@ public class ServiceCatalogPage : UserControl
         _isLoading = true;
         try
         {
-            _types = await _catalog.GetServiceTypesAsync();
+            _types = await CurrentAsync(Service(_catalog).GetServiceTypesAsync(ct: ReadToken));
             if (IsDisposed || Disposing) return;
             var opts = new List<AdminOption> { new(0, "-- Tất cả loại --") };
             opts.AddRange(_types);
@@ -100,7 +105,7 @@ public class ServiceCatalogPage : UserControl
             _suppressFilter = false;
             await LoadServicesOnlyCoreAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _suppressFilter = false;
             if (IsDisposed || Disposing) return;
@@ -132,11 +137,11 @@ public class ServiceCatalogPage : UserControl
         try
         {
             int? typeId = _cmbType.SelectedValue is int id && id > 0 ? id : null;
-            _rows = await _catalog.GetServicesAsync(typeId);
+            _rows = await CurrentAsync(Service(_catalog).GetServicesAsync(typeId, ct: ReadToken));
             if (IsDisposed || Disposing) return;
             _shell.BindWithoutSelection(ApplyFilter, ClearEditor);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi tải dịch vụ: {ex.Message}";
@@ -199,17 +204,17 @@ public class ServiceCatalogPage : UserControl
 
         try
         {
-            await _catalog.UpsertServiceAsync(new UpsertServiceRequest
+            await CurrentAsync(Service(_catalog).UpsertServiceAsync(new UpsertServiceRequest
             {
                 Id = existing?.Id,
                 ServiceTypeId = typeId,
                 Name = name,
                 Price = _numEditPrice.Value,
                 IsActive = _chkEditActive.Checked
-            });
+            }));
             if (existing == null) ClearEditor();
             await LoadServicesOnlyAsync();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested) { MessageBox.Show(this, ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 }

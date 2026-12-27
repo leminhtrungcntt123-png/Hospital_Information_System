@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Globalization;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
@@ -5,13 +6,12 @@ using HIS.Domain;
 
 namespace HIS.WinForms.Pages.NurseClassic;
 
-public sealed class NurseCashierPage : UserControl
+public sealed class NurseCashierPage : OperationPage
 {
     private readonly IBillingService? _billingService;
     private readonly ICashierShiftService? _shiftService;
     private readonly IEmailSender? _emailSender;
     private readonly int _actorId;
-    private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private CashierShiftDto? _currentShift;
 
@@ -74,7 +74,7 @@ public sealed class NurseCashierPage : UserControl
         Dock = DockStyle.Fill;
 
         BuildLayout();
-        Load += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, RefreshAllAsync, _lblStatus);
+        Load += async (_, _) => await RunPageAsync(RefreshAllAsync, _lblStatus);
     }
 
     private void BuildLayout()
@@ -96,10 +96,10 @@ public sealed class NurseCashierPage : UserControl
         // 0. Toolbar
         var (toolbar, toolbarSection) = NursePageHelper.CreateCompactToolbar(root);
         var btnRefresh = CreateClassicBtn("Làm mới", false, 105, AppIcons.Act_Refresh);
-        btnRefresh.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, RefreshAllAsync, _lblStatus);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(RefreshAllAsync, _lblStatus);
 
         _btnShift = CreateClassicBtn("Mở / Đóng ca", false, 130, AppIcons.Side_AuditLog);
-        _btnShift.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, ToggleShiftAsync, _lblStatus);
+        _btnShift.Click += async (_, _) => await RunPageAsync(ToggleShiftAsync, _lblStatus);
 
         _lblShiftInfo = new Label
         {
@@ -131,12 +131,12 @@ public sealed class NurseCashierPage : UserControl
         _btnTabHistory.Click += async (_, _) =>
         {
             SwitchTab(1);
-            await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadHistoryAsync, _lblStatus);
+            await RunPageAsync(LoadHistoryAsync, _lblStatus);
         };
         _btnTabDeposits.Click += async (_, _) =>
         {
             SwitchTab(2);
-            await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadDepositsAsync, _lblStatus);
+            await RunPageAsync(LoadDepositsAsync, _lblStatus);
         };
         tabBar.Controls.AddRange([_btnTabPending, _btnTabHistory, _btnTabDeposits]);
 
@@ -183,11 +183,11 @@ public sealed class NurseCashierPage : UserControl
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadPendingAsync, _lblStatus);
+                await RunPageAsync(LoadPendingAsync, _lblStatus);
             }
         };
         var btnSearch = NursePageHelper.CreateIconFilterButton(AppIcons.Act_Search, "Tìm kiếm");
-        btnSearch.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadPendingAsync, _lblStatus);
+        btnSearch.Click += async (_, _) => await RunPageAsync(LoadPendingAsync, _lblStatus);
 
         var filterBar = NursePageHelper.CreateFilterBar();
         filterBar.Margin = new Padding(0, 0, 0, 6);
@@ -209,7 +209,7 @@ public sealed class NurseCashierPage : UserControl
         _dgvPending.CellDoubleClick += async (_, e) =>
         {
             if (e.RowIndex >= 0)
-                await NursePageHelper.RunExclusiveAsync(this, _dbGate, ShowSelectedPendingDetailAsync, _lblStatus);
+                await RunPageAsync(ShowSelectedPendingDetailAsync, _lblStatus);
         };
 
         var listSection = NursePageHelper.CreateStandaloneSection("Danh sách lượt khám chờ thu tiền", gridHost);
@@ -225,12 +225,12 @@ public sealed class NurseCashierPage : UserControl
 
         _btnPay = CreateClassicBtn("Thanh toán", true, 140, AppIcons.Act_Approve);
         _btnPay.Enabled = false;
-        _btnPay.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, OpenPaymentFlowAsync, _lblStatus);
+        _btnPay.Click += async (_, _) => await RunPageAsync(OpenPaymentFlowAsync, _lblStatus);
 
         _btnShowDetail = CreateClassicBtn("Chi tiết chi phí", false, 150, AppIcons.Act_View);
         _btnShowDetail.Enabled = false;
         _btnShowDetail.Margin = new Padding(0, 0, 8, 0);
-        _btnShowDetail.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, ShowSelectedPendingDetailAsync, _lblStatus);
+        _btnShowDetail.Click += async (_, _) => await RunPageAsync(ShowSelectedPendingDetailAsync, _lblStatus);
 
         actionBar.Controls.AddRange([_btnPay, _btnShowDetail]);
 
@@ -260,11 +260,11 @@ public sealed class NurseCashierPage : UserControl
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadHistoryAsync, _lblStatus);
+                await RunPageAsync(LoadHistoryAsync, _lblStatus);
             }
         };
         var btnSearch = NursePageHelper.CreateIconFilterButton(AppIcons.Act_Search, "Tìm kiếm");
-        btnSearch.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadHistoryAsync, _lblStatus);
+        btnSearch.Click += async (_, _) => await RunPageAsync(LoadHistoryAsync, _lblStatus);
 
         var filterBar = NursePageHelper.CreateFilterBar();
         filterBar.Margin = new Padding(0, 0, 0, 6);
@@ -298,17 +298,17 @@ public sealed class NurseCashierPage : UserControl
 
         _btnPrintInvoice = CreateClassicBtn("Xuất hóa đơn (In)", true, 165, AppIcons.Act_Export);
         _btnPrintInvoice.Enabled = false;
-        _btnPrintInvoice.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, PrintSelectedHistoryInvoiceAsync, _lblStatus);
+        _btnPrintInvoice.Click += async (_, _) => await RunPageAsync(PrintSelectedHistoryInvoiceAsync, _lblStatus);
 
         _btnSendEmail = CreateClassicBtn("Gửi Email biên lai", false, 160, AppIcons.Act_Save);
         _btnSendEmail.Enabled = false;
         _btnSendEmail.Margin = new Padding(0, 0, 8, 0);
-        _btnSendEmail.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, SendHistoryReceiptEmailAsync, _lblStatus);
+        _btnSendEmail.Click += async (_, _) => await RunPageAsync(SendHistoryReceiptEmailAsync, _lblStatus);
 
         _btnHistoryDetail = CreateClassicBtn("Xem chi tiết", false, 135, AppIcons.Act_View);
         _btnHistoryDetail.Enabled = false;
         _btnHistoryDetail.Margin = new Padding(0, 0, 8, 0);
-        _btnHistoryDetail.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, ShowSelectedHistoryDetailAsync, _lblStatus);
+        _btnHistoryDetail.Click += async (_, _) => await RunPageAsync(ShowSelectedHistoryDetailAsync, _lblStatus);
 
         actionBar.Controls.AddRange([_btnPrintInvoice, _btnSendEmail, _btnHistoryDetail]);
 
@@ -349,11 +349,12 @@ public sealed class NurseCashierPage : UserControl
         var searchPatientRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         _txtDepositPatientSearch = NursePageHelper.CreateSearchTextBox("Mã BN, tên, SĐT...", 200);
         var btnFindPatient = NursePageHelper.CreateIconFilterButton(AppIcons.Act_Search, "Tìm kiếm");
-        btnFindPatient.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, SearchDepositPatientsAsync, _lblStatus);
+        btnFindPatient.Click += async (_, _) => await RunPageAsync(SearchDepositPatientsAsync, _lblStatus);
         searchPatientRow.Controls.AddRange([_txtDepositPatientSearch, btnFindPatient]);
 
         _cboDepositPatient = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-        _cboDepositPatient.SelectedIndexChanged += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadDepositPatientVisitsAsync, _lblStatus);
+        _cboDepositPatient.SelectionChangeCommitted += async (_, _) =>
+            await SelectLatestAsync(_cboDepositPatient, LoadDepositPatientVisitsAsync, _lblStatus, lockPage: true);
 
         _cboDepositVisit = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
 
@@ -375,7 +376,7 @@ public sealed class NurseCashierPage : UserControl
         _txtDepositNote = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Lý do: Tạm ứng xét nghiệm / thủ thuật..." };
 
         _btnCreateDeposit = CreateClassicBtn("Thu tạm ứng ngoại trú", true, 180, AppIcons.Act_Approve);
-        _btnCreateDeposit.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, CreateOutpatientDepositAsync, _lblStatus);
+        _btnCreateDeposit.Click += async (_, _) => await RunPageAsync(CreateOutpatientDepositAsync, _lblStatus);
 
         formGrid.Controls.Add(new Label { Text = "Tìm bệnh nhân:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
         formGrid.Controls.Add(searchPatientRow, 1, 0);
@@ -414,9 +415,9 @@ public sealed class NurseCashierPage : UserControl
         var depFilterBar = NursePageHelper.CreateFilterBar();
         _txtDepositFilter = NursePageHelper.CreateSearchTextBox("Mã phiếu, mã BN, họ tên...", 240);
         var btnFilterDep = NursePageHelper.CreateIconFilterButton(AppIcons.Act_Search, "Tìm kiếm");
-        btnFilterDep.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadDepositsAsync, _lblStatus);
+        btnFilterDep.Click += async (_, _) => await RunPageAsync(LoadDepositsAsync, _lblStatus);
         _btnRefundDeposit = CreateClassicBtn("Hoàn dư phiếu chọn", false, 165, AppIcons.Act_Refresh);
-        _btnRefundDeposit.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, RefundSelectedDepositAsync, _lblStatus);
+        _btnRefundDeposit.Click += async (_, _) => await RunPageAsync(RefundSelectedDepositAsync, _lblStatus);
         depFilterBar.Controls.Add(new Label { Text = "Lọc phiếu:", AutoSize = true, Margin = new Padding(4, 7, 4, 0), ForeColor = ThemeColors.Text });
         depFilterBar.Controls.Add(_txtDepositFilter);
         depFilterBar.Controls.Add(btnFilterDep);
@@ -472,7 +473,7 @@ public sealed class NurseCashierPage : UserControl
             return;
         }
 
-        _currentShift = await _shiftService.GetCurrentShiftAsync(_actorId);
+        _currentShift = await CurrentAsync(Service(_shiftService).GetCurrentShiftAsync(_actorId, ct: ReadToken));
         if (IsDisposed || Disposing) return;
 
         if (_currentShift == null)
@@ -493,7 +494,7 @@ public sealed class NurseCashierPage : UserControl
     {
         if (_billingService == null) return;
         string? search = string.IsNullOrWhiteSpace(_txtPendingSearch.Text) ? null : _txtPendingSearch.Text.Trim();
-        var items = await _billingService.GetPendingInvoicesAsync(search, InvoiceStatus.Unpaid);
+        var items = await CurrentAsync(Service(_billingService).GetPendingInvoicesAsync(search, InvoiceStatus.Unpaid, ct: ReadToken));
         if (IsDisposed || Disposing) return;
 
         _pendingRows = items.ToList();
@@ -530,7 +531,7 @@ public sealed class NurseCashierPage : UserControl
     {
         if (_billingService == null) return;
         string? search = string.IsNullOrWhiteSpace(_txtHistorySearch.Text) ? null : _txtHistorySearch.Text.Trim();
-        var items = await _billingService.GetPendingInvoicesAsync(search, InvoiceStatus.Paid);
+        var items = await CurrentAsync(Service(_billingService).GetPendingInvoicesAsync(search, InvoiceStatus.Paid, ct: ReadToken));
         if (IsDisposed || Disposing) return;
 
         _historyRows = items.ToList();
@@ -597,7 +598,7 @@ public sealed class NurseCashierPage : UserControl
     {
         var item = GetSelectedPendingItem();
         if (item == null || _billingService == null) return;
-        var res = await _billingService.GetInvoiceDetailAsync(item.AppointmentId);
+        var res = await CurrentAsync(Service(_billingService).GetInvoiceDetailAsync(item.AppointmentId, ct: ReadToken));
         if (!res.IsSuccess || res.Value == null)
         {
             MessageBox.Show(this, res.Error.Message, "Không tải được chi tiết", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -610,7 +611,7 @@ public sealed class NurseCashierPage : UserControl
     {
         var item = GetSelectedHistoryItem();
         if (item == null || _billingService == null) return;
-        var res = await _billingService.GetInvoiceDetailAsync(item.AppointmentId);
+        var res = await CurrentAsync(Service(_billingService).GetInvoiceDetailAsync(item.AppointmentId, ct: ReadToken));
         if (!res.IsSuccess || res.Value == null)
         {
             MessageBox.Show(this, res.Error.Message, "Không tải được chi tiết", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -677,7 +678,7 @@ public sealed class NurseCashierPage : UserControl
             return;
         }
 
-        var res = await _billingService.GetInvoiceDetailAsync(item.AppointmentId);
+        var res = await CurrentAsync(Service(_billingService).GetInvoiceDetailAsync(item.AppointmentId, ct: ReadToken));
         if (!res.IsSuccess || res.Value == null)
         {
             MessageBox.Show(this, res.Error.Message, "Không tải được thông tin thanh toán", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -685,7 +686,7 @@ public sealed class NurseCashierPage : UserControl
         }
 
         var detail = res.Value;
-        int? paidInvoiceId = await ShowPaymentDialogAsync(detail);
+        int? paidInvoiceId = ShowPaymentDialog(detail);
         if (!paidInvoiceId.HasValue) return;
 
         // Refresh Pending (patient disappears), switch to History tab
@@ -693,7 +694,7 @@ public sealed class NurseCashierPage : UserControl
         SwitchTab(1);
         await LoadHistoryAsync();
 
-        var paidDetailRes = await _billingService.GetInvoiceDetailAsync(detail.AppointmentId);
+        var paidDetailRes = await CurrentAsync(Service(_billingService).GetInvoiceDetailAsync(detail.AppointmentId, ct: ReadToken));
         if (paidDetailRes.IsSuccess && paidDetailRes.Value != null)
         {
             var paidDetail = paidDetailRes.Value;
@@ -711,7 +712,7 @@ public sealed class NurseCashierPage : UserControl
         }
     }
 
-    private async Task<int?> ShowPaymentDialogAsync(InvoiceDetailDto detail)
+    private int? ShowPaymentDialog(InvoiceDetailDto detail)
     {
         using var dlg = new Form
         {
@@ -830,13 +831,15 @@ public sealed class NurseCashierPage : UserControl
             }
         }
 
-        async Task RefreshQrAsync()
+        var qrLifetime = new PageLifetime();
+        dlg.FormClosed += (_, _) => { _ = qrLifetime.StopAsync(); };
+        Task RefreshQrAsync() => qrLifetime.RunLatestAsync(picQr, async ct =>
         {
             decimal due = GetRemainingToPay();
             string content = $"TT {detail.AppointmentCode}";
             lblQrDetails.Text = $"Ngân hàng: {VietQrConfig.BankId}\nSố TK: {VietQrConfig.AccountNo}\nChủ TK: {VietQrConfig.AccountName}\nSố tiền tự động: {due:N0} đ\nNội dung: {content}";
-            await CashierQrAndPrintHelper.LoadQrIntoPictureBoxAsync(picQr, due, content);
-        }
+            await CashierQrAndPrintHelper.LoadQrIntoPictureBoxAsync(picQr, due, content, ct);
+        });
 
         cboMethod.SelectedIndexChanged += async (_, _) =>
         {
@@ -865,11 +868,17 @@ public sealed class NurseCashierPage : UserControl
         btnBar.Controls.AddRange([btnConfirm, btnCancel]);
 
         int? resultInvoiceId = null;
+        // Keep the modal dialog and its operation scope alive until checkout finishes.
+        bool checkingOut = false;
+        dlg.FormClosing += (_, e) =>
+        {
+            if (checkingOut) e.Cancel = true;
+        };
         string idempotencyKey = $"OUT-{detail.AppointmentId}-{Guid.NewGuid():N}";
 
         btnConfirm.Click += async (_, _) =>
         {
-            if (_billingService == null) return;
+            if (_billingService == null || checkingOut || resultInvoiceId.HasValue) return;
             decimal due = GetRemainingToPay();
             bool isTransfer = cboMethod.SelectedIndex == 1;
 
@@ -891,7 +900,8 @@ public sealed class NurseCashierPage : UserControl
                 }
             }
 
-            btnConfirm.Enabled = false;
+            checkingOut = true;
+            root.Enabled = false;
             try
             {
                 decimal? deductAmt = (chkDeductDeposit.Visible && chkDeductDeposit.Checked && firstDeposit != null)
@@ -910,23 +920,28 @@ public sealed class NurseCashierPage : UserControl
                     deductAmt,
                     RequireCompletedVisit: false);
 
-                var res = await _billingService.CheckoutInvoiceAsync(req);
+                var res = await Service(_billingService).CheckoutInvoiceAsync(req);
                 if (!res.IsSuccess)
                 {
                     MessageBox.Show(dlg, res.Error.Message, "Thanh toán thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    btnConfirm.Enabled = true;
                     return;
                 }
 
                 resultInvoiceId = res.Value;
-                dlg.DialogResult = DialogResult.OK;
-                dlg.Close();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                MessageBox.Show(dlg, ex.Message, "Lỗi thanh toán", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                btnConfirm.Enabled = true;
+                MessageBox.Show(dlg, "Chưa xác định được kết quả thanh toán. Vui lòng kiểm tra lịch sử trước khi thu lại.",
+                    "Lỗi thanh toán", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
             }
+            finally
+            {
+                checkingOut = false;
+                if (!root.IsDisposed) root.Enabled = true;
+            }
+
+            dlg.DialogResult = DialogResult.OK;
         };
 
         var middleHost = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, AutoSize = true };
@@ -942,7 +957,8 @@ public sealed class NurseCashierPage : UserControl
         dlg.Controls.Add(root);
         dlg.CancelButton = btnCancel;
         dlg.ShowDialog(this);
-        return await Task.FromResult(resultInvoiceId);
+        ReadToken.ThrowIfCancellationRequested();
+        return resultInvoiceId;
     }
 
     private async Task PrintSelectedHistoryInvoiceAsync()
@@ -950,7 +966,7 @@ public sealed class NurseCashierPage : UserControl
         var item = GetSelectedHistoryItem();
         if (item == null || _billingService == null) return;
 
-        var res = await _billingService.GetInvoiceDetailAsync(item.AppointmentId);
+        var res = await CurrentAsync(Service(_billingService).GetInvoiceDetailAsync(item.AppointmentId, ct: ReadToken));
         if (!res.IsSuccess || res.Value == null)
         {
             MessageBox.Show(this, res.Error.Message, "Không tải được hóa đơn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -971,7 +987,7 @@ public sealed class NurseCashierPage : UserControl
             return;
         }
 
-        var res = await _billingService.GetInvoiceDetailAsync(item.AppointmentId);
+        var res = await CurrentAsync(Service(_billingService).GetInvoiceDetailAsync(item.AppointmentId, ct: ReadToken));
         if (!res.IsSuccess || res.Value == null)
         {
             MessageBox.Show(this, res.Error.Message, "Không tải được hóa đơn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -991,11 +1007,12 @@ public sealed class NurseCashierPage : UserControl
             string body = $"<h3>Biên lai thanh toán viện phí {detail.InvoiceNumber}</h3>" +
                           $"<p>Bệnh nhân: <b>{detail.PatientName}</b> ({detail.AppointmentCode})</p>" +
                           $"<p>Tổng chi phí: {detail.TotalAmount:N0} đ | BHYT chi trả: {detail.InsuranceCoveredAmount:N0} đ | Thực trả: <b>{detail.PatientAmount:N0} đ</b></p>";
-            await _emailSender.SendEmailAsync(email.Trim(), $"Biên lai viện phí {detail.InvoiceNumber}", body);
+            await Service(_emailSender).SendEmailAsync(email.Trim(), $"Biên lai viện phí {detail.InvoiceNumber}", body);
+            ReadToken.ThrowIfCancellationRequested();
             _lblStatus.Text = $"Đã gửi email biên lai {detail.InvoiceNumber} tới {email.Trim()}.";
             MessageBox.Show(this, $"Đã gửi biên lai thành công tới {email.Trim()}.", "Gửi Email thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Gửi email thất bại: {ex.Message}";
             MessageBox.Show(this, $"Không gửi được email biên lai:\n{ex.Message}", "Lỗi gửi Email (SMTP)", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1008,24 +1025,26 @@ public sealed class NurseCashierPage : UserControl
         string q = _txtDepositPatientSearch.Text.Trim();
         if (string.IsNullOrWhiteSpace(q)) return;
 
-        var list = await _billingService.SearchPatientsAsync(q);
+        var list = await CurrentAsync(Service(_billingService).SearchPatientsAsync(q, ct: ReadToken));
         _depositPatients = list.ToList();
         _cboDepositPatient.Items.Clear();
         foreach (var p in _depositPatients)
             _cboDepositPatient.Items.Add($"{p.PatientCode} — {p.FullName} ({p.PhoneNumber})");
         if (_cboDepositPatient.Items.Count > 0)
             _cboDepositPatient.SelectedIndex = 0;
+        await LoadDepositPatientVisitsAsync();
     }
 
     private async Task LoadDepositPatientVisitsAsync()
     {
+        _depositVisits = [];
+        _cboDepositVisit.Items.Clear();
         if (_billingService == null || _cboDepositPatient.SelectedIndex < 0 || _cboDepositPatient.SelectedIndex >= _depositPatients.Count)
             return;
 
         var patient = _depositPatients[_cboDepositPatient.SelectedIndex];
-        var visits = await _billingService.GetPendingInvoicesAsync(patient.PatientCode, InvoiceStatus.Unpaid);
+        var visits = await CurrentAsync(Service(_billingService).GetPendingInvoicesAsync(patient.PatientCode, InvoiceStatus.Unpaid, ct: ReadToken));
         _depositVisits = visits.Where(v => v.PatientCode == patient.PatientCode).ToList();
-        _cboDepositVisit.Items.Clear();
         _cboDepositVisit.Items.Add("(Tự động gắn lượt khám ngoại trú mới nhất)");
         foreach (var v in _depositVisits)
             _cboDepositVisit.Items.Add($"{v.AppointmentCode} — {v.DepartmentName} ({v.ExamDate:dd/MM/yyyy})");
@@ -1052,7 +1071,7 @@ public sealed class NurseCashierPage : UserControl
             : null;
         var method = _cboDepositMethod.SelectedIndex == 1 ? PaymentMethod.BankTransfer : PaymentMethod.Cash;
 
-        var res = await _billingService.CreateDepositAsync(new CreateDepositRequest(
+        var res = await CurrentAsync(Service(_billingService).CreateDepositAsync(new CreateDepositRequest(
             patient.Id,
             appId,
             _numDepositAmount.Value,
@@ -1060,7 +1079,7 @@ public sealed class NurseCashierPage : UserControl
             "Tạm ứng ngoại trú",
             string.IsNullOrWhiteSpace(_txtDepositRef.Text) ? null : _txtDepositRef.Text.Trim(),
             string.IsNullOrWhiteSpace(_txtDepositNote.Text) ? "Tạm ứng xét nghiệm / thủ thuật ngoại trú" : _txtDepositNote.Text.Trim(),
-            _actorId));
+            _actorId)));
 
         if (!res.IsSuccess)
         {
@@ -1078,7 +1097,7 @@ public sealed class NurseCashierPage : UserControl
     {
         if (_billingService == null) return;
         string? search = string.IsNullOrWhiteSpace(_txtDepositFilter.Text) ? null : _txtDepositFilter.Text.Trim();
-        var list = await _billingService.GetDepositsAsync(search);
+        var list = await CurrentAsync(Service(_billingService).GetDepositsAsync(search, ct: ReadToken));
         if (IsDisposed || Disposing) return;
 
         _depositRows = list.ToList();
@@ -1124,8 +1143,8 @@ public sealed class NurseCashierPage : UserControl
         string? reason = PromptSimpleText($"Hoàn tiền phiếu {dep.DepositCode}", $"Lý do hoàn {dep.Balance:N0} đ:", "Hoàn tiền tạm ứng dư ngoại trú");
         if (string.IsNullOrWhiteSpace(reason)) return;
 
-        var res = await _billingService.RefundDepositAsync(new RefundDepositRequest(
-            dep.Id, dep.Balance, reason.Trim(), PaymentMethod.Cash, null, _actorId));
+        var res = await CurrentAsync(Service(_billingService).RefundDepositAsync(new RefundDepositRequest(
+            dep.Id, dep.Balance, reason.Trim(), PaymentMethod.Cash, null, _actorId)));
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Hoàn tiền thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1142,7 +1161,7 @@ public sealed class NurseCashierPage : UserControl
 
         if (_currentShift == null)
         {
-            var res = await _shiftService.OpenShiftAsync(new OpenShiftRequest(_actorId, 0m, "Mở ca từ WinForms"));
+            var res = await CurrentAsync(Service(_shiftService).OpenShiftAsync(new OpenShiftRequest(_actorId, 0m, "Mở ca từ WinForms")));
             if (!res.IsSuccess)
             {
                 MessageBox.Show(this, res.Error.Message, "Không thể mở ca", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1152,7 +1171,7 @@ public sealed class NurseCashierPage : UserControl
         }
         else
         {
-            var shift = await _shiftService.GetCurrentShiftAsync(_actorId);
+            var shift = await CurrentAsync(Service(_shiftService).GetCurrentShiftAsync(_actorId, ct: ReadToken));
             if (shift is null)
             {
                 await LoadShiftAsync();
@@ -1161,7 +1180,7 @@ public sealed class NurseCashierPage : UserControl
             var countedCash = PromptCountedCash(shift);
             if (!countedCash.HasValue) return;
 
-            var res = await _shiftService.CloseShiftAsync(new CloseShiftRequest(shift.Id, _actorId, countedCash.Value, "Đóng ca từ WinForms"));
+            var res = await CurrentAsync(Service(_shiftService).CloseShiftAsync(new CloseShiftRequest(shift.Id, _actorId, countedCash.Value, "Đóng ca từ WinForms")));
             if (!res.IsSuccess)
             {
                 MessageBox.Show(this, res.Error.Message, "Không thể đóng ca", MessageBoxButtons.OK, MessageBoxIcon.Warning);

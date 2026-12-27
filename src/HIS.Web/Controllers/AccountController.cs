@@ -206,7 +206,8 @@ public class AccountController : Controller
             new(ClaimTypes.Name, username),
             // Giữ claim Role đầu tiên khớp với DB Role (NURSE cho tài khoản ketoan) để AccountStatusCookieOptions xác thực hợp lệ.
             new(ClaimTypes.Role, targetRole == "ACCOUNTANT" ? "NURSE" : targetRole),
-            new("FullName", fullName)
+            new("FullName", fullName),
+            new("AuthSessionId", Guid.NewGuid().ToString("N"))
         };
 
         if (targetRole == "ACCOUNTANT")
@@ -273,7 +274,8 @@ public class AccountController : Controller
             new(ClaimTypes.NameIdentifier, auth.AccountId.ToString()),
             new(ClaimTypes.Name, auth.Username),
             new(ClaimTypes.Role, auth.Role),
-            new("FullName", string.IsNullOrWhiteSpace(auth.FullName) ? auth.Username : auth.FullName)
+            new("FullName", string.IsNullOrWhiteSpace(auth.FullName) ? auth.Username : auth.FullName),
+            new("AuthSessionId", Guid.NewGuid().ToString("N"))
         };
 
         bool isCashierAccount = string.Equals(auth.Username, "ketoan", StringComparison.OrdinalIgnoreCase);

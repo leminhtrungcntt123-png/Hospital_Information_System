@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
@@ -7,7 +8,7 @@ using HIS.WinForms.Dialogs;
 
 namespace HIS.WinForms.Pages;
 
-public sealed class CatalogPage : UserControl
+public sealed class CatalogPage : OperationPage
 {
     private readonly IHospitalCatalogService _catalogService;
     private readonly IDepartmentService _departmentService;
@@ -87,10 +88,10 @@ public sealed class CatalogPage : UserControl
         Controls.Add(statusPanel);
         Controls.Add(header);
 
-        Load += async (_, _) => await LoadAllAsync();
+        Load += async (_, _) => await RunPageAsync(LoadAllAsync, _lblStatus);
     }
 
-    private static void BuildTabToolbar(
+    private void BuildTabToolbar(
         TabPage tab,
         DataGridView grid,
         params (string text, Color bg, Color fg, Func<Task> action)[] buttons)
@@ -99,7 +100,7 @@ public sealed class CatalogPage : UserControl
         foreach (var (text, bg, fg, action) in buttons)
         {
             var btn = UiHelpers.CreateButton(text, bg, fg, 125, 32);
-            btn.Click += async (_, _) => await action();
+            btn.Click += async (_, _) => await RunPageAsync(action, _lblStatus);
             bar.Controls.Add(btn);
         }
         tab.Controls.Add(grid);
@@ -110,15 +111,15 @@ public sealed class CatalogPage : UserControl
     {
         try
         {
-            _departments = await _departmentService.GetDepartmentsAsync();
-            _serviceTypes = await _catalogService.GetServiceTypesAsync();
+            _departments = await CurrentAsync(Service(_departmentService).GetDepartmentsAsync(cancellationToken: ReadToken));
+            _serviceTypes = await CurrentAsync(Service(_catalogService).GetServiceTypesAsync(ct: ReadToken));
             await LoadRoomsAsync();
             await LoadServicesAsync();
             await LoadMedsAsync();
             _lblStatus.Text = "Đã tải đầy đủ danh mục bệnh viện.";
             _lblStatus.ForeColor = Theme.Green;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi tải danh mục: {ex.Message}";
             _lblStatus.ForeColor = Theme.Red;
@@ -127,7 +128,7 @@ public sealed class CatalogPage : UserControl
 
     private async Task LoadRoomsAsync()
     {
-        var rooms = await _catalogService.GetRoomsAsync();
+        var rooms = await CurrentAsync(Service(_catalogService).GetRoomsAsync(ct: ReadToken));
         _gridRooms.Rows.Clear();
         foreach (var r in rooms)
         {
@@ -138,7 +139,7 @@ public sealed class CatalogPage : UserControl
 
     private async Task LoadServicesAsync()
     {
-        var services = await _catalogService.GetServicesAsync();
+        var services = await CurrentAsync(Service(_catalogService).GetServicesAsync(ct: ReadToken));
         _gridServices.Rows.Clear();
         foreach (var s in services)
         {
@@ -149,7 +150,7 @@ public sealed class CatalogPage : UserControl
 
     private async Task LoadMedsAsync()
     {
-        var meds = await _catalogService.GetMedicationsAsync();
+        var meds = await CurrentAsync(Service(_catalogService).GetMedicationsAsync(ct: ReadToken));
         _gridMeds.Rows.Clear();
         foreach (var m in meds)
         {
@@ -164,10 +165,10 @@ public sealed class CatalogPage : UserControl
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            await _catalogService.CreateRoomAsync(new CreateRoomRequest { DepartmentId = dlg.DepartmentId, RoomNumber = dlg.RoomNumber, RoomName = dlg.RoomName });
+            await CurrentAsync(Service(_catalogService).CreateRoomAsync(new CreateRoomRequest { DepartmentId = dlg.DepartmentId, RoomNumber = dlg.RoomNumber, RoomName = dlg.RoomName }));
             await LoadRoomsAsync();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lỗi thêm phòng", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested) { MessageBox.Show(this, ex.Message, "Lỗi thêm phòng", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task OnEditRoomAsync()
@@ -177,10 +178,10 @@ public sealed class CatalogPage : UserControl
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            await _catalogService.UpdateRoomAsync(room.Id, new CreateRoomRequest { DepartmentId = dlg.DepartmentId, RoomNumber = dlg.RoomNumber, RoomName = dlg.RoomName });
+            await CurrentAsync(Service(_catalogService).UpdateRoomAsync(room.Id, new CreateRoomRequest { DepartmentId = dlg.DepartmentId, RoomNumber = dlg.RoomNumber, RoomName = dlg.RoomName }));
             await LoadRoomsAsync();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lỗi sửa phòng", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested) { MessageBox.Show(this, ex.Message, "Lỗi sửa phòng", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task OnDeleteRoomAsync()
@@ -189,10 +190,10 @@ public sealed class CatalogPage : UserControl
         if (MessageBox.Show(this, $"Xóa phòng '{room.RoomNumber} - {room.RoomName}'?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
-            await _catalogService.DeleteRoomAsync(room.Id);
+            await CurrentAsync(Service(_catalogService).DeleteRoomAsync(room.Id));
             await LoadRoomsAsync();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Không thể xóa phòng", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested) { MessageBox.Show(this, ex.Message, "Không thể xóa phòng", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task OnAddServiceAsync()
@@ -201,10 +202,10 @@ public sealed class CatalogPage : UserControl
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            await _catalogService.UpsertServiceAsync(new UpsertServiceRequest { ServiceTypeId = dlg.ServiceTypeId, Name = dlg.ServiceName, Price = dlg.Price, IsActive = dlg.IsServiceActive });
+            await CurrentAsync(Service(_catalogService).UpsertServiceAsync(new UpsertServiceRequest { ServiceTypeId = dlg.ServiceTypeId, Name = dlg.ServiceName, Price = dlg.Price, IsActive = dlg.IsServiceActive }));
             await LoadServicesAsync();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lỗi thêm dịch vụ", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested) { MessageBox.Show(this, ex.Message, "Lỗi thêm dịch vụ", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task OnEditServiceAsync()
@@ -214,10 +215,10 @@ public sealed class CatalogPage : UserControl
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            await _catalogService.UpsertServiceAsync(new UpsertServiceRequest { Id = svc.Id, ServiceTypeId = dlg.ServiceTypeId, Name = dlg.ServiceName, Price = dlg.Price, IsActive = dlg.IsServiceActive });
+            await CurrentAsync(Service(_catalogService).UpsertServiceAsync(new UpsertServiceRequest { Id = svc.Id, ServiceTypeId = dlg.ServiceTypeId, Name = dlg.ServiceName, Price = dlg.Price, IsActive = dlg.IsServiceActive }));
             await LoadServicesAsync();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lỗi sửa dịch vụ", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested) { MessageBox.Show(this, ex.Message, "Lỗi sửa dịch vụ", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task OnAddMedAsync()
@@ -226,10 +227,10 @@ public sealed class CatalogPage : UserControl
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            await _catalogService.UpsertMedicationAsync(new UpsertMedicationRequest { Name = dlg.MedName, ActiveIngredient = dlg.ActiveIngredient, Strength = dlg.Strength, Unit = dlg.Unit, Price = dlg.Price, IsActive = dlg.IsMedActive });
+            await CurrentAsync(Service(_catalogService).UpsertMedicationAsync(new UpsertMedicationRequest { Name = dlg.MedName, ActiveIngredient = dlg.ActiveIngredient, Strength = dlg.Strength, Unit = dlg.Unit, Price = dlg.Price, IsActive = dlg.IsMedActive }));
             await LoadMedsAsync();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lỗi thêm thuốc", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested) { MessageBox.Show(this, ex.Message, "Lỗi thêm thuốc", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task OnEditMedAsync()
@@ -239,9 +240,9 @@ public sealed class CatalogPage : UserControl
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            await _catalogService.UpsertMedicationAsync(new UpsertMedicationRequest { Id = med.Id, Name = dlg.MedName, ActiveIngredient = dlg.ActiveIngredient, Strength = dlg.Strength, Unit = dlg.Unit, Price = dlg.Price, IsActive = dlg.IsMedActive });
+            await CurrentAsync(Service(_catalogService).UpsertMedicationAsync(new UpsertMedicationRequest { Id = med.Id, Name = dlg.MedName, ActiveIngredient = dlg.ActiveIngredient, Strength = dlg.Strength, Unit = dlg.Unit, Price = dlg.Price, IsActive = dlg.IsMedActive }));
             await LoadMedsAsync();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lỗi sửa thuốc", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested) { MessageBox.Show(this, ex.Message, "Lỗi sửa thuốc", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 }

@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using CoreStaffService = HIS.BLL.Services.IStaffService;
@@ -5,7 +6,7 @@ using LegacyStaffService = HIS.BLL.Services.IStaffService;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
-public sealed class AccountSecurityPage : UserControl
+public sealed class AccountSecurityPage : OperationPage
 {
     private readonly LegacyStaffService? _legacyStaffService;
     private readonly CoreStaffService? _coreStaffService;
@@ -26,7 +27,7 @@ public sealed class AccountSecurityPage : UserControl
         _actorId = actorId;
 
         BuildLayout();
-        Load += async (_, _) => await LoadAccountsAsync();
+        Load += async (_, _) => await RunPageAsync(LoadAccountsAsync, _shell.ConnectionStatusLabel);
     }
 
     private void BuildLayout()
@@ -40,9 +41,9 @@ public sealed class AccountSecurityPage : UserControl
         _btnResetPassword = ClassicPageShell.CreateClassicButton("Đặt lại mật khẩu", 140, ClassicButtonVariant.Primary, AppIcons.Act_Edit);
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 110, ClassicButtonVariant.Default, AppIcons.Act_Refresh);
 
-        _btnToggleLock.Click += async (_, _) => await ToggleLockAsync();
-        _btnResetPassword.Click += async (_, _) => await ResetPasswordAsync();
-        btnRefresh.Click += async (_, _) => await LoadAccountsAsync();
+        _btnToggleLock.Click += async (_, _) => await RunPageAsync(ToggleLockAsync, _shell.ConnectionStatusLabel);
+        _btnResetPassword.Click += async (_, _) => await RunPageAsync(ResetPasswordAsync, _shell.ConnectionStatusLabel);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadAccountsAsync, _shell.ConnectionStatusLabel);
 
         _shell.ToolbarPanel.Controls.AddRange(new Control[] { _btnToggleLock, _btnResetPassword, btnRefresh });
 
@@ -70,13 +71,13 @@ public sealed class AccountSecurityPage : UserControl
         {
             if (_coreStaffService != null && _actorId > 0)
             {
-                _allAccounts = (await _coreStaffService.GetAdminAccountsAsync(_actorId)).ToList();
+                _allAccounts = (await CurrentAsync(Service(_coreStaffService).GetAdminAccountsAsync(_actorId, ct: ReadToken))).ToList();
                 if (IsDisposed || Disposing) return;
                 _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (Core IStaffService)";
             }
             else if (_legacyStaffService != null)
             {
-                var staff = await _legacyStaffService.GetStaffAsync();
+                var staff = await CurrentAsync(Service(_legacyStaffService).GetStaffAsync(cancellationToken: ReadToken));
                 if (IsDisposed || Disposing) return;
                 _allAccounts = staff.Select(s => new AdminAccountRow(
                     s.Id, s.Username, s.FullName, s.RoleName, s.RoleName, null, s.IsActive, false)).ToList();
@@ -84,7 +85,7 @@ public sealed class AccountSecurityPage : UserControl
             }
             ApplyFilter();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi: {ex.Message}";
@@ -154,10 +155,11 @@ public sealed class AccountSecurityPage : UserControl
 
         try
         {
-            await _coreStaffService.SetAccountActiveAsync(_actorId, account.Id, !account.IsActive);
+            await Service(_coreStaffService).SetAccountActiveAsync(_actorId, account.Id, !account.IsActive);
+            ReadToken.ThrowIfCancellationRequested();
             await LoadAccountsAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             MessageBox.Show(this, ex.Message, "Không thể cập nhật", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
@@ -211,9 +213,9 @@ public sealed class AccountSecurityPage : UserControl
 
         try
         {
-            var staffList = await _legacyStaffService.GetStaffAsync();
+            var staffList = await CurrentAsync(Service(_legacyStaffService).GetStaffAsync(cancellationToken: ReadToken));
             var staff = staffList.FirstOrDefault(s => s.Id == accountId);
-            var roles = await _legacyStaffService.GetRolesAsync();
+            var roles = await CurrentAsync(Service(_legacyStaffService).GetRolesAsync(cancellationToken: ReadToken));
             var role = roles.FirstOrDefault(r => string.Equals(r.Code, staff?.RoleCode, StringComparison.OrdinalIgnoreCase)
                                               || string.Equals(r.Name, account.RoleName, StringComparison.OrdinalIgnoreCase));
             if (role == null)
@@ -222,10 +224,10 @@ public sealed class AccountSecurityPage : UserControl
                 return;
             }
 
-            await _legacyStaffService.UpdateStaffAsync(account.Id, txtPass.Text, staff?.FullName ?? account.Name, role.Id, account.IsActive);
+            await CurrentAsync(Service(_legacyStaffService).UpdateStaffAsync(account.Id, txtPass.Text, staff?.FullName ?? account.Name, role.Id, account.IsActive));
             MessageBox.Show(this, $"Đã đặt lại mật khẩu cho '{account.Username}'.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             MessageBox.Show(this, ex.Message, "Lỗi đặt lại mật khẩu", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }

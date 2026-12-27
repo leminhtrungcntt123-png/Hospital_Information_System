@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Globalization;
@@ -11,11 +12,10 @@ namespace HIS.WinForms.Pages.NurseClassic;
 /// <summary>
 /// Trang Đo sinh hiệu (Triage) cho vai trò Điều dưỡng (Classic UI).
 /// </summary>
-public sealed class NurseVitalSignsPage : UserControl
+public sealed class NurseVitalSignsPage : OperationPage
 {
     private readonly IVitalSignsService? _vitalSignsService;
     private readonly int _staffAccountId;
-    private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private CheckBox _chkIncludeRecorded = null!;
     private TextBox _txtSearch = null!;
@@ -47,7 +47,7 @@ public sealed class NurseVitalSignsPage : UserControl
         _vitalSignsService = vitalSignsService;
         _staffAccountId = staffAccountId;
         BuildLayout();
-        Load += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, () => LoadQueueAsync(null), _lblStatus);
+        Load += async (_, _) => await RunPageAsync(() => LoadQueueAsync(null), _lblStatus);
     }
 
     private void BuildLayout()
@@ -73,11 +73,11 @@ public sealed class NurseVitalSignsPage : UserControl
         // 0. Toolbar
         var (toolbar, toolbarSection) = NursePageHelper.CreateCompactToolbar(root);
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 110, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
-        btnRefresh.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, () => LoadQueueAsync(_selected?.AppointmentId), _lblStatus);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(() => LoadQueueAsync(_selected?.AppointmentId), _lblStatus);
 
         _btnSave = ClassicPageShell.CreateClassicButton("Lưu sinh hiệu", 135, ClassicButtonVariant.Success, AppIcons.Act_Save);
         _btnSave.Enabled = false;
-        _btnSave.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, SaveVitalsAsync, _lblStatus);
+        _btnSave.Click += async (_, _) => await RunPageAsync(SaveVitalsAsync, _lblStatus);
 
         toolbar.Controls.Add(btnRefresh);
         toolbar.Controls.Add(_btnSave);
@@ -99,7 +99,7 @@ public sealed class NurseVitalSignsPage : UserControl
             Margin = new Padding(6, 4, 6, 4)
         };
         _chkIncludeRecorded.CheckedChanged += async (_, _) =>
-            await NursePageHelper.RunExclusiveAsync(this, _dbGate, () => LoadQueueAsync(_selected?.AppointmentId), _lblStatus);
+            await RunPageAsync(() => LoadQueueAsync(_selected?.AppointmentId), _lblStatus);
 
         filterBar.Controls.Add(ClassicPageShell.CreateFilterLabel("Tìm kiếm:"));
         filterBar.Controls.Add(_txtSearch);
@@ -174,7 +174,7 @@ public sealed class NurseVitalSignsPage : UserControl
         var (editorToolbar, editorToolbarSection) = NursePageHelper.CreateCompactToolbar(layout);
         editorToolbarSection.Margin = new Padding(2, 0, 2, 6);
         var btnInlineSave = ClassicPageShell.CreateClassicButton("Lưu & Chuyển bác sĩ", 175, ClassicButtonVariant.Success, AppIcons.Act_Save);
-        btnInlineSave.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, SaveVitalsAsync, _lblStatus);
+        btnInlineSave.Click += async (_, _) => await RunPageAsync(SaveVitalsAsync, _lblStatus);
         var btnClearInputs = ClassicPageShell.CreateClassicButton("Xóa trắng", 105, ClassicButtonVariant.Default, AppIcons.Act_Close);
         btnClearInputs.Click += (_, _) => ClearNumericInputs();
         editorToolbar.Controls.Add(btnInlineSave);
@@ -278,7 +278,7 @@ public sealed class NurseVitalSignsPage : UserControl
         }
 
         _lblStatus.Text = "Đang tải hàng chờ sinh hiệu...";
-        var res = await _vitalSignsService.GetQueueAsync(_staffAccountId, _chkIncludeRecorded.Checked);
+        var res = await CurrentAsync(Service(_vitalSignsService).GetQueueAsync(_staffAccountId, _chkIncludeRecorded.Checked, ct: ReadToken));
         if (IsDisposed || Disposing) return;
 
         if (!res.IsSuccess || res.Value == null)
@@ -484,7 +484,7 @@ public sealed class NurseVitalSignsPage : UserControl
             return;
         }
 
-        var res = await _vitalSignsService.RecordOrUpdateAsync(_staffAccountId, req);
+        var res = await CurrentAsync(Service(_vitalSignsService).RecordOrUpdateAsync(_staffAccountId, req));
         if (IsDisposed || Disposing) return;
 
         if (!res.IsSuccess)

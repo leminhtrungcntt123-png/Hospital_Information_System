@@ -9,6 +9,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Exercise the same platform-independent helpers without requiring WindowsDesktop. -->
+    <Compile Include="../../src/HIS.WinForms/Infrastructure/IUiOperationRunner.cs" Link="WinForms/IUiOperationRunner.cs" />
+    <Compile Include="../../src/HIS.WinForms/Infrastructure/UiOperationRunner.cs" Link="WinForms/UiOperationRunner.cs" />
+    <Compile Include="../../src/HIS.WinForms/Controls/UiDbGate.cs" Link="WinForms/UiDbGate.cs" />
+    <Compile Include="../../src/HIS.WinForms/Infrastructure/PageLifetime.cs" Link="WinForms/PageLifetime.cs" />
+    <Compile Include="../../src/HIS.WinForms/Infrastructure/PageServices.cs" Link="WinForms/PageServices.cs" />
     <ProjectReference Include="..\..\src\HIS.Web\HIS.Web.csproj" />
     <ProjectReference Include="..\..\src\HIS.BLL\HIS.BLL.csproj" />
     <ProjectReference Include="..\..\src\HIS.DAL\HIS.DAL.csproj" />
@@ -28,6 +34,7 @@
     </PackageReference>
     <PackageReference Include="Moq" />
     <PackageReference Include="QRCoder" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
   </ItemGroup>
 
 </Project>

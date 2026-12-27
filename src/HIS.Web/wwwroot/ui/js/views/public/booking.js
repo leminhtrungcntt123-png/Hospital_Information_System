@@ -1,10 +1,14 @@
 let guestBooking;
 function resetGuestBooking() {
-    const presetDoctorId = config.selectedDoctorId || '';
+    const query = new URLSearchParams(window.location.search);
+    const presetDoctorId = config.selectedDoctorId || query.get('doctorId') || '';
+    const presetDepartment = query.get('department') || '';
+    const presetDate = query.get('date') || '';
+    const presetReason = query.get('reason') || '';
     guestBooking = {
         doctorId: presetDoctorId,
-        department: '',
-        date: '',
+        department: presetDepartment,
+        date: presetDate,
         availableDates: [],
         datesStatus: 'idle',
         datesError: '',
@@ -25,7 +29,7 @@ function resetGuestBooking() {
             email: config.userEmail || '',
             address: '',
             medicalCode: '',
-            reason: '',
+            reason: presetReason,
             patientId: null,
         },
         step: 'form', // 'form' or 'confirm'

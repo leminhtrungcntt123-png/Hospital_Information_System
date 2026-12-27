@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
@@ -12,11 +13,10 @@ namespace HIS.WinForms.Pages.AdminClassic;
 /// - Tab 1: Quản lý Danh mục Giường bệnh & Đơn giá giường/ngày (Thêm giường mới, sửa phòng/đơn giá/trạng thái bảo trì).
 /// - Tab 2: Cấu hình Định mức Tạm ứng nhập viện theo Khoa (Viện phí / BHYT) để tự động gợi ý tại quầy Thu ngân.
 /// </summary>
-public sealed class AdminInpatientBedPage : UserControl
+public sealed class AdminInpatientBedPage : OperationPage
 {
     private readonly IInpatientService? _inpatientService;
     private readonly IDepartmentService? _departmentService;
-    private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private readonly Button[] _tabButtons = new Button[2];
     private readonly Panel[] _tabPanels = new Panel[2];
@@ -43,6 +43,7 @@ public sealed class AdminInpatientBedPage : UserControl
 
     private List<InpatientBedDto> _beds = [];
     private List<DepartmentDepositQuotaDto> _quotas = [];
+    private readonly Label _lblStatus = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
     private bool _suppressReload;
 
     public AdminInpatientBedPage(
@@ -57,7 +58,7 @@ public sealed class AdminInpatientBedPage : UserControl
         Font = ClassicThemeHelper.BodyFont;
 
         BuildLayout();
-        Load += async (_, _) => await InitializeAsync();
+        Load += async (_, _) => await RunPageAsync(InitializeAsync, _lblStatus);
     }
 
     private void BuildLayout()
@@ -76,6 +77,7 @@ public sealed class AdminInpatientBedPage : UserControl
 
         var header = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(12, 8, 12, 8) };
         header.Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, header.ClientRectangle, ThemeColors.Border, ButtonBorderStyle.Solid);
+        header.Controls.Add(_lblStatus);
         header.Controls.Add(new Label
         {
             Text = "Quản trị Giường bệnh & Định mức Tạm ứng Nội trú",
@@ -83,7 +85,7 @@ public sealed class AdminInpatientBedPage : UserControl
             ForeColor = ThemeColors.DarkBlue,
             AutoSize = true,
             UseMnemonic = false,
-            Location = new Point(12, 11)
+            Dock = DockStyle.Left
         });
         root.Controls.Add(header, 0, 0);
 
@@ -143,10 +145,10 @@ public sealed class AdminInpatientBedPage : UserControl
         _cboFilterDept.SelectedIndex = 0;
         _cboFilterDept.SelectedIndexChanged += async (_, _) =>
         {
-            if (!_suppressReload) await LoadBedsAsync();
+            if (!_suppressReload) await SelectLatestAsync(_cboFilterDept, LoadBedsAsync, _lblStatus, lockPage: true);
         };
         var btnRefresh = CreateClassicButton("Làm mới", false, 90, 26);
-        btnRefresh.Click += async (_, _) => await LoadBedsAsync();
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadBedsAsync, _lblStatus);
         filterBar.Controls.AddRange([new Label { Text = "Lọc theo khoa:", AutoSize = true, Padding = new Padding(0, 5, 4, 0), Font = ClassicThemeHelper.BodyBoldFont }, _cboFilterDept, btnRefresh]);
         layout.Controls.Add(filterBar, 0, 0);
 
@@ -184,11 +186,11 @@ public sealed class AdminInpatientBedPage : UserControl
         _cboBedStatus.SelectedIndex = 0;
 
         _btnCreateBed = CreateClassicButton("+ Thêm giường mới", true, 168, 32);
-        _btnCreateBed.Click += async (_, _) => await CreateBedAsync();
+        _btnCreateBed.Click += async (_, _) => await RunPageAsync(CreateBedAsync, _lblStatus);
 
         _btnUpdateBed = CreateClassicButton("Lưu sửa giường đang chọn", false, 230, 32);
         _btnUpdateBed.Enabled = false;
-        _btnUpdateBed.Click += async (_, _) => await UpdateSelectedBedAsync();
+        _btnUpdateBed.Click += async (_, _) => await RunPageAsync(UpdateSelectedBedAsync, _lblStatus);
 
         form.Controls.Add(new Label { Text = "Khoa:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
         form.Controls.Add(_cboNewDept, 1, 0);
@@ -247,7 +249,7 @@ public sealed class AdminInpatientBedPage : UserControl
         _numBhytQuota = new NumericUpDown { Dock = DockStyle.Fill, Minimum = 0, Maximum = 100_000_000, Increment = 500_000, ThousandsSeparator = true, Value = 1_000_000 };
         _btnSaveQuota = CreateClassicButton("Lưu định mức tạm ứng", true, 185, 30);
         _btnSaveQuota.Enabled = false;
-        _btnSaveQuota.Click += async (_, _) => await SaveSelectedQuotaAsync();
+        _btnSaveQuota.Click += async (_, _) => await RunPageAsync(SaveSelectedQuotaAsync, _lblStatus);
 
         form.Controls.Add(new Label { Text = "Khoa đang chọn:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
         form.Controls.Add(_lblQuotaDept, 1, 0);
@@ -275,12 +277,12 @@ public sealed class AdminInpatientBedPage : UserControl
     private async Task LoadDepartmentsDropdownAsync()
     {
         if (_inpatientService is null) return;
-        await _dbGate.WaitAsync();
+
         try
         {
             _suppressReload = true;
             var depts = _departmentService != null
-                ? (await _departmentService.GetDepartmentsAsync()).ToList()
+                ? (await CurrentAsync(Service(_departmentService).GetDepartmentsAsync(cancellationToken: ReadToken))).ToList()
                 : new List<DepartmentListItemDto>();
 
             _cboFilterDept.Items.Clear();
@@ -296,47 +298,38 @@ public sealed class AdminInpatientBedPage : UserControl
             if (_cboFilterDept.Items.Count > 0) _cboFilterDept.SelectedIndex = 0;
             if (_cboNewDept.Items.Count > 0) _cboNewDept.SelectedIndex = 0;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             MessageBox.Show($"Không thể tải danh sách khoa: {ex.Message}", "Lỗi dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         finally
         {
             _suppressReload = false;
-            _dbGate.Release();
         }
     }
 
     private async Task LoadBedsAsync()
     {
         if (_inpatientService is null) return;
-        await _dbGate.WaitAsync();
-        try
+        int? deptId = (_cboFilterDept.SelectedItem as DeptItem)?.Id;
+        _beds = (await CurrentAsync(Service(_inpatientService).GetBedsAsync(deptId, ct: ReadToken))).ToList();
+        _gridBeds.DataSource = _beds.Select(b => new
         {
-            int? deptId = (_cboFilterDept.SelectedItem as DeptItem)?.Id;
-            _beds = (await _inpatientService.GetBedsAsync(deptId)).ToList();
-            _gridBeds.DataSource = _beds.Select(b => new
+            b.Id,
+            Khoa = b.DepartmentName,
+            Phong = b.RoomNumber,
+            MaGiuong = b.BedCode,
+            DonGiaNgay = $"{b.DailyRate:N0} đ",
+            TrangThai = b.Status switch
             {
-                b.Id,
-                Khoa = b.DepartmentName,
-                Phong = b.RoomNumber,
-                MaGiuong = b.BedCode,
-                DonGiaNgay = $"{b.DailyRate:N0} đ",
-                TrangThai = b.Status switch
-                {
-                    BedStatus.Available => "Trống",
-                    BedStatus.Occupied => "Đang có BN",
-                    _ => "Bảo trì"
-                },
-                BenhNhan = b.CurrentPatientName ?? "—"
-            }).ToList();
+                BedStatus.Available => "Trống",
+                BedStatus.Occupied => "Đang có BN",
+                _ => "Bảo trì"
+            },
+            BenhNhan = b.CurrentPatientName ?? "—"
+        }).ToList();
 
-            if (_gridBeds.Columns["Id"] is { } bedIdCol) bedIdCol.Visible = false;
-        }
-        finally
-        {
-            _dbGate.Release();
-        }
+        if (_gridBeds.Columns["Id"] is { } bedIdCol) bedIdCol.Visible = false;
         PopulateBedEditor();
     }
 
@@ -373,19 +366,11 @@ public sealed class AdminInpatientBedPage : UserControl
         if (_inpatientService is null) return;
         var deptId = (_cboNewDept.SelectedItem as DeptItem)?.Id ?? 0;
 
-        await _dbGate.WaitAsync();
-        try
+        var res = await CurrentAsync(Service(_inpatientService).CreateBedAsync(deptId, _txtRoom.Text, _txtBedCode.Text, _numDailyRate.Value));
+        if (!res.IsSuccess)
         {
-            var res = await _inpatientService.CreateBedAsync(deptId, _txtRoom.Text, _txtBedCode.Text, _numDailyRate.Value);
-            if (!res.IsSuccess)
-            {
-                MessageBox.Show(res.Error.Message ?? "Không thể thêm giường.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-        }
-        finally
-        {
-            _dbGate.Release();
+            MessageBox.Show(res.Error.Message ?? "Không thể thêm giường.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
         }
 
         MessageBox.Show("Đã thêm giường bệnh mới thành công.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -397,19 +382,11 @@ public sealed class AdminInpatientBedPage : UserControl
         if (_inpatientService is null || !_selectedBedId.HasValue) return;
         var status = _cboBedStatus.SelectedIndex == 1 ? BedStatus.Maintenance : BedStatus.Available;
 
-        await _dbGate.WaitAsync();
-        try
+        var res = await CurrentAsync(Service(_inpatientService).UpdateBedAsync(new UpdateBedRequest(_selectedBedId.Value, _txtRoom.Text, _numDailyRate.Value, status)));
+        if (!res.IsSuccess)
         {
-            var res = await _inpatientService.UpdateBedAsync(new UpdateBedRequest(_selectedBedId.Value, _txtRoom.Text, _numDailyRate.Value, status));
-            if (!res.IsSuccess)
-            {
-                MessageBox.Show(res.Error.Message ?? "Không thể cập nhật giường.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-        }
-        finally
-        {
-            _dbGate.Release();
+            MessageBox.Show(res.Error.Message ?? "Không thể cập nhật giường.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
         }
 
         MessageBox.Show("Đã cập nhật thông tin & đơn giá giường thành công.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -419,24 +396,16 @@ public sealed class AdminInpatientBedPage : UserControl
     private async Task LoadQuotasAsync()
     {
         if (_inpatientService is null) return;
-        await _dbGate.WaitAsync();
-        try
+        _quotas = (await CurrentAsync(Service(_inpatientService).GetDepositQuotasAsync(ct: ReadToken))).ToList();
+        _gridQuotas.DataSource = _quotas.Select(q => new
         {
-            _quotas = (await _inpatientService.GetDepositQuotasAsync()).ToList();
-            _gridQuotas.DataSource = _quotas.Select(q => new
-            {
-                q.DepartmentId,
-                Khoa = q.DepartmentName,
-                DinhMucVienPhi = $"{q.StandardDepositAmount:N0} đ",
-                DinhMucBHYT = $"{q.BhytDepositAmount:N0} đ"
-            }).ToList();
+            q.DepartmentId,
+            Khoa = q.DepartmentName,
+            DinhMucVienPhi = $"{q.StandardDepositAmount:N0} đ",
+            DinhMucBHYT = $"{q.BhytDepositAmount:N0} đ"
+        }).ToList();
 
-            if (_gridQuotas.Columns["DepartmentId"] is { } qDeptCol) qDeptCol.Visible = false;
-        }
-        finally
-        {
-            _dbGate.Release();
-        }
+        if (_gridQuotas.Columns["DepartmentId"] is { } qDeptCol) qDeptCol.Visible = false;
         PopulateQuotaEditor();
     }
 
@@ -469,19 +438,11 @@ public sealed class AdminInpatientBedPage : UserControl
     private async Task SaveSelectedQuotaAsync()
     {
         if (_inpatientService is null || !_selectedQuotaDeptId.HasValue) return;
-        await _dbGate.WaitAsync();
-        try
+        var res = await CurrentAsync(Service(_inpatientService).SaveDepositQuotaAsync(_selectedQuotaDeptId.Value, _numStandardQuota.Value, _numBhytQuota.Value));
+        if (!res.IsSuccess)
         {
-            var res = await _inpatientService.SaveDepositQuotaAsync(_selectedQuotaDeptId.Value, _numStandardQuota.Value, _numBhytQuota.Value);
-            if (!res.IsSuccess)
-            {
-                MessageBox.Show(res.Error.Message ?? "Không thể lưu định mức.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-        }
-        finally
-        {
-            _dbGate.Release();
+            MessageBox.Show(res.Error.Message ?? "Không thể lưu định mức.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
         }
 
         MessageBox.Show("Đã cập nhật định mức tạm ứng thành công. Quầy Thu ngân sẽ tự động áp dụng mức gợi ý mới.",

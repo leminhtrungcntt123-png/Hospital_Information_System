@@ -26,6 +26,9 @@ public partial class DepartmentHeadService
         if (request.BiddingClosesAt <= request.BiddingOpensAt)
             return Result.Failure<int>("INVALID_BIDDING_WINDOW", "Thời điểm đóng cổng đăng ký phải sau thời điểm mở cổng.");
 
+        if (request.BiddingClosesAt > request.EndDate.ToDateTime(TimeOnly.MaxValue))
+            return Result.Failure<int>("INVALID_BIDDING_WINDOW", "Thời điểm đóng cổng đăng ký không được sau ngày kết thúc kỳ làm việc.");
+
         var localNow = LocalNow;
         var today = DateOnly.FromDateTime(localNow);
         if (request.EndDate < today)
@@ -823,12 +826,42 @@ public partial class DepartmentHeadService
                 return Result.Failure<int>("FORBIDDEN", "Bạn không có quyền xuất bản kỳ đăng ký của khoa khác.");
         }
 
-        bool hasPendingBids = await _context.DoctorSchedules
-            .AnyAsync(s => s.PeriodId == periodId && s.Status == DoctorScheduleStatus.Bidding, ct);
+        var localNow = LocalNow;
+        var periodBidding = await _context.DoctorSchedules
+            .Where(s => s.PeriodId == periodId && s.Status == DoctorScheduleStatus.Bidding)
+            .ToListAsync(ct);
+
+        int autoExpiredCount = 0;
+        foreach (var ds in periodBidding.Where(s => s.WorkDate.ToDateTime(s.StartTime) <= localNow))
+        {
+            ds.Status = DoctorScheduleStatus.Expired;
+            _context.AccessLogs.Add(new AccessLog
+            {
+                AccountId = reviewedByAccountId > 0 ? reviewedByAccountId : null,
+                Action = "AUTO_EXPIRE",
+                EntityName = nameof(DoctorSchedule),
+                EntityId = ds.Id,
+                IsSuccess = true,
+                Severity = "INFO",
+                OccurredAt = localNow,
+                Details = $"Bidding -> Expired | Nguồn: PublishSchedulingPeriod | Ca trực đã qua giờ bắt đầu ({ds.WorkDate:dd/MM/yyyy} {ds.StartTime:HH:mm})"
+            });
+            autoExpiredCount++;
+        }
+
+        if (autoExpiredCount > 0)
+            await _context.SaveChangesAsync(ct);
+
+        bool hasPendingBids = periodBidding.Any(s => s.Status == DoctorScheduleStatus.Bidding);
 
         if (hasPendingBids)
+        {
+            string prefix = autoExpiredCount > 0
+                ? $"Đã chuyển {autoExpiredCount} ca quá giờ sang Hết hạn (Expired). "
+                : "";
             return Result.Failure<int>("PENDING_BIDS_EXIST",
-                "Vẫn còn ca đăng ký đang ở trạng thái Chờ duyệt (Bidding). Vui lòng duyệt hoặc từ chối hết trước khi chốt & xuất bản đợt này.");
+                $"{prefix}Vẫn còn ca đăng ký đang ở trạng thái Chờ duyệt (Bidding) chưa qua giờ trực. Vui lòng duyệt hoặc từ chối hết trước khi chốt & xuất bản đợt này.");
+        }
 
         period.Status = SchedulingPeriodStatus.Published;
 

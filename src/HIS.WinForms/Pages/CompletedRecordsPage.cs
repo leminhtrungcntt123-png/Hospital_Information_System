@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
@@ -6,7 +7,7 @@ using HIS.WinForms.Controls;
 
 namespace HIS.WinForms.Pages;
 
-public sealed class CompletedRecordsPage : UserControl
+public sealed class CompletedRecordsPage : OperationPage
 {
     private readonly IDoctorService _doctorService;
     private readonly IDepartmentHeadService _headService;
@@ -31,6 +32,15 @@ public sealed class CompletedRecordsPage : UserControl
         _doctorService = doctorService;
         _headService = headService;
         _session = session;
+        _lblStatus = new Label
+        {
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Font = new Font("Segoe UI", 8.5F),
+            ForeColor = Theme.Muted,
+            Text = "Đang tải..."
+        };
+
 
         Dock = DockStyle.Fill;
         BackColor = Theme.Canvas;
@@ -63,7 +73,7 @@ public sealed class CompletedRecordsPage : UserControl
             if (_cboDoctor.SelectedItem is DoctorListItemDto d)
             {
                 _selectedDoctorId = d.Id;
-                await _dbGate.RunAsync(LoadRecordsAsync);
+                await RunPageAsync(LoadRecordsAsync, _lblStatus);
             }
         };
 
@@ -77,14 +87,15 @@ public sealed class CompletedRecordsPage : UserControl
         _txtSearch.TextChanged += (_, _) => BindFilteredRows();
 
         var btnRefresh = UiHelpers.CreateButton("Làm mới", Theme.Surface, Theme.Navy, 95, 29);
-        btnRefresh.Click += async (_, _) => await _dbGate.RunAsync(LoadRecordsAsync);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadRecordsAsync, _lblStatus);
 
+        _gridRecords = UiHelpers.CreateGrid();
         var btnViewDetail = UiHelpers.CreateButton("Xem chi tiết hồ sơ & KQ CLS", Theme.Blue, Color.White, 210, 29);
         btnViewDetail.Click += async (_, _) =>
         {
             if (_gridRecords.CurrentRow?.Tag is DoctorCompletedRecordDto r)
             {
-                await _dbGate.RunAsync(() => OpenRecordDetailAsync(r.RecordId));
+                await RunPageAsync(() => OpenRecordDetailAsync(r.RecordId), _lblStatus);
             }
         };
 
@@ -96,7 +107,6 @@ public sealed class CompletedRecordsPage : UserControl
             btnViewDetail
         ]);
 
-        _gridRecords = UiHelpers.CreateGrid();
         _gridRecords.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "ID", FillWeight = 25 });
         _gridRecords.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Mã phiếu", FillWeight = 55 });
         _gridRecords.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Bệnh nhân", FillWeight = 85 });
@@ -108,18 +118,10 @@ public sealed class CompletedRecordsPage : UserControl
         _gridRecords.CellDoubleClick += async (_, _) =>
         {
             if (_gridRecords.CurrentRow?.Tag is not DoctorCompletedRecordDto r) return;
-            await _dbGate.RunAsync(() => OpenRecordDetailAsync(r.RecordId));
+            await RunPageAsync(() => OpenRecordDetailAsync(r.RecordId), _lblStatus);
         };
 
         var statusPanel = new Panel { Dock = DockStyle.Bottom, Height = 26, BackColor = Theme.Canvas };
-        _lblStatus = new Label
-        {
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Font = new Font("Segoe UI", 8.5F),
-            ForeColor = Theme.Muted,
-            Text = "Đang tải..."
-        };
         statusPanel.Controls.Add(_lblStatus);
 
         Controls.Add(_gridRecords);
@@ -127,10 +129,8 @@ public sealed class CompletedRecordsPage : UserControl
         Controls.Add(topBar);
         Controls.Add(header);
 
-        Load += async (_, _) => await _dbGate.RunAsync(InitializeAsync);
+        Load += async (_, _) => await RunPageAsync(InitializeAsync, _lblStatus);
     }
-
-    private readonly UiDbGate _dbGate = new();
 
     private async Task InitializeAsync()
     {
@@ -140,12 +140,12 @@ public sealed class CompletedRecordsPage : UserControl
             if (_session.IsAdmin)
             {
                 var list = new List<DoctorListItemDto> { new(0, "-- Tất cả bác sĩ --", "", "", "") };
-                list.AddRange(await _doctorService.GetDoctorsAsync());
+                list.AddRange(await CurrentAsync(Service(_doctorService).GetDoctorsAsync(cancellationToken: ReadToken)));
                 _doctors = list;
             }
             else if (_session.IsDepartmentHead)
             {
-                var deptId = await _headService.ResolveDepartmentIdByAccountIdAsync(_session.AccountId);
+                var deptId = await CurrentAsync(Service(_headService).ResolveDepartmentIdByAccountIdAsync(_session.AccountId, ct: ReadToken));
                 if (deptId <= 0)
                 {
                     _doctors = [];
@@ -157,15 +157,15 @@ public sealed class CompletedRecordsPage : UserControl
                 }
                 _departmentId = deptId;
                 var list = new List<DoctorListItemDto> { new(0, "-- Tất cả bác sĩ trong khoa --", "", "", "") };
-                list.AddRange(await _headService.GetDoctorsInDepartmentAsync(deptId));
+                list.AddRange(await CurrentAsync(Service(_headService).GetDoctorsInDepartmentAsync(deptId, ct: ReadToken)));
                 _doctors = list;
             }
             else
             {
-                var deptId = await _headService.ResolveDepartmentIdByAccountIdAsync(_session.AccountId);
+                var deptId = await CurrentAsync(Service(_headService).ResolveDepartmentIdByAccountIdAsync(_session.AccountId, ct: ReadToken));
                 var allDoctors = deptId > 0
-                    ? await _headService.GetDoctorsInDepartmentAsync(deptId)
-                    : await _doctorService.GetDoctorsAsync();
+                    ? await CurrentAsync(Service(_headService).GetDoctorsInDepartmentAsync(deptId, ct: ReadToken))
+                    : await CurrentAsync(Service(_doctorService).GetDoctorsAsync(cancellationToken: ReadToken));
                 _doctors = allDoctors.Where(d => d.AccountId == _session.AccountId).ToList();
             }
 
@@ -194,7 +194,7 @@ public sealed class CompletedRecordsPage : UserControl
 
             await LoadRecordsAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi tải hồ sơ bệnh án: {ex.Message}";
             _lblStatus.ForeColor = Theme.Red;
@@ -216,10 +216,10 @@ public sealed class CompletedRecordsPage : UserControl
 
         try
         {
-            _allRecords = await _doctorService.GetCompletedMedicalRecordsAsync(_selectedDoctorId, _departmentId);
+            _allRecords = await CurrentAsync(Service(_doctorService).GetCompletedMedicalRecordsAsync(_selectedDoctorId, _departmentId, cancellationToken: ReadToken));
             BindFilteredRows();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi tải hồ sơ bệnh án: {ex.Message}";
             _lblStatus.ForeColor = Theme.Red;
@@ -228,7 +228,7 @@ public sealed class CompletedRecordsPage : UserControl
 
     private async Task OpenRecordDetailAsync(int recordId)
     {
-        var detail = await _doctorService.GetMedicalRecordDetailAsync(recordId);
+        var detail = await CurrentAsync(Service(_doctorService).GetMedicalRecordDetailAsync(recordId, cancellationToken: ReadToken));
         if (detail == null)
         {
             MessageBox.Show(this, "Không tìm thấy chi tiết hồ sơ bệnh án.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);

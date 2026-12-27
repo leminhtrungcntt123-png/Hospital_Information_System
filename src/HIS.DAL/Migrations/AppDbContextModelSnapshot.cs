@@ -1065,7 +1065,7 @@ namespace HIS.DAL.Migrations
 
                             t.HasCheckConstraint("ck_doctor_schedules_shift", "shift IN ('MORNING','AFTERNOON')");
 
-                            t.HasCheckConstraint("ck_doctor_schedules_status", "status IN ('BIDDING','APPROVED','REJECTED','REALLOCATED','CANCELLED')");
+                            t.HasCheckConstraint("ck_doctor_schedules_status", "status IN ('BIDDING','APPROVED','REJECTED','REALLOCATED','CANCELLED','EXPIRED')");
 
                             t.HasCheckConstraint("ck_schedule_time", "end_time > start_time");
                         });

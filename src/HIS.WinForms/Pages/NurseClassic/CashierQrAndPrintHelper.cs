@@ -28,7 +28,7 @@ internal static class CashierQrAndPrintHelper
         return $"https://img.vietqr.io/image/{VietQrConfig.BankId}-{VietQrConfig.AccountNo}-{VietQrConfig.Template}.png?amount={rounded}&addInfo={info}&accountName={name}";
     }
 
-    public static async Task LoadQrIntoPictureBoxAsync(PictureBox pic, decimal amount, string transferContent)
+    public static async Task LoadQrIntoPictureBoxAsync(PictureBox pic, decimal amount, string transferContent, CancellationToken ct = default)
     {
         if (pic.IsDisposed || pic.Disposing) return;
         DrawFallbackQr(pic, amount, transferContent, "Đang tải mã VietQR...");
@@ -36,7 +36,8 @@ internal static class CashierQrAndPrintHelper
         try
         {
             string url = BuildVietQrUrl(amount, transferContent);
-            using var resp = await QrHttpClient.GetAsync(url);
+            using var resp = await QrHttpClient.GetAsync(url, ct);
+            ct.ThrowIfCancellationRequested();
             if (!resp.IsSuccessStatusCode)
             {
                 if (!pic.IsDisposed)
@@ -44,7 +45,8 @@ internal static class CashierQrAndPrintHelper
                 return;
             }
 
-            await using var stream = await resp.Content.ReadAsStreamAsync();
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            ct.ThrowIfCancellationRequested();
             using var img = Image.FromStream(stream);
             var clone = new Bitmap(img);
             if (pic.IsDisposed || pic.Disposing)
@@ -59,7 +61,7 @@ internal static class CashierQrAndPrintHelper
         }
         catch
         {
-            if (!pic.IsDisposed && !pic.Disposing)
+            if (!ct.IsCancellationRequested && !pic.IsDisposed && !pic.Disposing)
                 DrawFallbackQr(pic, amount, transferContent, "VietQR (Chế độ ngoại tuyến)");
         }
     }

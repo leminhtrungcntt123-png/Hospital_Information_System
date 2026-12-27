@@ -194,7 +194,20 @@ public class SystemConfigurationService : ISystemConfigurationService
             .ToListAsync(ct);
     }
 
-    public async Task<Result<SystemConfigItemDto>> UpdateAsync(UpdateSystemConfigRequest request, CancellationToken ct = default)
+    public Task<Result<SystemConfigItemDto>> UpdateAsync(UpdateSystemConfigRequest request, CancellationToken ct = default)
+    {
+        // Retry the complete transaction, including the row locks and version check.
+        var strategy = _context.Database.CreateExecutionStrategy();
+        bool retry = false;
+        return strategy.ExecuteAsync(async token =>
+        {
+            if (retry) _context.ChangeTracker.Clear();
+            retry = true;
+            return await UpdateCoreAsync(request, token);
+        }, ct);
+    }
+
+    private async Task<Result<SystemConfigItemDto>> UpdateCoreAsync(UpdateSystemConfigRequest request, CancellationToken ct)
     {
         var actor = await _context.Accounts
             .AsNoTracking()
@@ -221,11 +234,12 @@ public class SystemConfigurationService : ISystemConfigurationService
             List<SystemConfiguration> lockedRows;
             if (_context.Database.IsNpgsql())
             {
+                // SELECT * omits PostgreSQL system columns. EF maps RowVersion to xmin.
                 if (isSlotPair)
                 {
                     lockedRows = await _context.SystemConfigurations
                         .FromSqlInterpolated($@"
-                            SELECT * FROM system_configurations
+                            SELECT *, xmin FROM system_configurations
                             WHERE config_key IN ('BOOKING_DEFAULT_MAX_PATIENTS', 'BOOKING_DEFAULT_ONLINE_SLOTS')
                             ORDER BY config_key
                             FOR UPDATE")
@@ -235,7 +249,7 @@ public class SystemConfigurationService : ISystemConfigurationService
                 {
                     lockedRows = await _context.SystemConfigurations
                         .FromSqlInterpolated($@"
-                            SELECT * FROM system_configurations
+                            SELECT *, xmin FROM system_configurations
                             WHERE config_key IN ('AFTERNOON_SHIFT_END', 'AFTERNOON_SHIFT_START', 'MORNING_SHIFT_END', 'MORNING_SHIFT_START')
                             ORDER BY config_key
                             FOR UPDATE")
@@ -245,7 +259,7 @@ public class SystemConfigurationService : ISystemConfigurationService
                 {
                     lockedRows = await _context.SystemConfigurations
                         .FromSqlInterpolated($@"
-                            SELECT * FROM system_configurations
+                            SELECT *, xmin FROM system_configurations
                             WHERE config_key = {normalizedKey}
                             FOR UPDATE")
                         .ToListAsync(ct);
