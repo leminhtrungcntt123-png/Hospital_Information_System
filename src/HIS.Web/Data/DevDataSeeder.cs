@@ -429,7 +429,8 @@ public static class DevDataSeeder
                     CheckedInAt = todayMorning,
                     BookingChannel = BookingChannel.Web,
                     VisitType = VisitType.Scheduled,
-                    QueueNumber = "O01",
+                    QueueNumber = "A001",
+                    QueueSequence = 1,
                     Reason = "Đau tức ngực, khó thở nhẹ khi gắng sức",
                     CreatedAt = todayMorning
                 };
@@ -444,7 +445,8 @@ public static class DevDataSeeder
                     StatusId = (int)AppointmentStatusId.CheckedIn,
                     BookingChannel = BookingChannel.OnSite,
                     VisitType = VisitType.WalkIn,
-                    QueueNumber = "W02",
+                    QueueNumber = "B002",
+                    QueueSequence = 2,
                     Reason = "Khám tổng quát định kỳ",
                     CreatedAt = todayMorning.AddMinutes(30)
                 };
@@ -466,7 +468,8 @@ public static class DevDataSeeder
                     StatusId = (int)AppointmentStatusId.Completed,
                     BookingChannel = BookingChannel.Web,
                     VisitType = VisitType.Scheduled,
-                    QueueNumber = "O05",
+                    QueueNumber = "A005",
+                    QueueSequence = 5,
                     Reason = "Tái khám huyết áp",
                     CreatedAt = DateTime.Now.AddDays(-2)
                 };
@@ -481,7 +484,8 @@ public static class DevDataSeeder
                     StatusId = (int)AppointmentStatusId.Completed,
                     BookingChannel = BookingChannel.Web,
                     VisitType = VisitType.Scheduled,
-                    QueueNumber = "O03",
+                    QueueNumber = "A003",
+                    QueueSequence = 3,
                     Reason = "Khám sức khỏe",
                     CreatedAt = DateTime.Now.AddDays(-10)
                 };

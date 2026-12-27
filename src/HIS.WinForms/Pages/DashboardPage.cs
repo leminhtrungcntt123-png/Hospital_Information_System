@@ -48,7 +48,7 @@ public partial class DashboardPage : UserControl
         if (inpatientService is null) return;
         try
         {
-            var summary = await inpatientService.GetBedOccupancySummaryAsync();
+            var summary = await inpatientService.GetBedOccupancySummaryAsync(_session?.AccountId ?? 0);
             if (IsDisposed || Disposing) return;
             lblInpatientValue.Text = summary.ActiveInpatientsCount.ToString();
             lblInpatientMeta.Text = $"Công suất giường {summary.OccupancyRatePercent:0.#}% ({summary.OccupiedBeds}/{summary.TotalActiveBeds})";

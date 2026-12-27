@@ -10,7 +10,8 @@ public record RegisterPatientRequest(
     string PhoneNumber = "",
     string? Email = null,
     string? NationalId = null,
-    string? Address = null
+    string? Address = null,
+    bool ConsentAccepted = false
 );
 
 public record LoginRequest(string Username, string Password);

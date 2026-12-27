@@ -18,6 +18,9 @@ public sealed class InpatientBedMapPage : UserControl
     private readonly IInpatientService? _inpatientService;
     private readonly IDepartmentService? _departmentService;
     private readonly Action<int>? _onOpenAdmission;
+    private readonly int _actorAccountId;
+    private readonly bool _isHospitalWide;
+    private int? _scopedDepartmentId;
     private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private Label _lblTotalBeds = null!;
@@ -37,11 +40,15 @@ public sealed class InpatientBedMapPage : UserControl
     public InpatientBedMapPage(
         IInpatientService? inpatientService = null,
         IDepartmentService? departmentService = null,
-        Action<int>? onOpenAdmission = null)
+        Action<int>? onOpenAdmission = null,
+        int actorAccountId = 0)
     {
         _inpatientService = inpatientService;
         _departmentService = departmentService;
         _onOpenAdmission = onOpenAdmission;
+        _actorAccountId = actorAccountId > 0 ? actorAccountId : (UserSession.Current?.AccountId ?? 0);
+        _isHospitalWide = UserSession.Current is not null && UserSession.Current.IsAdmin;
+        _scopedDepartmentId = UserSession.Current?.DepartmentId;
 
         Dock = DockStyle.Fill;
         BackColor = ThemeColors.ContentBackground;
@@ -106,13 +113,17 @@ public sealed class InpatientBedMapPage : UserControl
             ClassicPageShell.CreateFilterLabel("Khoa:"),
             _cboDept,
             ClassicPageShell.CreateFilterLabel("Trạng thái:"),
-            _cboStatus
+            _cboStatus,
+            CreateLegendChip("● Trống", ThemeColors.Success, ThemeColors.SoftGreenSurface),
+            CreateLegendChip("● Đang có bệnh nhân", ThemeColors.Danger, Color.FromArgb(254, 242, 242)),
+            CreateLegendChip("● Đang bảo trì", ThemeColors.Warning, ThemeColors.SoftWarningSurface)
         });
 
         _gridBeds = shell.Grid;
         _gridBeds.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
         _gridBeds.SelectionChanged += (_, _) => UpdateOpenButtonState();
         _gridBeds.CellDoubleClick += (_, _) => OpenSelectedBedAdmission();
+        _gridBeds.CellFormatting += FormatBedStatusCell;
 
         _lblCount = shell.RecordCountLabel;
         _lblStatus = shell.ConnectionStatusLabel;
@@ -128,15 +139,39 @@ public sealed class InpatientBedMapPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
+            if (!_isHospitalWide && (!_scopedDepartmentId.HasValue || _scopedDepartmentId.Value <= 0))
+            {
+                var doc = await _inpatientService.ResolveDoctorByAccountAsync(_actorAccountId);
+                var nurse = doc is null ? await _inpatientService.ResolveNurseByAccountAsync(_actorAccountId) : null;
+                _scopedDepartmentId = doc?.DepartmentId ?? nurse?.DepartmentId;
+            }
+
             _suppressReload = true;
             _cboDept.Items.Clear();
-            _cboDept.Items.Add(new DeptItem(null, "Tất cả khoa"));
-            if (_departmentService != null)
+            var depts = _departmentService != null
+                ? (await _departmentService.GetDepartmentsAsync()).ToList()
+                : new List<DepartmentListItemDto>();
+
+            if (_isHospitalWide)
             {
-                var depts = await _departmentService.GetDepartmentsAsync();
+                _cboDept.Items.Add(new DeptItem(null, "Tất cả khoa"));
                 foreach (var d in depts) _cboDept.Items.Add(new DeptItem(d.Id, d.Name));
+                _cboDept.Enabled = true;
             }
-            _cboDept.SelectedIndex = 0;
+            else if (_scopedDepartmentId.HasValue && _scopedDepartmentId.Value > 0)
+            {
+                var own = depts.FirstOrDefault(d => d.Id == _scopedDepartmentId.Value);
+                var name = own?.Name ?? UserSession.Current?.DepartmentName ?? $"Khoa #{_scopedDepartmentId.Value}";
+                _cboDept.Items.Add(new DeptItem(_scopedDepartmentId.Value, name));
+                _cboDept.Enabled = false;
+            }
+            else
+            {
+                _cboDept.Items.Add(new DeptItem(-1, "Không có phạm vi khoa hợp lệ"));
+                _cboDept.Enabled = false;
+            }
+
+            if (_cboDept.Items.Count > 0) _cboDept.SelectedIndex = 0;
             _suppressReload = false;
         }
         finally
@@ -154,7 +189,9 @@ public sealed class InpatientBedMapPage : UserControl
         await _dbGate.WaitAsync();
         try
         {
-            var deptId = (_cboDept.SelectedItem as DeptItem)?.Id;
+            var deptId = _isHospitalWide
+                ? (_cboDept.SelectedItem as DeptItem)?.Id
+                : _scopedDepartmentId;
             BedStatus? status = _cboStatus.SelectedIndex switch
             {
                 1 => BedStatus.Available,
@@ -163,13 +200,13 @@ public sealed class InpatientBedMapPage : UserControl
                 _ => null
             };
 
-            var summary = await _inpatientService.GetBedOccupancySummaryAsync(deptId);
+            var summary = await _inpatientService.GetBedOccupancySummaryAsync(_actorAccountId, deptId);
             _lblTotalBeds.Text = summary.TotalActiveBeds.ToString();
             _lblOccupiedBeds.Text = summary.OccupiedBeds.ToString();
             _lblAvailableBeds.Text = summary.AvailableBeds.ToString();
             _lblOccupancyRate.Text = $"{summary.OccupancyRatePercent:0.0}%";
 
-            var beds = await _inpatientService.GetBedsAsync(deptId, status);
+            var beds = await _inpatientService.GetBedsAsync(_actorAccountId, deptId, status);
             _beds = beds.ToList();
 
             _gridBeds.DataSource = _beds.Select(b => new
@@ -191,11 +228,11 @@ public sealed class InpatientBedMapPage : UserControl
             DataGridViewHelper.ApplyFixedColumns(_gridBeds,
                 ("Id", "Id", 0, DataGridViewContentAlignment.MiddleLeft),
                 ("CurrentAdmissionId", "AdmId", 0, DataGridViewContentAlignment.MiddleLeft),
-                ("Khoa", "Khoa điều trị", 180, DataGridViewContentAlignment.MiddleLeft),
+                ("Khoa", "Khoa điều trị", 185, DataGridViewContentAlignment.MiddleLeft),
                 ("Phong", "Phòng", 100, DataGridViewContentAlignment.MiddleCenter),
-                ("MaGiuong", "Mã giường", 110, DataGridViewContentAlignment.MiddleCenter),
-                ("TrangThai", "Trạng thái giường", 150, DataGridViewContentAlignment.MiddleCenter),
-                ("BenhNhanDangNam", "Bệnh nhân đang nằm", 240, DataGridViewContentAlignment.MiddleLeft));
+                ("MaGiuong", "Mã giường", 130, DataGridViewContentAlignment.MiddleCenter),
+                ("TrangThai", "Trạng thái giường", 190, DataGridViewContentAlignment.MiddleCenter),
+                ("BenhNhanDangNam", "Bệnh nhân đang nằm", 250, DataGridViewContentAlignment.MiddleLeft));
 
             if (_gridBeds.Columns["Id"] is { } idCol) idCol.Visible = false;
             if (_gridBeds.Columns["CurrentAdmissionId"] is { } admCol) admCol.Visible = false;
@@ -290,6 +327,44 @@ public sealed class InpatientBedMapPage : UserControl
         card.Controls.Add(layout);
         return card;
     }
+
+    private void FormatBedStatusCell(object? sender, DataGridViewCellFormattingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+        if (_gridBeds.Columns[e.ColumnIndex].Name != "TrangThai" || e.Value is not string text || e.CellStyle is null) return;
+
+        if (text.Contains("Trống", StringComparison.OrdinalIgnoreCase))
+        {
+            e.CellStyle.ForeColor = ThemeColors.Success;
+            e.CellStyle.BackColor = ThemeColors.SoftGreenSurface;
+            e.CellStyle.Font = UiHelper.BodyBoldFont;
+        }
+        else if (text.Contains("bệnh nhân", StringComparison.OrdinalIgnoreCase))
+        {
+            e.CellStyle.ForeColor = ThemeColors.Danger;
+            e.CellStyle.BackColor = Color.FromArgb(254, 242, 242);
+            e.CellStyle.Font = UiHelper.BodyBoldFont;
+        }
+        else if (text.Contains("Bảo trì", StringComparison.OrdinalIgnoreCase))
+        {
+            e.CellStyle.ForeColor = ThemeColors.Warning;
+            e.CellStyle.BackColor = ThemeColors.SoftWarningSurface;
+            e.CellStyle.Font = UiHelper.BodyBoldFont;
+        }
+    }
+
+    private static Label CreateLegendChip(string text, Color foreColor, Color backColor) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        ForeColor = foreColor,
+        BackColor = backColor,
+        Font = new Font("Segoe UI", 8.8F, FontStyle.Bold),
+        Padding = new Padding(8, 4, 8, 4),
+        Margin = new Padding(4, 3, 2, 3),
+        BorderStyle = BorderStyle.FixedSingle,
+        UseMnemonic = false
+    };
 
     private sealed record DeptItem(int? Id, string Text)
     {

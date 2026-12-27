@@ -27,6 +27,10 @@ public class RegisterPatientRequestValidator : AbstractValidator<RegisterPatient
         RuleFor(x => x.Email)
             .EmailAddress().WithMessage("Email không hợp lệ")
             .When(x => !string.IsNullOrEmpty(x.Email));
+
+        RuleFor(x => x.ConsentAccepted)
+            .Equal(true)
+            .WithMessage("Vui lòng đồng ý xử lý dữ liệu cá nhân và dữ liệu sức khỏe theo Luật BVDLCN số 91/2025/QH15");
     }
 }
 

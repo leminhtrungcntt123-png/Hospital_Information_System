@@ -52,5 +52,27 @@ public class InpatientAdmissionConfiguration : IEntityTypeConfiguration<Inpatien
 
         builder.HasIndex(e => new { e.DepartmentId, e.Status })
             .HasDatabaseName("idx_inpatient_admissions_dept_status");
+
+        builder.HasIndex(e => e.BedId)
+            .HasDatabaseName("ix_inpatient_admissions_bed_id");
+        builder.HasIndex(e => e.PatientId)
+            .HasDatabaseName("ix_inpatient_admissions_patient_id");
+        builder.HasIndex(e => e.SourceAppointmentId)
+            .HasDatabaseName("ix_inpatient_admissions_source_appointment_id");
+
+        builder.HasIndex(e => e.BedId, "uq_inpatient_admissions_active_bed")
+            .IsUnique()
+            .HasFilter("status = 'Admitted'")
+            .HasDatabaseName("uq_inpatient_admissions_active_bed");
+
+        builder.HasIndex(e => e.PatientId, "uq_inpatient_admissions_active_patient")
+            .IsUnique()
+            .HasFilter("status = 'Admitted'")
+            .HasDatabaseName("uq_inpatient_admissions_active_patient");
+
+        builder.HasIndex(e => e.SourceAppointmentId, "uq_inpatient_admissions_source_appointment")
+            .IsUnique()
+            .HasFilter("source_appointment_id IS NOT NULL")
+            .HasDatabaseName("uq_inpatient_admissions_source_appointment");
     }
 }

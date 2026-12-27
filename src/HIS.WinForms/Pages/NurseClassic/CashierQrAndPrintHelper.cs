@@ -1,111 +1,62 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Printing;
-using System.Net.Http;
 using System.Text;
+using HIS.BLL.Common;
 using HIS.BLL.DTOs;
+using HIS.BLL.Options;
 using HIS.Domain;
+using QRCoder;
 
 namespace HIS.WinForms.Pages.NurseClassic;
 
-internal static class VietQrConfig
-{
-    // Có thể thay bằng thông tin ngân hàng / mã QR thật của bệnh viện sau
-    public static string BankId { get; set; } = "MB";
-    public static string AccountNo { get; set; } = "0123456789";
-    public static string AccountName { get; set; } = "BENH VIEN DA KHOA TRUNG TAM";
-    public static string Template { get; set; } = "compact2";
-}
-
 internal static class CashierQrAndPrintHelper
 {
-    private static readonly HttpClient QrHttpClient = new() { Timeout = TimeSpan.FromSeconds(4) };
-
-    public static string BuildVietQrUrl(decimal amount, string transferContent)
-    {
-        long rounded = Math.Max(0, (long)Math.Round(amount, MidpointRounding.AwayFromZero));
-        string info = Uri.EscapeDataString(transferContent);
-        string name = Uri.EscapeDataString(VietQrConfig.AccountName);
-        return $"https://img.vietqr.io/image/{VietQrConfig.BankId}-{VietQrConfig.AccountNo}-{VietQrConfig.Template}.png?amount={rounded}&addInfo={info}&accountName={name}";
-    }
-
-    public static async Task LoadQrIntoPictureBoxAsync(PictureBox pic, decimal amount, string transferContent)
+    public static void ClearQrPictureBox(PictureBox pic)
     {
         if (pic.IsDisposed || pic.Disposing) return;
-        DrawFallbackQr(pic, amount, transferContent, "Đang tải mã VietQR...");
-
-        try
-        {
-            string url = BuildVietQrUrl(amount, transferContent);
-            using var resp = await QrHttpClient.GetAsync(url);
-            if (!resp.IsSuccessStatusCode)
-            {
-                if (!pic.IsDisposed)
-                    DrawFallbackQr(pic, amount, transferContent, "VietQR — Chuyển khoản");
-                return;
-            }
-
-            await using var stream = await resp.Content.ReadAsStreamAsync();
-            using var img = Image.FromStream(stream);
-            var clone = new Bitmap(img);
-            if (pic.IsDisposed || pic.Disposing)
-            {
-                clone.Dispose();
-                return;
-            }
-
-            var old = pic.Image;
-            pic.Image = clone;
-            old?.Dispose();
-        }
-        catch
-        {
-            if (!pic.IsDisposed && !pic.Disposing)
-                DrawFallbackQr(pic, amount, transferContent, "VietQR — Chuyển khoản");
-        }
+        var old = pic.Image;
+        pic.Image = null;
+        old?.Dispose();
     }
 
-    private static void DrawFallbackQr(PictureBox pic, decimal amount, string transferContent, string caption)
+    public static bool TryRenderOfflineVietQr(
+        PictureBox pic,
+        BillingOptions? options,
+        decimal amount,
+        string transferContent,
+        out string? payload,
+        out string? error)
     {
-        int w = Math.Max(220, pic.Width);
-        int h = Math.Max(220, pic.Height);
-        var bmp = new Bitmap(w, h);
-        using var g = Graphics.FromImage(bmp);
-        g.Clear(Color.White);
-        using var borderPen = new Pen(Color.FromArgb(27, 110, 194), 2);
-        g.DrawRectangle(borderPen, 2, 2, w - 5, h - 5);
-
-        using var titleFont = new Font("Segoe UI", 9.5F, FontStyle.Bold);
-        using var textFont = new Font("Segoe UI", 8.2F, FontStyle.Regular);
-        using var blueBrush = new SolidBrush(Color.FromArgb(27, 110, 194));
-        using var darkBrush = new SolidBrush(Color.FromArgb(30, 41, 59));
-
-        g.DrawString(caption, titleFont, blueBrush, new RectangleF(8, 8, w - 16, 22),
-            new StringFormat { Alignment = StringAlignment.Center });
-
-        int boxSize = 100;
-        int startX = (w - boxSize) / 2;
-        int startY = 34;
-        int cell = 5;
-        int n = boxSize / cell;
-        int hash = transferContent.GetHashCode();
-        for (int r = 0; r < n; r++)
+        ClearQrPictureBox(pic);
+        if (!VietQrBuilder.TryGeneratePayload(options, amount, transferContent, out payload, out error) || string.IsNullOrEmpty(payload))
         {
-            for (int c = 0; c < n; c++)
-            {
-                bool isFinder = (r < 5 && c < 5) || (r < 5 && c >= n - 5) || (r >= n - 5 && c < 5);
-                bool bit = isFinder || (((r * 31 + c * 17 + hash) & 3) == 0);
-                if (bit)
-                    g.FillRectangle(darkBrush, startX + c * cell, startY + r * cell, cell - 1, cell - 1);
-            }
+            return false;
         }
 
-        string info = $"NH: {VietQrConfig.BankId} · STK: {VietQrConfig.AccountNo}\nSố tiền: {amount:N0} đ\nND: {transferContent}";
-        g.DrawString(info, textFont, darkBrush, new RectangleF(8, startY + boxSize + 8, w - 16, h - startY - boxSize - 12),
-            new StringFormat { Alignment = StringAlignment.Center });
+        if (pic.IsDisposed || pic.Disposing)
+        {
+            error = "Khung hiển thị QR đã đóng.";
+            return false;
+        }
 
-        var old = pic.Image;
-        pic.Image = bmp;
-        old?.Dispose();
+        using var qrGenerator = new QRCodeGenerator();
+        using var qrCodeData = qrGenerator.CreateQrCode(payload, QRCodeGenerator.ECCLevel.M);
+        using var qrCode = new PngByteQRCode(qrCodeData);
+        byte[] pngBytes = qrCode.GetGraphic(10);
+
+        using var ms = new MemoryStream(pngBytes);
+        using var img = Image.FromStream(ms);
+        pic.Image = new Bitmap(img);
+        return true;
+    }
+
+    public static string FormatAccountSummary(BillingOptions? options, decimal amount, string transferContent, string amountLabel = "Số tiền tự động")
+    {
+        if (options == null) return "Chưa cấu hình tài khoản ngân hàng (BillingOptions).";
+        string bankDisplay = string.IsNullOrWhiteSpace(options.BankName)
+            ? options.BankCode
+            : $"{options.BankName} ({options.BankCode})";
+        return $"Ngân hàng: {bankDisplay}\nSố TK: {options.AccountNumber}\nChủ TK: {options.AccountName}\n{amountLabel}: {amount:N0} đ\nNội dung: {VietQrBuilder.SanitizeMessage(transferContent)}";
     }
 
     public static Control BuildOutpatientInvoiceSheetControl(InvoiceDetailDto detail, string cashierFallback)

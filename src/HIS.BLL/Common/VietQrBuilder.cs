@@ -1,7 +1,15 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using HIS.BLL.Options;
 
 namespace HIS.BLL.Common;
+
+public sealed record VietQrParsedPayload(
+    string BankBin,
+    string AccountNumber,
+    decimal Amount,
+    string Purpose,
+    bool CrcValid);
 
 /// <summary>
 /// Trình tạo mã VietQR theo chuẩn EMVCo QR Code (QRIBFTTA / Napas 247).
@@ -218,6 +226,130 @@ public static class VietQrBuilder
             clean = clean[..25].Trim();
 
         return clean;
+    }
+
+    /// <summary>
+    /// Kiểm tra cấu hình BillingOptions và dữ liệu thanh toán trước khi tạo chuỗi VietQR EMVCo cục bộ.
+    /// Không phát sinh mã khi thiếu cấu hình ngân hàng, số tiền không hợp lệ hoặc thiếu nội dung chuyển khoản.
+    /// </summary>
+    public static bool TryGeneratePayload(
+        BillingOptions? options,
+        decimal amount,
+        string? message,
+        out string? payload,
+        out string? error)
+    {
+        payload = null;
+        error = null;
+
+        if (options == null)
+        {
+            error = "Chưa cấu hình BillingOptions cho tài khoản nhận chuyển khoản.";
+            return false;
+        }
+
+        var bankBin = GetBankBin(options.BankCode);
+        if (string.IsNullOrEmpty(bankBin))
+        {
+            error = $"Mã ngân hàng '{options.BankCode}' trong BillingOptions không hợp lệ.";
+            return false;
+        }
+
+        var accountNo = (options.AccountNumber ?? string.Empty).Trim();
+        if (accountNo.Length < 4 || accountNo.Length > 32 || !accountNo.All(char.IsLetterOrDigit))
+        {
+            error = "Số tài khoản thụ hưởng trong BillingOptions không hợp lệ.";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(options.AccountName))
+        {
+            error = "Tên chủ tài khoản thụ hưởng trong BillingOptions không được để trống.";
+            return false;
+        }
+
+        var roundedAmount = Math.Round(amount, 0, MidpointRounding.AwayFromZero);
+        if (roundedAmount <= 0)
+        {
+            error = "Số tiền thanh toán qua VietQR phải lớn hơn 0 đ.";
+            return false;
+        }
+
+        var cleanMsg = SanitizeMessage(message);
+        if (string.IsNullOrEmpty(cleanMsg))
+        {
+            error = "Nội dung chuyển khoản không được để trống.";
+            return false;
+        }
+
+        payload = GeneratePayload(options.BankCode, accountNo, roundedAmount, cleanMsg);
+        return true;
+    }
+
+    /// <summary>
+    /// Giải mã chuỗi EMVCo VietQR độc lập (TLV + kiểm tra CRC16-CCITT) để đối chiếu ngân hàng, số tài khoản, số tiền và nội dung.
+    /// </summary>
+    public static VietQrParsedPayload? ParsePayload(string? payload)
+    {
+        if (string.IsNullOrWhiteSpace(payload) || payload.Length < 12)
+            return null;
+
+        var topFields = ParseTlv(payload);
+        if (topFields == null || !topFields.TryGetValue("63", out var crcValue) || crcValue.Length != 4)
+            return null;
+
+        var expectedCrc = ComputeCrc16(payload[..^4]);
+        bool crcValid = string.Equals(expectedCrc, crcValue, StringComparison.OrdinalIgnoreCase);
+
+        string bankBin = string.Empty;
+        string accountNumber = string.Empty;
+        if (topFields.TryGetValue("38", out var field38))
+        {
+            var f38 = ParseTlv(field38);
+            if (f38 != null && f38.TryGetValue("01", out var beneficiary))
+            {
+                var bene = ParseTlv(beneficiary);
+                if (bene != null)
+                {
+                    bene.TryGetValue("00", out bankBin!);
+                    bene.TryGetValue("01", out accountNumber!);
+                }
+            }
+        }
+
+        decimal amount = 0m;
+        if (topFields.TryGetValue("54", out var amountStr))
+        {
+            decimal.TryParse(amountStr, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out amount);
+        }
+
+        string purpose = string.Empty;
+        if (topFields.TryGetValue("62", out var field62))
+        {
+            var f62 = ParseTlv(field62);
+            if (f62 != null && f62.TryGetValue("08", out var p))
+            {
+                purpose = p;
+            }
+        }
+
+        return new VietQrParsedPayload(bankBin ?? string.Empty, accountNumber ?? string.Empty, amount, purpose, crcValid);
+    }
+
+    private static Dictionary<string, string>? ParseTlv(string input)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        int idx = 0;
+        while (idx + 4 <= input.Length)
+        {
+            string tag = input.Substring(idx, 2);
+            if (!int.TryParse(input.AsSpan(idx + 2, 2), out int len) || len < 0 || idx + 4 + len > input.Length)
+                return null;
+            string val = input.Substring(idx + 4, len);
+            result[tag] = val;
+            idx += 4 + len;
+        }
+        return idx == input.Length ? result : null;
     }
 }
 

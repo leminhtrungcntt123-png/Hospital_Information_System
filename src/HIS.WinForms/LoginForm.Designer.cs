@@ -289,8 +289,9 @@ partial class LoginForm
         lblError.ForeColor = Color.FromArgb(197, 61, 70);
         lblError.Location = new Point(56, 298);
         lblError.Name = "lblError";
-        lblError.Size = new Size(388, 38);
+        lblError.Size = new Size(388, 56);
         lblError.TabIndex = 8;
+        lblError.UseMnemonic = false;
         // 
         // btnLogin
         // 
@@ -301,7 +302,7 @@ partial class LoginForm
         btnLogin.FlatStyle = FlatStyle.Flat;
         btnLogin.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
         btnLogin.ForeColor = Color.White;
-        btnLogin.Location = new Point(56, 342);
+        btnLogin.Location = new Point(56, 360);
         btnLogin.Name = "btnLogin";
         btnLogin.Size = new Size(388, 46);
         btnLogin.TabIndex = 9;

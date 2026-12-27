@@ -570,14 +570,17 @@ public partial class MainForm : Form
         accountAvatar.Text = GetInitials(_session.FullName);
     }
 
+    private bool UsesClassicShell() =>
+        _session?.IsAdmin == true
+        || _session?.IsNurse == true
+        || _session?.IsCashierAccount == true
+        || _session?.IsDoctor == true
+        || _session?.IsDepartmentHead == true;
+
     private void ApplyPermissions()
     {
         bool isAdmin = _session?.IsAdmin ?? false;
-        bool isNurse = _session?.IsNurse ?? false;
-        bool isCashier = _session?.IsCashierAccount ?? false;
-        bool isDepartmentHead = _session?.IsDepartmentHead == true;
-        bool isDoctor = _session?.IsDoctor == true;
-        if (isAdmin || isNurse || isCashier || isDepartmentHead || isDoctor)
+        if (UsesClassicShell())
         {
             EnsureAdminClassicShell();
             return;
@@ -624,11 +627,7 @@ public partial class MainForm : Form
 
     private void NavigateDefaultLandingPage()
     {
-        if (_session?.IsAdmin == true
-            || _session?.IsNurse == true
-            || _session?.IsCashierAccount == true
-            || _session?.IsDepartmentHead == true
-            || _session?.IsDoctor == true)
+        if (UsesClassicShell())
         {
             NavigateAdminDefault();
             return;
@@ -861,7 +860,16 @@ public partial class MainForm : Form
         return $"{parts[^2][0]}{parts[^1][0]}".ToUpperInvariant();
     }
 
-    private void ClockTimer_Tick(object? sender, EventArgs e) => UpdateClock();
+    private void ClockTimer_Tick(object? sender, EventArgs e)
+    {
+        UpdateClock();
+        _sessionCheckTickCounter++;
+        if (_sessionCheckTickCounter >= 10)
+        {
+            _sessionCheckTickCounter = 0;
+            _ = EnsureDesktopSessionStillValidAsync();
+        }
+    }
 
     private void UpdateClock()
     {

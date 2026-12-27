@@ -143,6 +143,17 @@ public class SystemConfigurationService : ISystemConfigurationService
             CancelCutoffMinutes = await GetIntAsync("BOOKING_CANCEL_CUTOFF_MINUTES", fb.CancelCutoffMinutes, ct),
             CheckInEarlyMinutes = await GetIntAsync("BOOKING_CHECKIN_EARLY_MINUTES", fb.CheckInEarlyMinutes, ct),
             MaxNoShowsBeforeBlock = await GetIntAsync("BOOKING_MAX_NOSHOWS_BEFORE_BLOCK", fb.MaxNoShowsBeforeBlock, ct),
+            OnlineQuotaPercent = await GetIntAsync("BOOKING_ONLINE_QUOTA_PERCENT", fb.OnlineQuotaPercent, ct),
+            DefaultSlotCapacity = await GetIntAsync("BOOKING_DEFAULT_SLOT_CAPACITY", fb.DefaultSlotCapacity, ct),
+            RescheduleCutoffMinutes = await GetIntAsync("BOOKING_RESCHEDULE_CUTOFF_MINUTES", fb.RescheduleCutoffMinutes, ct),
+            MaxReschedulesPerAppointment = await GetIntAsync("BOOKING_MAX_RESCHEDULES", fb.MaxReschedulesPerAppointment, ct),
+            EarlyWindowMinutes = await GetIntAsync("QUEUE_EARLY_WINDOW_MINUTES", fb.EarlyWindowMinutes, ct),
+            LateGraceMinutes = await GetIntAsync("QUEUE_LATE_GRACE_MINUTES", fb.LateGraceMinutes, ct),
+            AgingThresholdMinutes = await GetIntAsync("QUEUE_AGING_THRESHOLD_MINUTES", fb.AgingThresholdMinutes, ct),
+            InterleaveA = await GetIntAsync("QUEUE_INTERLEAVE_A", fb.InterleaveA, ct),
+            InterleaveB = await GetIntAsync("QUEUE_INTERLEAVE_B", fb.InterleaveB, ct),
+            NewExamPerResultReview = await GetIntAsync("QUEUE_NEW_EXAM_PER_RESULT_REVIEW", fb.NewExamPerResultReview, ct),
+            ReinsertAfterTurns = await GetIntAsync("QUEUE_REINSERT_AFTER_TURNS", fb.ReinsertAfterTurns, ct),
             NoShowWindowDays = await GetIntAsync("BOOKING_NOSHOW_WINDOW_DAYS", fb.NoShowWindowDays, ct)
         };
     }
@@ -194,8 +205,13 @@ public class SystemConfigurationService : ISystemConfigurationService
             .ToListAsync(ct);
     }
 
-    public async Task<Result<SystemConfigItemDto>> UpdateAsync(UpdateSystemConfigRequest request, CancellationToken ct = default)
+    public Task<Result<SystemConfigItemDto>> UpdateAsync(UpdateSystemConfigRequest request, CancellationToken ct = default) =>
+        _context.Database.CreateExecutionStrategy().ExecuteAsync(() => UpdateOnceAsync(request, ct));
+
+    private async Task<Result<SystemConfigItemDto>> UpdateOnceAsync(UpdateSystemConfigRequest request, CancellationToken ct)
     {
+        // Re-read the locked rows and their xmin on every attempt, including retries.
+        _context.ChangeTracker.Clear();
         var actor = await _context.Accounts
             .AsNoTracking()
             .FirstOrDefaultAsync(a => a.Id == request.ActorId && a.IsActive && a.RoleId == (int)RoleId.Admin, ct);
@@ -225,7 +241,7 @@ public class SystemConfigurationService : ISystemConfigurationService
                 {
                     lockedRows = await _context.SystemConfigurations
                         .FromSqlInterpolated($@"
-                            SELECT * FROM system_configurations
+                            SELECT *, xmin FROM system_configurations
                             WHERE config_key IN ('BOOKING_DEFAULT_MAX_PATIENTS', 'BOOKING_DEFAULT_ONLINE_SLOTS')
                             ORDER BY config_key
                             FOR UPDATE")
@@ -235,7 +251,7 @@ public class SystemConfigurationService : ISystemConfigurationService
                 {
                     lockedRows = await _context.SystemConfigurations
                         .FromSqlInterpolated($@"
-                            SELECT * FROM system_configurations
+                            SELECT *, xmin FROM system_configurations
                             WHERE config_key IN ('AFTERNOON_SHIFT_END', 'AFTERNOON_SHIFT_START', 'MORNING_SHIFT_END', 'MORNING_SHIFT_START')
                             ORDER BY config_key
                             FOR UPDATE")
@@ -245,7 +261,7 @@ public class SystemConfigurationService : ISystemConfigurationService
                 {
                     lockedRows = await _context.SystemConfigurations
                         .FromSqlInterpolated($@"
-                            SELECT * FROM system_configurations
+                            SELECT *, xmin FROM system_configurations
                             WHERE config_key = {normalizedKey}
                             FOR UPDATE")
                         .ToListAsync(ct);

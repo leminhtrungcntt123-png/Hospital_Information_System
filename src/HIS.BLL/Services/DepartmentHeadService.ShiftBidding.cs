@@ -13,6 +13,9 @@ public partial class DepartmentHeadService
         if (!request.DepartmentId.HasValue || request.DepartmentId.Value <= 0)
             return Result.Failure<int>("INVALID_DEPARTMENT", "Vui lòng chọn khoa chuyên môn cho đợt đăng ký lịch.");
 
+        if (!await CanManageDepartmentAsync(request.CreatedByAccountId, request.DepartmentId.Value, ct))
+            return Result.Failure<int>("FORBIDDEN", "Bạn không có quyền tạo kỳ lập lịch cho khoa khác.");
+
         bool deptExists = await _context.Departments.AnyAsync(d => d.Id == request.DepartmentId.Value, ct);
         if (!deptExists)
             return Result.Failure<int>("NOT_FOUND", "Không tìm thấy khoa chuyên môn đã chọn.");
@@ -902,5 +905,35 @@ public partial class DepartmentHeadService
 
     private Task<bool> IsActiveHospitalAdminAsync(int accountId, CancellationToken ct) =>
         _context.Accounts.AsNoTracking().AnyAsync(a => a.Id == accountId && a.IsActive && a.RoleId == (int)RoleId.Admin, ct);
+
+    private async Task<bool> CanManageDepartmentAsync(int actorAccountId, int targetDepartmentId, CancellationToken ct)
+    {
+        if (actorAccountId <= 0 || targetDepartmentId <= 0)
+        {
+            return false;
+        }
+
+        var account = await _context.Accounts
+            .AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == actorAccountId && a.IsActive, ct);
+        if (account is null)
+        {
+            return false;
+        }
+
+        if (account.RoleId == (int)RoleId.Admin)
+        {
+            return true;
+        }
+
+        if (account.RoleId == (int)RoleId.DepartmentHead)
+        {
+            return await _context.DepartmentHeads
+                .AsNoTracking()
+                .AnyAsync(h => h.AccountId == actorAccountId && h.DepartmentId == targetDepartmentId, ct);
+        }
+
+        return false;
+    }
 }
 

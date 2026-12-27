@@ -12,5 +12,6 @@ public class ClinicRoom
     public ICollection<DoctorSchedule> Schedules { get; set; } = [];
     public ICollection<AppointmentSlot> AppointmentSlots { get; set; } = [];
     public ICollection<QueueCounter> QueueCounters { get; set; } = [];
+    public ICollection<RoomQueueState> RoomQueueStates { get; set; } = [];
     public ICollection<Appointment> Appointments { get; set; } = [];
 }

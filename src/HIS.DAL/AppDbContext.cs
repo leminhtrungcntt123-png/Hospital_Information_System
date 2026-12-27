@@ -45,55 +45,60 @@ public class AppDbContext : DbContext
             .HaveConversion<UtcToUnspecifiedNullableDateTimeConverter>();
     }
 
-    public DbSet<Role> Roles => Set<Role>();
-    public DbSet<ServiceType> ServiceTypes => Set<ServiceType>();
-    public DbSet<AppointmentStatus> AppointmentStatuses => Set<AppointmentStatus>();
-    public DbSet<Account> Accounts => Set<Account>();
-    public DbSet<Department> Departments => Set<Department>();
-    public DbSet<DutyShift> DutyShifts => Set<DutyShift>();
-    public DbSet<ClinicRoom> ClinicRooms => Set<ClinicRoom>();
-    public DbSet<Patient> Patients => Set<Patient>();
-    public DbSet<AccountPatientProfile> AccountPatientProfiles => Set<AccountPatientProfile>();
-    public DbSet<Doctor> Doctors => Set<Doctor>();
-    public DbSet<Nurse> Nurses => Set<Nurse>();
-    public DbSet<DepartmentHead> DepartmentHeads => Set<DepartmentHead>();
-    public DbSet<Medication> Medications => Set<Medication>();
-    public DbSet<Service> Services => Set<Service>();
-    public DbSet<InsurancePlan> InsurancePlans => Set<InsurancePlan>();
-    public DbSet<InsuranceCard> InsuranceCards => Set<InsuranceCard>();
-    public DbSet<SchedulingPeriod> SchedulingPeriods => Set<SchedulingPeriod>();
-    public DbSet<DoctorSchedule> DoctorSchedules => Set<DoctorSchedule>();
-    public DbSet<ScheduleException> ScheduleExceptions => Set<ScheduleException>();
-    public DbSet<AppointmentSlot> AppointmentSlots => Set<AppointmentSlot>();
-    public DbSet<QueueCounter> QueueCounters => Set<QueueCounter>();
-    public DbSet<Appointment> Appointments => Set<Appointment>();
-    public DbSet<AppointmentStatusHistory> AppointmentStatusHistories => Set<AppointmentStatusHistory>();
-    public DbSet<Notification> Notifications => Set<Notification>();
-    public DbSet<VitalSigns> VitalSigns => Set<VitalSigns>();
-    public DbSet<MedicalRecord> MedicalRecords => Set<MedicalRecord>();
-    public DbSet<SurgeryRecord> SurgeryRecords => Set<SurgeryRecord>();
-    public DbSet<LabOrder> LabOrders => Set<LabOrder>();
-    public DbSet<LabResult> LabResults => Set<LabResult>();
-    public DbSet<LabTestParameter> LabTestParameters => Set<LabTestParameter>();
-    public DbSet<LabResultItem> LabResultItems => Set<LabResultItem>();
-    public DbSet<Prescription> Prescriptions => Set<Prescription>();
-    public DbSet<PrescriptionItem> PrescriptionItems => Set<PrescriptionItem>();
-    public DbSet<Invoice> Invoices => Set<Invoice>();
-    public DbSet<Payment> Payments => Set<Payment>();
-    public DbSet<InvoiceItem> InvoiceItems => Set<InvoiceItem>();
-    public DbSet<AccessLog> AccessLogs => Set<AccessLog>();
-    public DbSet<InpatientBed> InpatientBeds => Set<InpatientBed>();
-    public DbSet<InpatientAdmission> InpatientAdmissions => Set<InpatientAdmission>();
-    public DbSet<InpatientRecord> InpatientRecords => Set<InpatientRecord>();
-    public DbSet<InpatientVitalSign> InpatientVitalSigns => Set<InpatientVitalSign>();
-    public DbSet<SystemConfiguration> SystemConfigurations => Set<SystemConfiguration>();
-    public DbSet<SystemConfigurationHistory> SystemConfigurationHistories => Set<SystemConfigurationHistory>();
+    public virtual DbSet<Role> Roles => Set<Role>();
+    public virtual DbSet<ServiceType> ServiceTypes => Set<ServiceType>();
+    public virtual DbSet<AppointmentStatus> AppointmentStatuses => Set<AppointmentStatus>();
+    public virtual DbSet<Account> Accounts => Set<Account>();
+    public virtual DbSet<Department> Departments => Set<Department>();
+    public virtual DbSet<DutyShift> DutyShifts => Set<DutyShift>();
+    public virtual DbSet<ClinicRoom> ClinicRooms => Set<ClinicRoom>();
+    public virtual DbSet<Patient> Patients => Set<Patient>();
+    public virtual DbSet<AccountPatientProfile> AccountPatientProfiles => Set<AccountPatientProfile>();
+    public virtual DbSet<Doctor> Doctors => Set<Doctor>();
+    public virtual DbSet<Nurse> Nurses => Set<Nurse>();
+    public virtual DbSet<DepartmentHead> DepartmentHeads => Set<DepartmentHead>();
+    public virtual DbSet<Medication> Medications => Set<Medication>();
+    public virtual DbSet<Service> Services => Set<Service>();
+    public virtual DbSet<InsurancePlan> InsurancePlans => Set<InsurancePlan>();
+    public virtual DbSet<InsuranceCard> InsuranceCards => Set<InsuranceCard>();
+    public virtual DbSet<SchedulingPeriod> SchedulingPeriods => Set<SchedulingPeriod>();
+    public virtual DbSet<DoctorSchedule> DoctorSchedules => Set<DoctorSchedule>();
+    public virtual DbSet<ScheduleException> ScheduleExceptions => Set<ScheduleException>();
+    public virtual DbSet<AppointmentSlot> AppointmentSlots => Set<AppointmentSlot>();
+    public virtual DbSet<QueueCounter> QueueCounters => Set<QueueCounter>();
+    public virtual DbSet<RoomQueueState> RoomQueueStates => Set<RoomQueueState>();
+    public virtual DbSet<Appointment> Appointments => Set<Appointment>();
+    public virtual DbSet<AppointmentStatusHistory> AppointmentStatusHistories => Set<AppointmentStatusHistory>();
+    public virtual DbSet<Notification> Notifications => Set<Notification>();
+    public virtual DbSet<VitalSigns> VitalSigns => Set<VitalSigns>();
+    public virtual DbSet<MedicalRecord> MedicalRecords => Set<MedicalRecord>();
+    public virtual DbSet<SurgeryRecord> SurgeryRecords => Set<SurgeryRecord>();
+    public virtual DbSet<LabOrder> LabOrders => Set<LabOrder>();
+    public virtual DbSet<LabResult> LabResults => Set<LabResult>();
+    public virtual DbSet<LabTestParameter> LabTestParameters => Set<LabTestParameter>();
+    public virtual DbSet<LabResultItem> LabResultItems => Set<LabResultItem>();
+    public virtual DbSet<Prescription> Prescriptions => Set<Prescription>();
+    public virtual DbSet<PrescriptionItem> PrescriptionItems => Set<PrescriptionItem>();
+    public virtual DbSet<Invoice> Invoices => Set<Invoice>();
+    public virtual DbSet<Payment> Payments => Set<Payment>();
+    public virtual DbSet<InvoiceItem> InvoiceItems => Set<InvoiceItem>();
+    public virtual DbSet<AccessLog> AccessLogs => Set<AccessLog>();
+    public virtual DbSet<InpatientBed> InpatientBeds => Set<InpatientBed>();
+    public virtual DbSet<InpatientAdmission> InpatientAdmissions => Set<InpatientAdmission>();
+    public virtual DbSet<InpatientRecord> InpatientRecords => Set<InpatientRecord>();
+    public virtual DbSet<InpatientVitalSign> InpatientVitalSigns => Set<InpatientVitalSign>();
+    public virtual DbSet<SystemConfiguration> SystemConfigurations => Set<SystemConfiguration>();
+    public virtual DbSet<SystemConfigurationHistory> SystemConfigurationHistories => Set<SystemConfigurationHistory>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
 
         modelBuilder.UseIdentityAlwaysColumns();
+
+        modelBuilder.HasSequence<long>("inpatient_admission_code_seq")
+            .StartsAt(1)
+            .IncrementsBy(1);
 
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
 
@@ -133,6 +138,10 @@ public class AppDbContext : DbContext
                 else if (entry.Entity is InpatientRecord inpatientRecord)
                 {
                     inpatientRecord.UpdatedAt = utcNow;
+                }
+                else if (entry.Entity is RoomQueueState roomQueueState)
+                {
+                    roomQueueState.UpdatedAt = utcNow;
                 }
             }
         }

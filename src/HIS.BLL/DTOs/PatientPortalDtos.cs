@@ -17,7 +17,14 @@ public sealed record PatientAppointmentItemDto(
     string? PatientPhone = null,
     DateOnly? PatientDateOfBirth = null,
     string? ContactEmail = null,
-    string? QueueNumber = null);
+    string? QueueNumber = null,
+    int? DoctorId = null,
+    int? DepartmentId = null,
+    bool CanReschedule = false,
+    int RescheduleCount = 0,
+    int MaxReschedules = 2,
+    bool IsLateArrival = false,
+    DateTime? ConsentAcceptedAt = null);
 
 public sealed record PatientVitalSignsDto(
     int? Pulse,
@@ -206,5 +213,7 @@ public sealed record PatientNotificationsDto(
     IReadOnlyList<PatientNotificationItemDto> Items);
 
 public sealed record CancelAppointmentRequest(int AppointmentId);
+
+public sealed record RescheduleAppointmentRequest(int AppointmentId, int NewScheduleId, DateTime NewStartTime);
 
 public sealed record MarkNotificationReadRequest(int? NotificationId);

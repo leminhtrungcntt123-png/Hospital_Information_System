@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HIS.DAL.Seed;
 
 /// <summary>
-/// Khởi tạo 17 cấu hình nghiệp vụ mặc định vào PostgreSQL.
+/// Khởi tạo các cấu hình nghiệp vụ mặc định vào PostgreSQL.
 /// An toàn khi HIS.Web và HIS.WinForms khởi động đồng thời (ON CONFLICT DO NOTHING)
 /// và tuyệt đối không ghi đè cấu hình Admin đã chỉnh sửa.
 /// </summary>
@@ -47,6 +47,14 @@ public static class SystemConfigurationSeeder
             "Số lần vắng mặt (No-Show) tối đa trước khi khóa đặt lịch trực tuyến", 1, 20, true),
         new("BOOKING_NOSHOW_WINDOW_DAYS", "90", ConfigDataType.Int, ConfigCategory.Booking, "ngày",
             "Khoảng thời gian (ngày) tính số lần vắng mặt (No-Show)", 1, 365, true),
+        new("BOOKING_ONLINE_QUOTA_PERCENT", "60", ConfigDataType.Int, ConfigCategory.Booking, "%",
+            "Tỷ lệ chỗ trong ca dành cho đặt lịch trực tuyến", 10, 100, true),
+        new("BOOKING_DEFAULT_SLOT_CAPACITY", "2", ConfigDataType.Int, ConfigCategory.Booking, "người",
+            "Số người mặc định cho mỗi khung giờ mới", 1, 20, true),
+        new("BOOKING_RESCHEDULE_CUTOFF_MINUTES", "120", ConfigDataType.Int, ConfigCategory.Booking, "phút",
+            "Thời gian tối thiểu trước giờ khám để bệnh nhân tự đổi lịch", 1, 1440, true),
+        new("BOOKING_MAX_RESCHEDULES", "2", ConfigDataType.Int, ConfigCategory.Booking, "lần",
+            "Số lần bệnh nhân được tự đổi một lịch hẹn", 0, 10, true),
 
         new("BILLING_OUT_OF_ROUTE_PCT", "0", ConfigDataType.Decimal, ConfigCategory.Billing, "%",
             "Tỷ lệ đồng chi trả BHYT trái tuyến theo quy định (chỉ thay đổi qua chính sách phát hành)", 0, 100, false),
@@ -58,6 +66,20 @@ public static class SystemConfigurationSeeder
 
         new("QUEUE_SKIP_WAIT_MINUTES", "0", ConfigDataType.Int, ConfigCategory.Queue, "phút",
             "Thời gian chờ tối thiểu trước khi nhân viên xác nhận bỏ qua lượt gọi (mặc định 0)", 0, 60, true),
+        new("QUEUE_EARLY_WINDOW_MINUTES", "15", ConfigDataType.Int, ConfigCategory.Queue, "phút",
+            "Khoảng thời gian trước giờ hẹn để được gọi theo luồng A", 0, 120, true),
+        new("QUEUE_LATE_GRACE_MINUTES", "15", ConfigDataType.Int, ConfigCategory.Queue, "phút",
+            "Mức trễ cho phép trước khi chuyển sang luồng B", 0, 120, true),
+        new("QUEUE_AGING_THRESHOLD_MINUTES", "45", ConfigDataType.Int, ConfigCategory.Queue, "phút",
+            "Ngưỡng ưu tiên bệnh nhân đã chờ lâu", 5, 240, true),
+        new("QUEUE_INTERLEAVE_A", "2", ConfigDataType.Int, ConfigCategory.Queue, "lượt",
+            "Số lượt đặt trước trong một chu kỳ gọi xen kẽ A/B", 1, 10, true),
+        new("QUEUE_INTERLEAVE_B", "1", ConfigDataType.Int, ConfigCategory.Queue, "lượt",
+            "Số lượt trực tiếp trong một chu kỳ gọi xen kẽ A/B", 1, 10, true),
+        new("QUEUE_NEW_EXAM_PER_RESULT_REVIEW", "2", ConfigDataType.Int, ConfigCategory.Queue, "lượt",
+            "Số lượt khám mới trước một lượt đọc kết quả cận lâm sàng", 1, 10, true),
+        new("QUEUE_REINSERT_AFTER_TURNS", "2", ConfigDataType.Int, ConfigCategory.Queue, "lượt",
+            "Số lượt gọi trước khi đến lượt bệnh nhân được chèn lại", 0, 10, true),
 
         new("ENCOUNTER_REVIEW_AFTER_DAYS", "7", ConfigDataType.Int, ConfigCategory.Medical, "ngày",
             "Số ngày tối đa một lần khám ở trạng thái InProgress trước khi đưa vào danh sách rà soát", 1, 90, true),

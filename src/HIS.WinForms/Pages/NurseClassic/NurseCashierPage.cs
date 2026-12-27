@@ -1,5 +1,6 @@
 using System.Globalization;
 using HIS.BLL.DTOs;
+using HIS.BLL.Options;
 using HIS.BLL.Services;
 using HIS.Domain;
 
@@ -10,6 +11,7 @@ public sealed class NurseCashierPage : UserControl
     private readonly IBillingService? _billingService;
     private readonly ICashierShiftService? _shiftService;
     private readonly IEmailSender? _emailSender;
+    private readonly BillingOptions? _billingOptions;
     private readonly int _actorId;
     private readonly SemaphoreSlim _dbGate = new(1, 1);
 
@@ -64,11 +66,13 @@ public sealed class NurseCashierPage : UserControl
         IBillingService? billingService,
         ICashierShiftService? shiftService,
         int actorId,
-        IEmailSender? emailSender = null)
+        IEmailSender? emailSender = null,
+        BillingOptions? billingOptions = null)
     {
         _billingService = billingService;
         _shiftService = shiftService;
         _emailSender = emailSender;
+        _billingOptions = billingOptions;
         _actorId = actorId;
         BackColor = ThemeColors.ContentBackground;
         Dock = DockStyle.Fill;
@@ -835,32 +839,76 @@ public sealed class NurseCashierPage : UserControl
             }
         }
 
-        async Task RefreshQrAsync()
+        bool qrValid = true;
+        string? qrError = null;
+
+        void RefreshQr()
         {
             decimal due = GetRemainingToPay();
             string content = $"TT {detail.AppointmentCode}";
-            lblQrDetails.Text = $"Ngân hàng: {VietQrConfig.BankId}\nSố TK: {VietQrConfig.AccountNo}\nChủ TK: {VietQrConfig.AccountName}\nSố tiền tự động: {due:N0} đ\nNội dung: {content}";
-            await CashierQrAndPrintHelper.LoadQrIntoPictureBoxAsync(picQr, due, content);
+            if (due <= 0)
+            {
+                CashierQrAndPrintHelper.ClearQrPictureBox(picQr);
+                qrValid = true;
+                qrError = null;
+                lblQrDetails.ForeColor = ThemeColors.Success;
+                lblQrDetails.Text = "Số tiền cần thu là 0 đ (đã cấn trừ đủ tạm ứng/BHYT). Không cần chuyển khoản VietQR.";
+                return;
+            }
+
+            if (CashierQrAndPrintHelper.TryRenderOfflineVietQr(picQr, _billingOptions, due, content, out _, out var err))
+            {
+                qrValid = true;
+                qrError = null;
+                lblQrDetails.ForeColor = ThemeColors.Text;
+                lblQrDetails.Text = CashierQrAndPrintHelper.FormatAccountSummary(_billingOptions, due, content);
+            }
+            else
+            {
+                qrValid = false;
+                qrError = err;
+                lblQrDetails.ForeColor = ThemeColors.Danger;
+                lblQrDetails.Text = $"Không thể tạo mã VietQR:\n{err}";
+            }
         }
 
-        cboMethod.SelectedIndexChanged += async (_, _) =>
+        cboMethod.SelectedIndexChanged += (_, _) =>
         {
             bool isTransfer = cboMethod.SelectedIndex == 1;
             txtCashGiven.Enabled = !isTransfer;
             qrPanel.Visible = isTransfer;
             dlg.ClientSize = new Size(640, isTransfer ? 690 : 430);
             if (isTransfer)
-                await RefreshQrAsync();
+            {
+                txtCashGiven.Clear();
+                lblChange.Text = "-";
+                lblChange.ForeColor = ThemeColors.MutedText;
+                RefreshQr();
+            }
+            else
+            {
+                CashierQrAndPrintHelper.ClearQrPictureBox(picQr);
+                qrValid = true;
+                qrError = null;
+                txtCashGiven.Text = GetRemainingToPay().ToString("0");
+                RecalculateCash();
+            }
         };
 
-        chkDeductDeposit.CheckedChanged += async (_, _) =>
+        chkDeductDeposit.CheckedChanged += (_, _) =>
         {
             UpdateRemainingBanner();
-            RecalculateCash();
             if (cboMethod.SelectedIndex == 1)
-                await RefreshQrAsync();
+            {
+                RefreshQr();
+            }
+            else
+            {
+                txtCashGiven.Text = GetRemainingToPay().ToString("0");
+                RecalculateCash();
+            }
         };
-        txtCashGiven.TextChanged += (_, _) => RecalculateCash();
+        txtCashGiven.TextChanged += (_, _) => { if (cboMethod.SelectedIndex == 0) RecalculateCash(); };
         txtCashGiven.Text = GetRemainingToPay().ToString("0");
 
         var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) };
@@ -880,6 +928,13 @@ public sealed class NurseCashierPage : UserControl
             if (_billingService == null) return;
             decimal due = GetRemainingToPay();
             bool isTransfer = cboMethod.SelectedIndex == 1;
+
+            if (isTransfer && due > 0 && !qrValid)
+            {
+                MessageBox.Show(dlg, qrError ?? "Cấu hình VietQR không hợp lệ, không thể xác nhận chuyển khoản.", "Lỗi VietQR",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
 
             if (!isTransfer && due > 0)
             {

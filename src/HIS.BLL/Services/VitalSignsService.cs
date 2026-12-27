@@ -215,6 +215,8 @@ public sealed class VitalSignsService(
                 db.VitalSigns.Add(vitals);
 
                 appointment.StatusId = (int)AppointmentStatusId.ReadyForDoctor;
+                appointment.QueueStage = QueueStage.WaitingNewExam;
+                appointment.ReadyAt = now;
                 appointment.UpdatedAt = now;
 
                 db.AppointmentStatusHistories.Add(new AppointmentStatusHistory

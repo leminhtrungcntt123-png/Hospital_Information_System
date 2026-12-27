@@ -570,12 +570,14 @@ async function submitGuestBooking(otpOverride) {
                 medicalCode: guestBooking.patient.medicalCode || null,
                 patientId: guestBooking.patient.patientId || null,
                 otpCode: otpOverride || guestBooking.otpCode || null,
+                consentAccepted: Boolean(guestBooking.agreePolicy),
             }),
         });
         const body = await response.json();
         if (!response.ok || !body.receipt?.appointmentCode)
             throw new Error(body.message || 'Chưa thể xác nhận lịch. Vui lòng thử lại sau.');
         guestBooking.receipt = body.receipt;
+        guestBooking.qrCodeDataUri = body.qrCodeDataUri || body.receipt?.qrCodeDataUri || null;
         guestBooking.emailSent = Boolean(body.emailSent);
         guestBooking.sentEmail = body.sentEmail || guestBooking.patient.email || '';
         guestBooking.submitting = false;
@@ -656,16 +658,36 @@ function guestSlotsMarkup() {
         return `<p class="slot-empty" role="alert">${esc(guestBooking.error)}</p>${button('Tải lại giờ khám', 'retry-guest-slots', 'refresh', 'btn outline')}`;
 
     if (!guestBooking.slots.length)
-        return '<p class="slot-empty">Chưa có khung giờ còn chỗ trong ngày này. Bạn hãy chọn ngày khác hoặc bác sĩ khác.</p>';
-    return `<div class="guest-slot-grid">${guestBooking.slots.map((slot, index) => `<label class="guest-slot ${guestBooking.selected === slotKey(slot) ? 'selected' : ''}"><input id="guest-slot-${index}" type="radio" name="booking-slot" data-booking-choice="slot" value="${esc(slotKey(slot))}" ${guestBooking.selected === slotKey(slot) ? 'checked' : ''} required /><strong>${bookingTime(slot.startTime)}</strong><small>Còn ${esc(slot.remaining)} chỗ</small></label>`).join('')}</div>`;
+        return '<p class="slot-empty">Chưa có khung giờ còn chỗ hoặc đã đạt hạn mức đặt trước trực tuyến (Nhánh A) trong ngày này. Bạn hãy chọn ngày khác hoặc đăng ký trực tiếp tại quầy (Nhánh B).</p>';
+
+    const shiftSummaryMap = new Map();
+    for (const slot of guestBooking.slots) {
+        if (slot.shiftOnlineQuota > 0 && !shiftSummaryMap.has(slot.scheduleId)) {
+            const hour = Number(bookingTime(slot.startTime).split(':')[0] || 0);
+            const shiftLabel = hour < 12 ? 'Ca sáng' : 'Ca chiều';
+            shiftSummaryMap.set(slot.scheduleId, `${shiftLabel}: còn ${slot.shiftOnlineRemaining}/${slot.shiftOnlineQuota} chỗ đặt trước (Nhánh A)`);
+        }
+    }
+    const quotaBanner = shiftSummaryMap.size > 0
+        ? `<div class="notice" style="margin:0 0 10px 0; padding:8px 12px; font-size:13px;">${icon('info')}<span><strong>Chỉ tiêu đặt trước trực tuyến (Nhánh A):</strong> ${Array.from(shiftSummaryMap.values()).map(esc).join(' · ')}</span></div>`
+        : '';
+
+    return `${quotaBanner}<div class="guest-slot-grid">${guestBooking.slots.map((slot, index) => `<label class="guest-slot ${guestBooking.selected === slotKey(slot) ? 'selected' : ''}"><input id="guest-slot-${index}" type="radio" name="booking-slot" data-booking-choice="slot" value="${esc(slotKey(slot))}" ${guestBooking.selected === slotKey(slot) ? 'checked' : ''} required /><strong>${bookingTime(slot.startTime)}</strong><small>Còn ${esc(slot.remaining)} chỗ</small></label>`).join('')}</div>`;
 }
 
 function guestBookingReceipt() {
     const receipt = guestBooking.receipt;
+    const qrUri = guestBooking.qrCodeDataUri || receipt.qrCodeDataUri || '';
     const emailNotice = guestBooking.sentEmail
         ? guestBooking.emailSent
             ? `<div class="account-alert success" style="margin:12px 0;">Phiếu xác nhận kèm đầy đủ thông tin lịch khám đã được gửi về email <strong>${esc(guestBooking.sentEmail)}</strong>.</div>`
             : `<div class="notice" style="margin:12px 0;">${icon('info')}<span>Hệ thống chưa thể gửi email tự động tới <strong>${esc(guestBooking.sentEmail)}</strong>. Vui lòng chụp lại hoặc lưu mã lịch hẹn bên dưới.</span></div>`
+        : '';
+    const qrBlock = qrUri
+        ? `<div style="display:flex; flex-direction:column; align-items:center; gap:6px; margin:14px 0; padding:14px; background:#f8fcfe; border:1px solid #cbe4ee; border-radius:10px;">
+            <img src="${esc(qrUri)}" alt="Mã QR check-in ${esc(receipt.appointmentCode)}" width="150" height="150" style="display:block; border-radius:6px; background:#fff; padding:6px; border:1px solid #d5eaf3;" />
+            <small style="color:#4b677a; font-weight:600;">Quét mã QR này tại quầy lễ tân để check-in nhanh (Nhánh A)</small>
+        </div>`
         : '';
     const rows = [
         ['Người khám', receipt.patientName],
@@ -678,11 +700,11 @@ function guestBookingReceipt() {
     if (guestBooking.patient?.reason) {
         rows.push(['Lý do khám', guestBooking.patient.reason]);
     }
-    return `<section class="card booking-receipt"><span class="receipt-check">${icon('check')}</span><span class="eyebrow">LỊCH KHÁM ĐÃ ĐƯỢC GHI NHẬN</span><h1 tabindex="-1">Đặt lịch thành công</h1><p>Lưu lại mã dưới đây và cung cấp tại quầy tiếp nhận khi đến khám.</p><strong class="receipt-code">${esc(receipt.appointmentCode)}</strong>${emailNotice}<dl>${rows
+    return `<section class="card booking-receipt"><span class="receipt-check">${icon('check')}</span><span class="eyebrow">LỊCH KHÁM ĐÃ ĐƯỢC GHI NHẬN · NHÁNH A</span><h1 tabindex="-1">Đặt lịch thành công</h1><p>Lưu lại mã lịch hẹn hoặc mã QR bên dưới và xuất trình tại quầy tiếp nhận khi đến khám.</p><strong class="receipt-code">${esc(receipt.appointmentCode)}</strong>${qrBlock}${emailNotice}<dl>${rows
         .map(([title, value]) => `<div><dt>${title}</dt><dd>${esc(value)}</dd></div>`)
         .join(
             '',
-        )}</dl><p class="booking-hint">Mang theo giấy tờ của người khám, thẻ BHYT và kết quả khám trước đây nếu có. Nhân viên sẽ kiểm tra thông tin và cấp số tại quầy.</p><div class="receipt-actions">${link('Về trang chủ', 'public/home', 'arrow', 'btn outline')}${config.authenticated ? link('Lịch hẹn của tôi', 'patient/appointments', 'calendar', 'btn outline') : ''}${button('Đặt lịch khác', 'new-guest-booking', 'calendar', 'btn primary')}</div></section>`;
+        )}</dl><div class="notice" style="margin:14px 0; background:#fff8e6; border:1px solid #f0d080; color:#6b4b00;">${icon('info')}<span><strong>Lưu ý tiếp nhận:</strong> Vui lòng có mặt <strong>trước giờ hẹn 15 phút</strong>. Check-in <strong>trễ quá 15 phút</strong> sẽ tự động chuyển sang luồng khám trực tiếp (nhánh B).</span></div><p class="booking-hint">Mang theo giấy tờ tùy thân (CCCD), thẻ BHYT và kết quả khám trước đây nếu có.</p><div class="receipt-actions">${link('Về trang chủ', 'public/home', 'arrow', 'btn outline')}${config.authenticated ? link('Lịch hẹn của tôi', 'patient/appointments', 'calendar', 'btn outline') : ''}${button('Đặt lịch khác', 'new-guest-booking', 'calendar', 'btn primary')}</div></section>`;
 }
 
 function guestBookingPage() {
@@ -928,10 +950,10 @@ function renderBookingConfirmationStep() {
                 </div>
             </div>
 
-            <!-- Checkbox cam kết chính sách -->
+            <!-- Checkbox cam kết đồng thuận Luật BVDLCN 91/2025/QH15 (mặc định KHÔNG tick sẵn) -->
             <label class="confirm-policy-check mt-4">
                 <input type="checkbox" id="agreePolicyCheck" ${guestBooking.agreePolicy ? 'checked' : ''} onchange="guestBooking.agreePolicy = this.checked; render();" />
-                <span>Tôi đồng ý với <a href="${esc(routeUrl('public/guide'))}" data-route="public/guide">Chính sách bảo vệ dữ liệu cá nhân</a> của MediCare và chấp nhận để MediCare xử lý dữ liệu cá nhân của tôi theo quy định của pháp luật để bảo vệ dữ liệu cá nhân.</span>
+                <span>Tôi đồng ý cho Bệnh viện Đa khoa MediCare thu thập và xử lý dữ liệu cá nhân, dữ liệu sức khỏe phục vụ khám chữa bệnh theo <strong>Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15</strong> và <a href="${esc(routeUrl('public/guide'))}" data-route="public/guide">Chính sách bảo mật MediCare</a>.</span>
             </label>
 
             <!-- Buttons -->

@@ -136,7 +136,7 @@ public partial class MainForm
         _adminSidebarScrollPanel = new Panel
         {
             Dock = DockStyle.Fill,
-            AutoScroll = false,
+            AutoScroll = true,
             BackColor = Color.White
         };
 
@@ -251,17 +251,17 @@ public partial class MainForm
         EnsureAdminClassicShell();
         if (_adminGroups.Count > 0 && _adminGroups[0].Items.Count > 0)
         {
-            SelectAdminItem(_adminGroups[0].Items[0]);
+            _ = SelectAdminItemAsync(_adminGroups[0].Items[0]);
         }
     }
 
-    public void OpenInpatientTreatmentForAdmission(int admissionId)
+    public async void OpenInpatientTreatmentForAdmission(int admissionId)
     {
         if (admissionId <= 0) return;
 
-        bool navigated = SelectNavByKey("doc-inpatient")
-            || SelectNavByKey("nurse-inpatient-treatment")
-            || SelectNavByKey("dept-inpatient-treatment");
+        bool navigated = await SelectNavByKeyAsync("doc-inpatient")
+            || await SelectNavByKeyAsync("nurse-inpatient-treatment")
+            || await SelectNavByKeyAsync("dept-inpatient-treatment");
 
         if (navigated && _currentPage is InpatientTreatmentPage treatmentPage)
         {
@@ -269,7 +269,7 @@ public partial class MainForm
         }
     }
 
-    private bool SelectNavByKey(string key)
+    private async Task<bool> SelectNavByKeyAsync(string key)
     {
         EnsureAdminClassicShell();
         foreach (AdminNavGroup group in _adminGroups)
@@ -278,8 +278,7 @@ public partial class MainForm
             {
                 if (string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase))
                 {
-                    SelectAdminItem(item);
-                    return true;
+                    return await SelectAdminItemAsync(item);
                 }
             }
         }
@@ -312,42 +311,7 @@ public partial class MainForm
         }
         if (_adminSidebarPanel != null)
         {
-            _adminSidebarPanel.Width = Math.Max(268, maxTextWidth + 16);
-        }
-
-        var groupEntries = new List<(Button Header, Panel Items)>();
-
-        void FitGroupsWithoutScroll(Panel? keepExpanded = null)
-        {
-            int avail = _adminSidebarScrollPanel.ClientSize.Height;
-            if (avail <= 0) return;
-
-            static int ItemsHeight(Panel pnl)
-            {
-                if (!pnl.Visible) return 0;
-                int h = pnl.Padding.Vertical;
-                foreach (Control c in pnl.Controls) h += c.Height;
-                return h;
-            }
-
-            int TotalHeight() => groupEntries.Sum(x => x.Header.Height + ItemsHeight(x.Items));
-
-            for (int i = groupEntries.Count - 1; i >= 0 && TotalHeight() > avail; i--)
-            {
-                var (hdr, pnl) = groupEntries[i];
-                if (!pnl.Visible || ReferenceEquals(pnl, keepExpanded)) continue;
-                bool hasActive = _activeAdminItem != null && pnl.Controls.OfType<Button>().Any(b => ReferenceEquals(b.Tag, _activeAdminItem));
-                if (hasActive) continue;
-                pnl.Visible = false;
-                hdr.Invalidate();
-            }
-            for (int i = groupEntries.Count - 1; i >= 0 && TotalHeight() > avail; i--)
-            {
-                var (hdr, pnl) = groupEntries[i];
-                if (!pnl.Visible || ReferenceEquals(pnl, keepExpanded)) continue;
-                pnl.Visible = false;
-                hdr.Invalidate();
-            }
+            _adminSidebarPanel.Width = Math.Max(268, maxTextWidth + 16 + SystemInformation.VerticalScrollBarWidth);
         }
 
         // Dock.Top xếp từ dưới lên nên duyệt ngược để nhóm đầu tiên nằm trên cùng
@@ -372,7 +336,7 @@ public partial class MainForm
                     Tag = item
                 };
                 UiHelper.ConfigureSidebarButton(btn, item.Title, item.Icon);
-                btn.Click += (_, _) => SelectAdminItem(item);
+                btn.Click += async (_, _) => await SelectAdminItemAsync(item);
                 _adminSidebarButtons.Add(btn);
                 itemsPanel.Controls.Add(btn);
             }
@@ -394,22 +358,103 @@ public partial class MainForm
             headerBtn.Click += (_, _) =>
             {
                 itemsPanel.Visible = !itemsPanel.Visible;
-                if (itemsPanel.Visible) FitGroupsWithoutScroll(itemsPanel);
+                if (itemsPanel.Visible) _adminSidebarScrollPanel.ScrollControlIntoView(itemsPanel);
                 headerBtn.Invalidate();
             };
 
-            groupEntries.Insert(0, (headerBtn, itemsPanel));
             _adminSidebarScrollPanel.Controls.Add(itemsPanel);
             _adminSidebarScrollPanel.Controls.Add(headerBtn);
         }
 
-        _adminSidebarScrollPanel.SizeChanged += (_, _) => FitGroupsWithoutScroll();
-        _adminSidebarScrollPanel.ResumeLayout();
-        FitGroupsWithoutScroll();
+        _adminSidebarScrollPanel.ResumeLayout(true);
+        _adminSidebarScrollPanel.SizeChanged += (_, _) => RevealActiveItem();
+        DpiChanged += (_, _) => RevealActiveItem();
     }
 
-    private void SelectAdminItem(AdminNavItem item)
+    private void RevealActiveItem()
     {
+        var active = _adminSidebarButtons.FirstOrDefault(b => ReferenceEquals(b.Tag, _activeAdminItem));
+        if (active?.Visible == true) _adminSidebarScrollPanel?.ScrollControlIntoView(active);
+    }
+
+    private Task<bool>? _sessionCheck;
+    private bool _sessionRevokedHandled;
+    private int _sessionCheckTickCounter;
+
+    private Task<bool> EnsureDesktopSessionStillValidAsync()
+    {
+        if (_sessionRevokedHandled || IsDisposed || Disposing) return Task.FromResult(false);
+        if (_sessionCheck is { IsCompleted: false }) return _sessionCheck;
+        return _sessionCheck = VerifyDesktopSessionAsync();
+    }
+
+    private async Task<bool> VerifyDesktopSessionAsync()
+    {
+        try
+        {
+            if (_session?.User == null || _session.AccountId <= 0 || _serviceProvider == null)
+                throw new InvalidOperationException("Thiếu thông tin phiên.");
+            using var scope = _serviceProvider.CreateScope();
+            var staffService = scope.ServiceProvider.GetRequiredService<HIS.BLL.Services.IStaffService>();
+
+            bool valid = await staffService.IsDesktopSessionValidAsync(
+                _session.AccountId,
+                _session.RoleCode,
+                _session.DepartmentId);
+
+            if (IsDisposed || Disposing || _sessionRevokedHandled) return false;
+            if (!valid)
+            {
+                _sessionRevokedHandled = true;
+                clockTimer.Stop();
+
+                // Xóa ngay hồ sơ/màn hình đang mở trước khi báo phiên hết hiệu lực
+                if (_currentPage != null)
+                {
+                    contentHostPanel.Controls.Remove(_currentPage);
+                    _currentPage.Dispose();
+                    _currentPage = null;
+                }
+                contentHostPanel.Controls.Clear();
+                _currentPageScope?.Dispose();
+                _currentPageScope = null;
+
+                _session.SignOut();
+                MessageBox.Show(
+                    this,
+                    "Tài khoản của bạn đã bị ngừng hoạt động hoặc thay đổi quyền. Phiên làm việc sẽ kết thúc.",
+                    "Phiên hết hiệu lực",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                LogoutRequested = true;
+                Close();
+                return false;
+            }
+
+            if (!contentHostPanel.Enabled)
+            {
+                contentHostPanel.Enabled = true;
+                _ = RefreshDatabaseStatusAsync();
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("Desktop session verification: {0}", ex.GetType().Name);
+            if (!IsDisposed && !Disposing)
+            {
+                contentHostPanel.Enabled = false;
+                if (_adminStatusDb != null)
+                    _adminStatusDb.Text = "Chưa xác minh được phiên. Tạm khóa thao tác, đang thử lại…";
+            }
+            return false;
+        }
+    }
+
+    private async Task<bool> SelectAdminItemAsync(AdminNavItem item)
+    {
+        if (!await EnsureDesktopSessionStillValidAsync() || IsDisposed || Disposing) return false;
+
         _activeAdminItem = item;
         foreach (Button btn in _adminSidebarButtons)
         {
@@ -417,6 +462,7 @@ public partial class MainForm
             UiHelper.ApplySidebarButtonState(btn, isActive);
         }
 
+        RevealActiveItem();
         Text = $"Hệ thống quản lý phòng khám - {item.Title}";
 
         var nextScope = _serviceProvider?.CreateScope();
@@ -440,6 +486,7 @@ public partial class MainForm
                 }
             });
         }
+        return true;
     }
 
     private async Task RefreshDatabaseStatusAsync()
@@ -473,6 +520,7 @@ public partial class MainForm
 
     private async Task ShowChangeOwnPasswordDialogAsync()
     {
+        if (!await EnsureDesktopSessionStillValidAsync()) return;
         var staffService = _serviceProvider?.GetService<HIS.BLL.Services.IStaffService>();
         if (staffService == null || _session?.User == null)
         {

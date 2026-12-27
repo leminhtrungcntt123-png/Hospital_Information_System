@@ -2,6 +2,7 @@ using System.Globalization;
 using HIS.BLL.Common;
 using HIS.BLL.DTOs;
 using HIS.BLL.Interfaces;
+using HIS.BLL.Options;
 using HIS.BLL.Services;
 using HIS.Domain;
 
@@ -17,6 +18,7 @@ public sealed class InpatientCashierPage : UserControl
 {
     private readonly IInpatientService? _inpatientService;
     private readonly ICashierShiftService? _shiftService;
+    private readonly BillingOptions? _billingOptions;
     private readonly int _cashierAccountId;
     private readonly SemaphoreSlim _dbGate = new(1, 1);
 
@@ -61,10 +63,12 @@ public sealed class InpatientCashierPage : UserControl
     public InpatientCashierPage(
         IInpatientService? inpatientService = null,
         ICashierShiftService? shiftService = null,
-        int cashierAccountId = 0)
+        int cashierAccountId = 0,
+        BillingOptions? billingOptions = null)
     {
         _inpatientService = inpatientService;
         _shiftService = shiftService;
+        _billingOptions = billingOptions;
         _cashierAccountId = cashierAccountId > 0 ? cashierAccountId : (UserSession.Current?.AccountId ?? 0);
 
         Dock = DockStyle.Fill;
@@ -437,7 +441,7 @@ public sealed class InpatientCashierPage : UserControl
     private async Task LoadT1DepositsAsync()
     {
         if (_inpatientService is null) return;
-        var all = (await _inpatientService.GetInpatientDepositListAsync(_txtT1Search.Text)).ToList();
+        var all = (await _inpatientService.GetInpatientDepositListAsync(_cashierAccountId, _txtT1Search.Text)).ToList();
         if (IsDisposed || Disposing) return;
 
         _t1Rows = (_cboT1StatusFilter.SelectedIndex) switch
@@ -479,7 +483,7 @@ public sealed class InpatientCashierPage : UserControl
     private async Task LoadT2PendingSettlementsAsync()
     {
         if (_inpatientService is null) return;
-        var all = await _inpatientService.GetDischargeSettlementsAsync(_txtT2Search.Text, includeSettled: false);
+        var all = await _inpatientService.GetDischargeSettlementsAsync(_cashierAccountId, _txtT2Search.Text, includeSettled: false);
         if (IsDisposed || Disposing) return;
 
         _t2Rows = all.Where(x => !x.IsSettled).ToList();
@@ -516,7 +520,7 @@ public sealed class InpatientCashierPage : UserControl
     private async Task LoadT3SettledHistoryAsync()
     {
         if (_inpatientService is null) return;
-        var all = await _inpatientService.GetDischargeSettlementsAsync(_txtT3Search.Text, includeSettled: true);
+        var all = await _inpatientService.GetDischargeSettlementsAsync(_cashierAccountId, _txtT3Search.Text, includeSettled: true);
         if (IsDisposed || Disposing) return;
 
         _t3Rows = all.Where(x => x.IsSettled).ToList();
@@ -588,7 +592,7 @@ public sealed class InpatientCashierPage : UserControl
         var d = GetSelectedT1();
         if (d == null || _inpatientService == null) return;
 
-        var history = await _inpatientService.GetInpatientDepositHistoryAsync(d.AdmissionId);
+        var history = await _inpatientService.GetInpatientDepositHistoryAsync(_cashierAccountId, d.AdmissionId);
         using var dlg = new Form
         {
             Text = $"Lịch sử phiếu thu tạm ứng — {d.PatientName} ({d.AdmissionCode})",
@@ -762,27 +766,58 @@ public sealed class InpatientCashierPage : UserControl
             }
         }
 
-        async Task RefreshQrAsync()
+        bool qrValid = true;
+        string? qrError = null;
+
+        void RefreshQr()
         {
             string content = $"TU {d.AdmissionCode}";
-            lblQrDetails.Text = $"Ngân hàng: {VietQrConfig.BankId}\nSố TK: {VietQrConfig.AccountNo}\nChủ TK: {VietQrConfig.AccountName}\nSố tiền tự động: {numAmount.Value:N0} đ\nNội dung: {content}";
-            await CashierQrAndPrintHelper.LoadQrIntoPictureBoxAsync(picQr, numAmount.Value, content);
+            if (CashierQrAndPrintHelper.TryRenderOfflineVietQr(picQr, _billingOptions, numAmount.Value, content, out _, out var err))
+            {
+                qrValid = true;
+                qrError = null;
+                lblQrDetails.ForeColor = ThemeColors.Text;
+                lblQrDetails.Text = CashierQrAndPrintHelper.FormatAccountSummary(_billingOptions, numAmount.Value, content);
+            }
+            else
+            {
+                qrValid = false;
+                qrError = err;
+                lblQrDetails.ForeColor = ThemeColors.Danger;
+                lblQrDetails.Text = $"Không thể tạo mã VietQR:\n{err}";
+            }
         }
 
-        cboMethod.SelectedIndexChanged += async (_, _) =>
+        cboMethod.SelectedIndexChanged += (_, _) =>
         {
             bool isQr = cboMethod.SelectedIndex == 1;
             txtCashGiven.Enabled = !isQr;
             qrPanel.Visible = isQr;
             dlg.ClientSize = new Size(640, isQr ? 730 : 470);
-            if (isQr) await RefreshQrAsync();
+            if (isQr)
+            {
+                txtCashGiven.Clear();
+                lblChange.Text = "-";
+                lblChange.ForeColor = ThemeColors.MutedText;
+                RefreshQr();
+            }
+            else
+            {
+                CashierQrAndPrintHelper.ClearQrPictureBox(picQr);
+                qrValid = true;
+                qrError = null;
+                txtCashGiven.Text = numAmount.Value.ToString("0");
+                RecalcCash();
+            }
         };
-        numAmount.ValueChanged += async (_, _) =>
+        numAmount.ValueChanged += (_, _) =>
         {
-            RecalcCash();
-            if (cboMethod.SelectedIndex == 1) await RefreshQrAsync();
+            if (cboMethod.SelectedIndex == 1)
+                RefreshQr();
+            else
+                RecalcCash();
         };
-        txtCashGiven.TextChanged += (_, _) => RecalcCash();
+        txtCashGiven.TextChanged += (_, _) => { if (cboMethod.SelectedIndex == 0) RecalcCash(); };
 
         var middleHost = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
         middleHost.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -804,6 +839,12 @@ public sealed class InpatientCashierPage : UserControl
         btnConfirm.Click += async (_, _) =>
         {
             bool isQr = cboMethod.SelectedIndex == 1;
+            if (isQr && !qrValid)
+            {
+                MessageBox.Show(dlg, qrError ?? "Cấu hình VietQR không hợp lệ, không thể xác nhận chuyển khoản.", "Lỗi VietQR",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             if (!isQr)
             {
                 if (!decimal.TryParse(txtCashGiven.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out decimal given) || given < numAmount.Value)
@@ -895,16 +936,16 @@ public sealed class InpatientCashierPage : UserControl
     {
         var s = GetSelectedT3();
         if (s == null || _inpatientService == null) return;
-        var deposits = (await _inpatientService.GetInpatientDepositHistoryAsync(s.AdmissionId)).ToList();
-        var charges = (await _inpatientService.GetInpatientChargesAsync(s.AdmissionId)).ToList();
+        var deposits = (await _inpatientService.GetInpatientDepositHistoryAsync(_cashierAccountId, s.AdmissionId)).ToList();
+        var charges = (await _inpatientService.GetInpatientChargesAsync(_cashierAccountId, s.AdmissionId)).ToList();
         CashierQrAndPrintHelper.PrintInpatientSettlement(this, s, deposits, _currentShift?.CashierName ?? "Thu ngân", charges);
     }
 
     private async Task ShowInpatientInvoiceModalAsync(InpatientDischargeSettlementItemDto s)
     {
         if (_inpatientService == null) return;
-        var deposits = (await _inpatientService.GetInpatientDepositHistoryAsync(s.AdmissionId)).ToList();
-        var charges = (await _inpatientService.GetInpatientChargesAsync(s.AdmissionId)).ToList();
+        var deposits = (await _inpatientService.GetInpatientDepositHistoryAsync(_cashierAccountId, s.AdmissionId)).ToList();
+        var charges = (await _inpatientService.GetInpatientChargesAsync(_cashierAccountId, s.AdmissionId)).ToList();
 
         using var dlg = new Form
         {
@@ -1029,7 +1070,10 @@ public sealed class InpatientCashierPage : UserControl
             }
         };
 
-        cboMethod.SelectedIndexChanged += async (_, _) =>
+        bool qrValid = true;
+        string? qrError = null;
+
+        cboMethod.SelectedIndexChanged += (_, _) =>
         {
             bool isQr = cboMethod.SelectedIndex == 1 && needCollectMore;
             txtCashGiven.Enabled = !isQr && needCollectMore;
@@ -1037,9 +1081,34 @@ public sealed class InpatientCashierPage : UserControl
             dlg.ClientSize = new Size(640, isQr ? 690 : 440);
             if (isQr)
             {
+                txtCashGiven.Clear();
+                lblChange.Text = "-";
+                lblChange.ForeColor = ThemeColors.MutedText;
                 string content = $"QT {s.AdmissionCode}";
-                lblQrDetails.Text = $"Ngân hàng: {VietQrConfig.BankId}\nSố TK: {VietQrConfig.AccountNo}\nChủ TK: {VietQrConfig.AccountName}\nSố tiền thu thêm: {s.NetPayableOrRefund:N0} đ\nNội dung: {content}";
-                await CashierQrAndPrintHelper.LoadQrIntoPictureBoxAsync(picQr, s.NetPayableOrRefund, content);
+                if (CashierQrAndPrintHelper.TryRenderOfflineVietQr(picQr, _billingOptions, s.NetPayableOrRefund, content, out _, out var err))
+                {
+                    qrValid = true;
+                    qrError = null;
+                    lblQrDetails.ForeColor = ThemeColors.Text;
+                    lblQrDetails.Text = CashierQrAndPrintHelper.FormatAccountSummary(_billingOptions, s.NetPayableOrRefund, content, "Số tiền thu thêm");
+                }
+                else
+                {
+                    qrValid = false;
+                    qrError = err;
+                    lblQrDetails.ForeColor = ThemeColors.Danger;
+                    lblQrDetails.Text = $"Không thể tạo mã VietQR:\n{err}";
+                }
+            }
+            else
+            {
+                CashierQrAndPrintHelper.ClearQrPictureBox(picQr);
+                qrValid = true;
+                qrError = null;
+                if (needCollectMore)
+                {
+                    txtCashGiven.Text = s.NetPayableOrRefund.ToString("0");
+                }
             }
         };
 
@@ -1062,6 +1131,12 @@ public sealed class InpatientCashierPage : UserControl
         btnConfirm.Click += async (_, _) =>
         {
             bool isQr = cboMethod.SelectedIndex == 1;
+            if (needCollectMore && isQr && !qrValid)
+            {
+                MessageBox.Show(dlg, qrError ?? "Cấu hình VietQR không hợp lệ, không thể xác nhận chuyển khoản.", "Lỗi VietQR",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             if (needCollectMore && !isQr)
             {
                 if (!decimal.TryParse(txtCashGiven.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out decimal given) || given < s.NetPayableOrRefund)
@@ -1122,8 +1197,8 @@ public sealed class InpatientCashierPage : UserControl
             if (askPrint == DialogResult.Yes)
             {
                 var updated = _t3Rows.FirstOrDefault(x => x.AdmissionId == s.AdmissionId) ?? (s with { IsSettled = true });
-                var deposits = (await _inpatientService.GetInpatientDepositHistoryAsync(s.AdmissionId)).ToList();
-                var charges = (await _inpatientService.GetInpatientChargesAsync(s.AdmissionId)).ToList();
+                var deposits = (await _inpatientService.GetInpatientDepositHistoryAsync(_cashierAccountId, s.AdmissionId)).ToList();
+                var charges = (await _inpatientService.GetInpatientChargesAsync(_cashierAccountId, s.AdmissionId)).ToList();
                 CashierQrAndPrintHelper.PrintInpatientSettlement(this, updated, deposits, _currentShift?.CashierName ?? "Thu ngân", charges);
             }
         }

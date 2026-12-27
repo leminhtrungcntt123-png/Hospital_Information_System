@@ -15,12 +15,12 @@ namespace HIS.Tests.Unit;
 public class SystemConfigurationServiceTests
 {
     [Fact]
-    public void SeederDefaults_ShouldContain21Keys_WithOnlyOutOfRoutePctNonEditable()
+    public void SeederDefaults_ShouldContain32Keys_WithOnlyOutOfRoutePctNonEditable()
     {
         var defaults = SystemConfigurationSeeder.GetDefaults();
 
-        Assert.Equal(21, defaults.Count);
-        Assert.Equal(21, defaults.Select(d => d.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(32, defaults.Count);
+        Assert.Equal(32, defaults.Select(d => d.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count());
 
         var nonEditable = defaults.Where(d => !d.IsEditable).ToList();
         Assert.Single(nonEditable);
@@ -75,6 +75,17 @@ public class SystemConfigurationServiceTests
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var map = new Dictionary<string, SystemConfiguration>(StringComparer.OrdinalIgnoreCase)
         {
+            ["BOOKING_ONLINE_QUOTA_PERCENT"] = MakeConfig("BOOKING_ONLINE_QUOTA_PERCENT", "10", ConfigDataType.Int, 10, 100),
+            ["BOOKING_DEFAULT_SLOT_CAPACITY"] = MakeConfig("BOOKING_DEFAULT_SLOT_CAPACITY", "1", ConfigDataType.Int, 1, 20),
+            ["BOOKING_RESCHEDULE_CUTOFF_MINUTES"] = MakeConfig("BOOKING_RESCHEDULE_CUTOFF_MINUTES", "1", ConfigDataType.Int, 1, 1440),
+            ["BOOKING_MAX_RESCHEDULES"] = MakeConfig("BOOKING_MAX_RESCHEDULES", "0", ConfigDataType.Int, 0, 10),
+            ["QUEUE_EARLY_WINDOW_MINUTES"] = MakeConfig("QUEUE_EARLY_WINDOW_MINUTES", "0", ConfigDataType.Int, 0, 120),
+            ["QUEUE_LATE_GRACE_MINUTES"] = MakeConfig("QUEUE_LATE_GRACE_MINUTES", "0", ConfigDataType.Int, 0, 120),
+            ["QUEUE_AGING_THRESHOLD_MINUTES"] = MakeConfig("QUEUE_AGING_THRESHOLD_MINUTES", "5", ConfigDataType.Int, 5, 240),
+            ["QUEUE_INTERLEAVE_A"] = MakeConfig("QUEUE_INTERLEAVE_A", "1", ConfigDataType.Int, 1, 10),
+            ["QUEUE_INTERLEAVE_B"] = MakeConfig("QUEUE_INTERLEAVE_B", "1", ConfigDataType.Int, 1, 10),
+            ["QUEUE_NEW_EXAM_PER_RESULT_REVIEW"] = MakeConfig("QUEUE_NEW_EXAM_PER_RESULT_REVIEW", "1", ConfigDataType.Int, 1, 10),
+            ["QUEUE_REINSERT_AFTER_TURNS"] = MakeConfig("QUEUE_REINSERT_AFTER_TURNS", "0", ConfigDataType.Int, 0, 10),
             ["BOOKING_HOLD_MINUTES"] = MakeConfig("BOOKING_HOLD_MINUTES", "15", ConfigDataType.Int, 1, 120),
             ["BOOKING_SLOT_GENERATION_DAYS_AHEAD"] = MakeConfig("BOOKING_SLOT_GENERATION_DAYS_AHEAD", "21", ConfigDataType.Int, 1, 60),
             ["BOOKING_CANCEL_CUTOFF_MINUTES"] = MakeConfig("BOOKING_CANCEL_CUTOFF_MINUTES", "180", ConfigDataType.Int, 0, 1440)
@@ -84,6 +95,17 @@ public class SystemConfigurationServiceTests
         var svc = CreateService(cache);
         var opts = await svc.GetBookingOptionsAsync();
 
+        Assert.Equal(10, opts.OnlineQuotaPercent);
+        Assert.Equal(1, opts.DefaultSlotCapacity);
+        Assert.Equal(1, opts.RescheduleCutoffMinutes);
+        Assert.Equal(0, opts.MaxReschedulesPerAppointment);
+        Assert.Equal(0, opts.EarlyWindowMinutes);
+        Assert.Equal(0, opts.LateGraceMinutes);
+        Assert.Equal(5, opts.AgingThresholdMinutes);
+        Assert.Equal(1, opts.InterleaveA);
+        Assert.Equal(1, opts.InterleaveB);
+        Assert.Equal(1, opts.NewExamPerResultReview);
+        Assert.Equal(0, opts.ReinsertAfterTurns);
         Assert.Equal(15, opts.HoldMinutes);
         Assert.Equal(21, opts.SlotGenerationDaysAhead);
         Assert.Equal(180, opts.CancelCutoffMinutes);

@@ -1,8 +1,31 @@
+using HIS.Domain;
+
 namespace HIS.BLL.DTOs;
 
 public record DoctorListItemDto(int Id, string FullName, string Specialty, string DepartmentName, string LicenseNumber, int AccountId = 0);
 
-public record QueuePatientDto(int AppointmentId, string AppointmentCode, string PatientName, string? QueueNumber, int PriorityLevel, DateTime? CheckedInAt, int StatusId = 0);
+public record QueuePatientDto(
+    int AppointmentId,
+    string AppointmentCode,
+    string PatientName,
+    string? QueueNumber,
+    int PriorityLevel,
+    DateTime? CheckedInAt,
+    int StatusId = 0,
+    BookingChannel Channel = BookingChannel.Web,
+    QueueStage QueueStage = QueueStage.WaitingNewExam,
+    bool IsLateArrival = false,
+    string? PriorityReason = null,
+    DateTime? ReadyAt = null,
+    DateTime? SlotStart = null,
+    int WaitingMinutes = 0,
+    bool IsAgingWarning = false,
+    bool IsAgingTriggered = false,
+    int RoomId = 0,
+    string? RoomNumber = null,
+    int ExpectedOrder = 0,
+    string? TierLabel = null,
+    bool IsReinserted = false);
 
 public record CreateLabOrderItemDto
 {
