@@ -286,12 +286,16 @@ public record InpatientDischargeSettlementItemDto(
     decimal PatientObligation,
     decimal TotalDeposited,
     decimal NetPayableOrRefund,
-    bool IsSettled);
+    bool IsSettled,
+    string? CashierName = null,
+    DateTime? SettledAt = null);
 
 public record SettleInpatientDischargeRequest(
     int AdmissionId,
     PaymentMethod PaymentMethod,
-    string? Note = null);
+    string? Note = null,
+    decimal? ExpectedDelta = null,
+    string? ReferenceCode = null);
 
 public record SettleInpatientDischargeResultDto(
     int AdmissionId,

@@ -152,6 +152,7 @@ public class CashierShiftService : ICashierShiftService
                 return Result.Failure<CashierShiftDto>("NOT_FOUND", "Không tìm thấy thông tin ca làm việc.");
             }
 
+            if (_context.Database.IsNpgsql()) await _context.Entry(log).ReloadAsync(ct);
             if (log.Action == ActionClosed)
             {
                 return Result.Failure<CashierShiftDto>("ALREADY_CLOSED", "Ca làm việc này đã được đóng trước đó.");

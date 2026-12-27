@@ -46,6 +46,18 @@ public class VietQrTests
         Assert.True(payload.Length > 80);
     }
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("0.1")]
+    [InlineData("10000000000")]
+    public void GeneratePayload_RejectsAmountsThatCannotBeCollected(string input)
+    {
+        var amount = decimal.Parse(input, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            VietQrBuilder.GeneratePayload("ICB", "000000000000", amount, "TT NG 42"));
+    }
+
     [Fact]
     public void QRCoder_GeneratesValidPngBytes()
     {

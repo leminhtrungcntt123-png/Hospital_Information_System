@@ -24,7 +24,9 @@ public class BillingService : IBillingService
         decimal DepositDeducted,
         string? IdempotencyKey,
         string? MainTransactionCode,
-        string? ReceiptEmail = null);
+        string? ReceiptEmail = null,
+        IReadOnlyList<InvoiceItemDto>? Items = null,
+        string? InsuranceCardNumber = null);
 
     private readonly AppDbContext _context;
     private readonly TimeProvider _timeProvider;
@@ -406,8 +408,25 @@ public class BillingService : IBillingService
             BuildInvoiceLineItems(app, examService, hasInsurance, baseCoveragePct);
 
         var invoice = app.Invoice;
+        var settlement = invoice == null ? null : await _context.AccessLogs.AsNoTracking()
+            .Where(l => l.EntityName == InvoiceEntityName && l.EntityId == invoice.Id &&
+                l.Action == ActionSettleInvoice && l.IsSuccess)
+            .OrderByDescending(l => l.Id)
+            .Select(l => new { l.OccurredAt, l.Details, Cashier = l.Account == null ? null : l.Account.Username })
+            .FirstOrDefaultAsync(ct);
+        InvoiceSettlementMeta? saved = null;
+        if (settlement?.Details is { Length: > 0 } json)
+        {
+            try { saved = JsonSerializer.Deserialize<InvoiceSettlementMeta>(json); }
+            catch (JsonException) { /* Older settlements can have plain text audit notes. */ }
+        }
         if (invoice?.Status == InvoiceStatus.Paid)
         {
+            // A reprint must never use today's price list for historical charges.
+            baseCoveragePct = invoice.CoveragePctApplied ?? 0m;
+            hasInsurance = invoice.InsuranceCardId.HasValue || baseCoveragePct > 0;
+            cardNum = saved?.InsuranceCardNumber ?? (invoice.InsuranceCardId == insuranceCard?.Id ? cardNum : null);
+            items = saved?.Items ?? HistoricalItems(invoice);
             totalAmount = invoice.TotalAmount;
             insuranceCoveredAmount = invoice.InsuranceCoveredAmount;
             patientAmountTotal = invoice.PatientAmount;
@@ -424,7 +443,7 @@ public class BillingService : IBillingService
             .Where(p => p.PaymentType == PaymentType.Refund
                 && (p.Note == null || !p.Note.StartsWith("Hoàn tiền HĐ", StringComparison.OrdinalIgnoreCase)))
             .Sum(p => p.Amount);
-        decimal depositDeducted = invoice != null ? await GetRecordedDepositDeductedAsync(invoice.Id, ct) : 0m;
+        decimal depositDeducted = saved?.DepositDeducted ?? 0m;
 
         var (patientAccountId, patientEmail) = await ResolvePatientContactAccountAsync(app, ct);
 
@@ -531,10 +550,10 @@ public class BillingService : IBillingService
             insuranceCoveredAmount,
             patientAmountTotal,
             invoice?.Status ?? InvoiceStatus.Unpaid,
-            payment?.PaidAt ?? (invoice?.Status == InvoiceStatus.Paid ? invoice.CreatedAt : null),
+            settlement?.OccurredAt ?? payment?.PaidAt,
             paymentMethodDisplay,
             transactionCodesDisplay,
-            payment?.Cashier?.Username,
+            settlement?.Cashier ?? payment?.Cashier?.Username,
             availableDepositBalance,
             displayDeposits,
             depositDeducted,
@@ -573,11 +592,17 @@ public class BillingService : IBillingService
         {
             if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
             {
-                var existingInvoiceId = await FindInvoiceIdByIdempotencyKeyAsync(request.IdempotencyKey, innerCt);
+                var existingInvoiceId = await FindInvoiceIdByIdempotencyKeyAsync(request.IdempotencyKey, request.AppointmentId, innerCt);
                 if (existingInvoiceId.HasValue)
                 {
                     return Result.Success(existingInvoiceId.Value);
                 }
+            }
+
+            var shift = await LockOpenShiftAsync(request.CashierAccountId, innerCt);
+            if (shift == null)
+            {
+                return Result.Failure<int>("SHIFT_REQUIRED", "Thu ngân chưa mở ca làm việc. Vui lòng mở ca trước khi thực hiện thu tiền.");
             }
 
             var app = await LockAppointmentAsync(request.AppointmentId, innerCt);
@@ -620,12 +645,11 @@ public class BillingService : IBillingService
                 .OrderByDescending(c => c.ValidFrom).ThenByDescending(c => c.Id)
                 .FirstOrDefaultAsync(innerCt);
 
-            var shift = await LockOpenShiftAsync(request.CashierAccountId, innerCt);
-            if (shift == null)
+            if (request.Method == PaymentMethod.BankTransfer)
             {
-                return Result.Failure<int>("SHIFT_REQUIRED", "Thu ngân chưa mở ca làm việc. Vui lòng mở ca trước khi thực hiện thu tiền.");
+                var check = await BankTransferReference.CheckAsync(_context, request.ReferenceCode, innerCt);
+                if (!check.IsSuccess) return Result.Failure<int>(check.Error);
             }
-
             var invoice = UpsertPaidInvoice(app, detail, insuranceCard, now);
 
             decimal depositDeduct = 0m;
@@ -690,7 +714,7 @@ public class BillingService : IBillingService
                 IsSuccess = true,
                 Severity = "INFO",
                 OccurredAt = now,
-                Details = JsonSerializer.Serialize(new InvoiceSettlementMeta(depositDeduct, request.IdempotencyKey, mainTransCode))
+                Details = JsonSerializer.Serialize(new InvoiceSettlementMeta(depositDeduct, request.IdempotencyKey, mainTransCode, Items: detail.Items, InsuranceCardNumber: detail.InsuranceCardNumber))
             });
 
             await _context.SaveChangesAsync(innerCt);
@@ -719,7 +743,7 @@ public class BillingService : IBillingService
         {
             if (!string.IsNullOrWhiteSpace(request.IdempotencyKey))
             {
-                var existingInvoiceId = await FindInvoiceIdByIdempotencyKeyAsync(request.IdempotencyKey, innerCt);
+                var existingInvoiceId = await FindInvoiceIdByIdempotencyKeyAsync(request.IdempotencyKey, request.AppointmentId, innerCt);
                 if (existingInvoiceId.HasValue)
                 {
                     var existingDetailRes = await GetInvoiceDetailAsync(request.AppointmentId, innerCt);
@@ -744,6 +768,12 @@ public class BillingService : IBillingService
                             null));
                     }
                 }
+            }
+
+            var shift = await LockOpenShiftAsync(request.CashierAccountId, innerCt);
+            if (shift == null)
+            {
+                return Result.Failure<SettleDischargeResultDto>("SHIFT_REQUIRED", "Thu ngân chưa mở ca làm việc. Vui lòng mở ca trước khi thực hiện quyết toán.");
             }
 
             var app = await LockAppointmentAsync(request.AppointmentId, innerCt);
@@ -776,21 +806,29 @@ public class BillingService : IBillingService
             var detail = detailRes.Value!;
             var now = Now;
 
-            var shift = await LockOpenShiftAsync(request.CashierAccountId, innerCt);
-            if (shift == null)
-            {
-                return Result.Failure<SettleDischargeResultDto>("SHIFT_REQUIRED", "Thu ngân chưa mở ca làm việc. Vui lòng mở ca trước khi thực hiện quyết toán.");
-            }
-
             var insuranceCard = await _context.InsuranceCards
                 .Where(c => c.PatientId == app.PatientId && c.IsActive && c.ValidFrom <= detail.ExamDate && c.ValidTo >= detail.ExamDate)
                 .OrderByDescending(c => c.ValidFrom).ThenByDescending(c => c.Id)
                 .FirstOrDefaultAsync(innerCt);
 
             var activeDeposits = await LockPatientDepositPaymentsAsync(app.PatientId, innerCt, app.Id);
-            if ((request.ExpectedPatientAmount.HasValue && request.ExpectedPatientAmount != detail.PatientAmount) ||
+            var lockedBalance = activeDeposits.Sum(p =>
+            {
+                var state = ParseDepositState(p.ReceiptEmail);
+                return p.Amount - state.Used - state.Refunded;
+            });
+            if (lockedBalance != detail.AvailableDepositBalance ||
+                detail.Status != InvoiceStatus.Unpaid ||
+                (request.ExpectedPatientAmount.HasValue && request.ExpectedPatientAmount != detail.PatientAmount) ||
                 (request.ExpectedDepositBalance.HasValue && request.ExpectedDepositBalance != detail.AvailableDepositBalance))
                 return Result.Failure<SettleDischargeResultDto>("QUOTE_CHANGED", "Bảng kê hoặc số dư đã thay đổi. Vui lòng kiểm tra lại.");
+            if (request.Method == PaymentMethod.BankTransfer)
+            {
+                if (detail.PatientAmount <= lockedBalance)
+                    return Result.Failure<SettleDischargeResultDto>("NOTHING_DUE", "Không phát sinh khoản thu chuyển khoản.");
+                var check = await BankTransferReference.CheckAsync(_context, request.ReferenceCode, innerCt);
+                if (!check.IsSuccess) return Result.Failure<SettleDischargeResultDto>(check.Error);
+            }
             var invoice = UpsertPaidInvoice(app, detail, insuranceCard, now);
 
             decimal patientRemainingOwed = detail.PatientAmount;
@@ -816,11 +854,6 @@ public class BillingService : IBillingService
 
             if (patientRemainingOwed > 0)
             {
-                if (request.Method == PaymentMethod.BankTransfer && string.IsNullOrWhiteSpace(request.ReferenceCode))
-                {
-                    return Result.Failure<SettleDischargeResultDto>("MISSING_REFERENCE", "Vui lòng nhập mã chuẩn chi / giao dịch ngân hàng.");
-                }
-
                 additionalPaid = patientRemainingOwed;
                 primaryPayment = new Payment
                 {
@@ -854,7 +887,7 @@ public class BillingService : IBillingService
                         : "";
                     var refundReasonText = !string.IsNullOrWhiteSpace(request.Note)
                         ? request.Note.Trim()
-                        : "Tất toán xuất viện và hoàn trả tiền mặt số dư tạm ứng";
+                        : "Quyết toán ngoại trú và hoàn trả tiền mặt số dư tạm ứng";
 
                     var refPayment = new Payment
                     {
@@ -891,7 +924,7 @@ public class BillingService : IBillingService
                 IsSuccess = true,
                 Severity = "INFO",
                 OccurredAt = now,
-                Details = JsonSerializer.Serialize(new InvoiceSettlementMeta(depositDeductedTotal, request.IdempotencyKey, mainTransCode, resolvedReceiptEmail))
+                Details = JsonSerializer.Serialize(new InvoiceSettlementMeta(depositDeductedTotal, request.IdempotencyKey, mainTransCode, resolvedReceiptEmail, detail.Items, detail.InsuranceCardNumber))
             });
 
             await _context.SaveChangesAsync(innerCt);
@@ -1146,6 +1179,14 @@ public class BillingService : IBillingService
         return result;
     }
 
+    // Called after locking the cashier's open shift, in the same transaction as the receipt.
+    private Task<bool> RecordedAsync(int cashier, string action, Guid operation, CancellationToken ct)
+    {
+        string key = operation.ToString("N");
+        return _context.AccessLogs.AsNoTracking().AnyAsync(l => l.AccountId == cashier &&
+            l.Action == action && l.IsSuccess && l.Details == key, ct);
+    }
+
     public async Task<Result<DepositDto>> CreateDepositAsync(CreateDepositRequest request, CancellationToken ct = default)
     {
         if (request.PatientId <= 0)
@@ -1170,6 +1211,16 @@ public class BillingService : IBillingService
                 return Result.Failure<DepositDto>("SHIFT_REQUIRED", "Thu ngân chưa mở ca làm việc. Vui lòng mở ca trước khi thu tiền tạm ứng.");
             }
 
+            if (request.OperationId is Guid op && await RecordedAsync(request.CashierAccountId, "CREATE_DEPOSIT", op, innerCt))
+                return Result.Failure<DepositDto>("ALREADY_RECORDED", "Phiếu thu đã được ghi nhận.");
+
+            if (request.Method == PaymentMethod.BankTransfer)
+            {
+                if (request.AppointmentId is null)
+                    return Result.Failure<DepositDto>("INVALID_VISIT", "Chọn lượt khám trước khi thu chuyển khoản.");
+                var check = await BankTransferReference.CheckAsync(_context, request.ReferenceCode, innerCt);
+                if (!check.IsSuccess) return Result.Failure<DepositDto>(check.Error);
+            }
             var (invoice, app) = await EnsureDepositInvoiceAsync(request.PatientId, request.AppointmentId, now, innerCt);
             if (invoice == null)
             {
@@ -1205,6 +1256,7 @@ public class BillingService : IBillingService
                     AccountId = request.CashierAccountId,
                     PatientId = request.PatientId,
                     Action = "CREATE_DEPOSIT",
+                    Details = request.OperationId?.ToString("N"),
                     EntityName = "payments",
                     EntityId = payment.Id,
                     OccurredAt = now
@@ -1351,6 +1403,12 @@ public class BillingService : IBillingService
 
         return await ExecuteCashierTransactionAsync(request.CashierAccountId, async innerCt =>
         {
+            var shift = await LockOpenShiftAsync(request.CashierAccountId, innerCt);
+            if (shift == null)
+            {
+                return Result.Failure<string>("SHIFT_REQUIRED", "Thu ngân chưa mở ca làm việc. Vui lòng mở ca trước khi thực hiện hoàn tiền tạm ứng.");
+            }
+
             var depositPayment = await LockDepositPaymentByIdAsync(request.DepositId, innerCt);
             if (depositPayment == null || depositPayment.PaymentType != PaymentType.Deposit)
                 return Result.Failure<string>("NOT_FOUND", "Không tìm thấy phiếu tạm ứng.");
@@ -1360,13 +1418,14 @@ public class BillingService : IBillingService
             if (request.Amount > available)
                 return Result.Failure<string>("AMOUNT_EXCEEDED", $"Số tiền yêu cầu hoàn ({request.Amount:N0} đ) vượt quá số dư tạm ứng còn lại ({available:N0} đ).");
 
-            var now = Now;
-            var shift = await LockOpenShiftAsync(request.CashierAccountId, innerCt);
-            if (shift == null)
+            if (request.OperationId is Guid op && await RecordedAsync(request.CashierAccountId, "REFUND_DEPOSIT", op, innerCt))
+                return Result.Failure<string>("ALREADY_RECORDED", "Phiếu hoàn đã được ghi nhận.");
+            if (request.Method == PaymentMethod.BankTransfer)
             {
-                return Result.Failure<string>("SHIFT_REQUIRED", "Thu ngân chưa mở ca làm việc. Vui lòng mở ca trước khi thực hiện hoàn tiền tạm ứng.");
+                var check = await BankTransferReference.CheckAsync(_context, request.ReferenceCode, innerCt);
+                if (!check.IsSuccess) return Result.Failure<string>(check.Error);
             }
-
+            var now = Now;
             depositPayment.ReceiptEmail = BuildDepositState(meta.Used, meta.Refunded + request.Amount, meta.ReferenceCode);
 
             var refundPayment = new Payment
@@ -1391,6 +1450,7 @@ public class BillingService : IBillingService
                     AccountId = request.CashierAccountId,
                     PatientId = depositPayment.Invoice.PatientId,
                     Action = "REFUND_DEPOSIT",
+                    Details = request.OperationId?.ToString("N"),
                     EntityName = "payments",
                     EntityId = refundPayment.Id,
                     OccurredAt = now
@@ -1780,11 +1840,13 @@ public class BillingService : IBillingService
         }).ToList();
     }
 
-    private async Task<int?> FindInvoiceIdByIdempotencyKeyAsync(string idempotencyKey, CancellationToken ct)
+    private async Task<int?> FindInvoiceIdByIdempotencyKeyAsync(string idempotencyKey, int appointmentId, CancellationToken ct)
     {
+        string token = "\"IdempotencyKey\":" + JsonSerializer.Serialize(idempotencyKey);
         var log = await _context.AccessLogs
             .AsNoTracking()
-            .Where(l => l.EntityName == InvoiceEntityName && l.Action == ActionSettleInvoice && l.Details != null && l.Details.Contains(idempotencyKey))
+            .Where(l => l.EntityName == InvoiceEntityName && l.Action == ActionSettleInvoice && l.Details != null && l.Details.Contains(token) &&
+                _context.Invoices.Any(i => i.Id == l.EntityId && i.AppointmentId == appointmentId))
             .OrderByDescending(l => l.Id)
             .FirstOrDefaultAsync(ct);
 
@@ -1795,18 +1857,18 @@ public class BillingService : IBillingService
 
         var paymentInvoiceId = await _context.Payments
             .AsNoTracking()
-            .Where(p => p.ReceiptEmail != null && p.ReceiptEmail.Contains($"IK={idempotencyKey}"))
+            .Where(p => p.Invoice.AppointmentId == appointmentId && p.ReceiptEmail != null && p.ReceiptEmail.EndsWith($"IK={idempotencyKey}#"))
             .Select(p => (int?)p.InvoiceId)
             .FirstOrDefaultAsync(ct);
 
         return paymentInvoiceId;
     }
 
-    private Task<Appointment?> LockAppointmentAsync(int appointmentId, CancellationToken ct)
+    private async Task<Appointment?> LockAppointmentAsync(int appointmentId, CancellationToken ct)
     {
         if (_context.Database.IsNpgsql())
         {
-            return _context.Appointments
+            var locked = await _context.Appointments
                 .FromSqlInterpolated($"SELECT * FROM appointments WHERE id = {appointmentId} FOR UPDATE")
                 .Include(a => a.Patient)
                 .Include(a => a.BookedByAccount)
@@ -1814,9 +1876,11 @@ public class BillingService : IBillingService
                 .Include(a => a.Invoice)!.ThenInclude(i => i!.Payments)
                 .Include(a => a.Invoice)!.ThenInclude(i => i!.InvoiceItems)
                 .FirstOrDefaultAsync(ct);
+            if (locked?.Invoice is { } invoice) await _context.Entry(invoice).ReloadAsync(ct);
+            return locked;
         }
 
-        return _context.Appointments
+        return await _context.Appointments
             .Include(a => a.Patient)
             .Include(a => a.BookedByAccount)
             .Include(a => a.Slot)
@@ -1825,17 +1889,20 @@ public class BillingService : IBillingService
             .FirstOrDefaultAsync(a => a.Id == appointmentId, ct);
     }
 
-    private Task<Payment?> LockDepositPaymentByIdAsync(int depositPaymentId, CancellationToken ct)
+    private async Task<Payment?> LockDepositPaymentByIdAsync(int depositPaymentId, CancellationToken ct)
     {
         if (_context.Database.IsNpgsql())
         {
-            return OutpatientDeposits(_context.Payments
+            var locked = await OutpatientDeposits(_context.Payments
                 .FromSqlInterpolated($"SELECT * FROM payments WHERE id = {depositPaymentId} AND payment_type = 'DEPOSIT' FOR UPDATE"))
                 .Include(p => p.Invoice)!.ThenInclude(i => i.Patient)
                 .FirstOrDefaultAsync(ct);
+            // FOR UPDATE locks the database row, but EF may reuse an older tracked instance.
+            if (locked != null) await _context.Entry(locked).ReloadAsync(ct);
+            return locked;
         }
 
-        return OutpatientDeposits(_context.Payments)
+        return await OutpatientDeposits(_context.Payments)
             .Include(p => p.Invoice)!.ThenInclude(i => i.Patient)
             .FirstOrDefaultAsync(p => p.Id == depositPaymentId && p.PaymentType == PaymentType.Deposit, ct);
     }
@@ -1854,6 +1921,8 @@ public class BillingService : IBillingService
                     ORDER BY p.paid_at, p.id
                     FOR UPDATE OF p"))
                 .ToListAsync(ct);
+            foreach (var deposit in allDeposits)
+                await _context.Entry(deposit).ReloadAsync(ct);
         }
         else
         {
@@ -1884,6 +1953,7 @@ public class BillingService : IBillingService
         {
             app = await LockAppointmentAsync(requestedAppointmentId.Value, ct);
             if (app is null || app.PatientId != patientId || IsInpatientAppointment(app) ||
+                await _context.Invoices.AnyAsync(i => i.AppointmentId == app.Id && i.Status != InvoiceStatus.Unpaid, ct) ||
                 app.Invoice is { Status: not InvoiceStatus.Unpaid } ||
                 app.StatusId < (int)AppointmentStatusId.CheckedIn || app.StatusId > (int)AppointmentStatusId.Completed) return (null, null);
         }
@@ -2034,6 +2104,19 @@ public class BillingService : IBillingService
         }
 
         return (linked.AccountId, string.IsNullOrWhiteSpace(linked.Email) ? null : linked.Email.Trim());
+    }
+
+    private static IReadOnlyList<InvoiceItemDto> HistoricalItems(Invoice invoice)
+    {
+        // Older rows only stored a line total. Never invent a unit price or insurance split.
+        if (invoice.InvoiceItems.Count == 0 || invoice.InvoiceItems.Sum(i => i.Amount) != invoice.TotalAmount
+            || invoice.InsuranceCoveredAmount != 0)
+            return [new(1, "Lưu trữ", "Tổng hóa đơn cũ (thiếu chi tiết)", invoice.TotalAmount, 1,
+                invoice.TotalAmount, invoice.InsuranceCoveredAmount > 0, invoice.CoveragePctApplied ?? 0m,
+                invoice.InsuranceCoveredAmount, invoice.PatientAmount)];
+
+        return invoice.InvoiceItems.OrderBy(i => i.Id).Select(i => new InvoiceItemDto(
+            i.Id, "Gộp dòng", i.Description, i.Amount, 1, i.Amount, false, 0, 0, i.Amount, i.LabOrderId)).ToList();
     }
 
     private async Task<decimal> GetRecordedDepositDeductedAsync(int invoiceId, CancellationToken ct)
@@ -2338,7 +2421,7 @@ public class BillingService : IBillingService
         {
             foreach (var order in app.MedicalRecord.LabOrders)
             {
-                if (order.Service == null) continue;
+                if (order.Service == null || order.Status == LabOrderStatus.NotPerformed) continue;
                 if (ReferenceEquals(order, explicitExamOrder)) continue;
                 if (order.ServiceId == _options.ExamFeeServiceId && order.Service.ServiceTypeId == (int)ServiceTypeId.Examination) continue;
 

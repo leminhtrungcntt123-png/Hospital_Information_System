@@ -9,6 +9,9 @@ namespace HIS.BLL.Common;
 /// </summary>
 public static class VietQrBuilder
 {
+    public static bool IsValidAmount(decimal amount) =>
+        amount is > 0 and <= 9999999999m && amount == decimal.Truncate(amount);
+
     private static readonly Dictionary<string, string> BankBins = new(StringComparer.OrdinalIgnoreCase)
     {
         // Big 4
@@ -89,7 +92,7 @@ public static class VietQrBuilder
             return string.Empty;
 
         var trimmed = bankCodeOrBin.Trim();
-        if (trimmed.Length == 6 && trimmed.All(char.IsDigit))
+        if (trimmed.Length == 6 && trimmed.All(char.IsAsciiDigit))
             return trimmed;
 
         return BankBins.TryGetValue(trimmed, out var bin) ? bin : string.Empty;
@@ -100,10 +103,12 @@ public static class VietQrBuilder
     /// </summary>
     /// <param name="bankCodeOrBin">Mã viết tắt (VD: "ICB", "VCB") hoặc mã BIN (6 số)</param>
     /// <param name="accountNumber">Số tài khoản thụ hưởng</param>
-    /// <param name="amount">Số tiền thanh toán (làm tròn nguyên VND)</param>
+    /// <param name="amount">Số tiền thanh toán (nguyên VND)</param>
     /// <param name="message">Nội dung chuyển khoản (tối đa ~25 ký tự để hiển thị tốt nhất trên app ngân hàng)</param>
-    public static string GeneratePayload(string bankCodeOrBin, string accountNumber, decimal amount, string message)
+    public static string GeneratePayload(string bankCodeOrBin, string accountNumber, decimal amount, string message, string? billNumber = null)
     {
+        if (!IsValidAmount(amount))
+            throw new ArgumentOutOfRangeException(nameof(amount), "Số tiền phải là số nguyên dương trong giới hạn của phiếu thu.");
         var bankBin = GetBankBin(bankCodeOrBin);
         if (string.IsNullOrEmpty(bankBin))
             throw new ArgumentException($"Không tìm thấy mã BIN hợp lệ cho ngân hàng: {bankCodeOrBin}", nameof(bankCodeOrBin));
@@ -113,7 +118,7 @@ public static class VietQrBuilder
             throw new ArgumentException("Số tài khoản không được để trống.", nameof(accountNumber));
 
         var cleanMsg = SanitizeMessage(message);
-        var amountStr = Math.Max(0, Math.Round(amount, 0, MidpointRounding.AwayFromZero)).ToString("F0");
+        var amountStr = amount.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
 
         // Sub-field 01 trong Field 38: [00: BIN] [01: AccountNumber]
         var path12 = new StringBuilder()
@@ -133,17 +138,13 @@ public static class VietQrBuilder
             .Append("38").Append(path11.Length.ToString("D2")).Append(path11)
             .ToString();
 
-        // Field 62 (Additional Data) -> Sub-field 08: Purpose of transaction / nội dung
-        var field62 = string.Empty;
-        if (!string.IsNullOrEmpty(cleanMsg))
-        {
-            var sub08 = new StringBuilder()
-                .Append("08").Append(cleanMsg.Length.ToString("D2")).Append(cleanMsg)
-                .ToString();
-            field62 = new StringBuilder()
-                .Append("62").Append(sub08.Length.ToString("D2")).Append(sub08)
-                .ToString();
-        }
+        // Keep the issuer's bill number (62.01) alongside the visit memo (62.08).
+        if (billNumber is { Length: > 0 } && (billNumber.Length > 25 || !billNumber.All(char.IsAsciiLetterOrDigit)))
+            throw new ArgumentException("Mã hóa đơn VietQR không hợp lệ.", nameof(billNumber));
+        var additional = string.IsNullOrEmpty(billNumber) ? "" : $"01{billNumber.Length:D2}{billNumber}";
+        if (cleanMsg.Length > 0)
+            additional += $"08{cleanMsg.Length:D2}{cleanMsg}";
+        var field62 = additional.Length == 0 ? "" : $"62{additional.Length:D2}{additional}";
 
         // Field 53 (704 = VND), Field 54 (Amount), Field 58 (VN)
         var path2 = new StringBuilder()

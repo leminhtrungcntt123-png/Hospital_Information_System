@@ -31,8 +31,8 @@ public static class NurseNavigation
             {
                 new("nurse-cashier-grp", "Thu ngân & Thanh toán", new AdminNavItem[]
                 {
-                    new("nurse-cashier", "Thu ngân Ngoại trú & BHYT", sp => new NurseCashierPage(Svc<IBillingService>(sp), Svc<ICashierShiftService>(sp), actorId, Svc<IEmailSender>(sp)), AppIcons.Side_Billing),
-                    new("nurse-inpatient-cashier", "Thu ngân Nội trú (Tạm ứng & Ra viện)", sp => new InpatientCashierPage(Svc<IInpatientService>(sp), Svc<ICashierShiftService>(sp), actorId), AppIcons.Side_Billing)
+                    new("nurse-cashier", "Thu ngân Ngoại trú & BHYT", sp => new NurseCashierPage(Svc<IBillingService>(sp), Svc<ICashierShiftService>(sp), actorId, Svc<IEmailSender>(sp), Svc<CashierQrService>(sp)), AppIcons.Side_Billing),
+                    new("nurse-inpatient-cashier", "Thu ngân Nội trú (Tạm ứng & Ra viện)", sp => new InpatientCashierPage(Svc<IInpatientService>(sp), Svc<ICashierShiftService>(sp), actorId, Svc<CashierQrService>(sp)), AppIcons.Side_Billing)
                 }, AppIcons.Nav_Overview)
             };
         }

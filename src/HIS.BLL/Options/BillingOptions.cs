@@ -25,6 +25,10 @@ public class BillingOptions
     /// <summary>Tên chủ tài khoản thụ hưởng</summary>
     public string AccountName { get; set; } = "BENH VIEN MEDICARE";
 
+    // Some bank-issued QR codes route through a virtual ID instead of the printed account.
+    public string? QrAccountId { get; set; }
+    public string? QrBillNumber { get; set; }
+
     public string BankAccountNumber => AccountNumber;
     public string BankAccountHolder => AccountName;
 }

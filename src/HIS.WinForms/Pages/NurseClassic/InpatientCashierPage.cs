@@ -15,6 +15,7 @@ namespace HIS.WinForms.Pages.NurseClassic;
 /// </summary>
 public sealed class InpatientCashierPage : UserControl
 {
+    private readonly CashierQrService? _qrService;
     private readonly IInpatientService? _inpatientService;
     private readonly ICashierShiftService? _shiftService;
     private readonly int _cashierAccountId;
@@ -62,9 +63,11 @@ public sealed class InpatientCashierPage : UserControl
     public InpatientCashierPage(
         IInpatientService? inpatientService = null,
         ICashierShiftService? shiftService = null,
-        int cashierAccountId = 0)
+        int cashierAccountId = 0,
+        CashierQrService? qrService = null)
     {
         _inpatientService = inpatientService;
+        _qrService = qrService;
         _shiftService = shiftService;
         _cashierAccountId = cashierAccountId > 0 ? cashierAccountId : (UserSession.Current?.AccountId ?? 0);
 
@@ -299,6 +302,8 @@ public sealed class InpatientCashierPage : UserControl
 
         _btnCollectDeposit = CreateClassicButton("Xác nhận thu tạm ứng", true, 195, 32);
         _btnCollectDeposit.Enabled = false;
+        _cboDepositMethod.SelectedIndexChanged += (_, _) =>
+            _btnCollectDeposit.Text = _cboDepositMethod.SelectedIndex == 1 ? "Tạo VietQR tạm ứng" : "Xác nhận thu tạm ứng";
         _btnCollectDeposit.Click += async (_, _) => await CollectDepositAsync();
 
         form.Controls.Add(CreateFieldLabel("Loại tạm ứng:"), 0, 1);
@@ -328,7 +333,18 @@ public sealed class InpatientCashierPage : UserControl
         DataGridViewHelper.ConfigureGrid(_gridDepositHistory);
         _gridDepositHistory.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         _gridDepositHistory.ScrollBars = ScrollBars.Both;
+        var print = CreateClassicButton("In phiếu đã chọn", false, 155, 32);
+        print.Dock = DockStyle.Bottom;
+        print.Click += (_, _) =>
+        {
+            if (_gridDepositHistory.CurrentRow?.Tag is InpatientDepositHistoryItemDto h &&
+                h.AdmissionId == _selectedDeposit?.AdmissionId)
+                CashierQrAndPrintHelper.PrintDeposit(this, $"TU-{h.PaymentId:D6}", h.AdmissionCode,
+                    h.PatientName, h.Amount, FormatMethod(h.PaymentMethod), h.CashierName, h.PaidAt);
+            else MessageBox.Show(this, "Chọn phiếu tạm ứng cần in.");
+        };
         histGroup.Controls.Add(_gridDepositHistory);
+        histGroup.Controls.Add(print);
         rightLayout.Controls.Add(histGroup, 0, 1);
 
         rightCard.Controls.Add(rightLayout);
@@ -424,13 +440,15 @@ public sealed class InpatientCashierPage : UserControl
         var t2BtnRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false };
         _btnSettle = CreateClassicButton("Xác nhận quyết toán & Hoàn tất", true, 235, 36);
         _btnSettle.Enabled = false;
+        _cboSettleMethod.SelectedIndexChanged += (_, _) =>
+            _btnSettle.Text = _cboSettleMethod.SelectedIndex == 1 && _selectedSettlement?.NetPayableOrRefund > 0 ? "Tạo VietQR thu thêm" : "Xác nhận quyết toán";
         _btnSettle.Click += async (_, _) => await ConfirmSettlementAsync();
         var btnPrintSettle = CreateClassicButton("In bảng kê", false, 115, 36);
         btnPrintSettle.Margin = new Padding(8, 0, 0, 0);
         btnPrintSettle.Click += (_, _) =>
         {
             if (_selectedSettlement != null)
-                CashierQrAndPrintHelper.PrintInpatientSettlement(this, _selectedSettlement, "Thu ngân");
+                CashierQrAndPrintHelper.PrintInpatientSettlement(this, _selectedSettlement, _selectedSettlement.CashierName ?? (_selectedSettlement.IsSettled ? "Thiếu dữ liệu" : "Chưa chốt"));
         };
         t2BtnRow.Controls.AddRange([_btnSettle, btnPrintSettle]);
 
@@ -588,14 +606,14 @@ public sealed class InpatientCashierPage : UserControl
             $"Định mức gợi ý: {d.SuggestedDeposit:N0} đ  |  Đã tạm ứng: {d.TotalDeposited:N0} đ  |  {d.DepositStatus}";
 
         var remaining = Math.Max(0m, d.SuggestedDeposit - d.TotalDeposited);
-        var suggested = remaining > 0 ? remaining : d.SuggestedDeposit;
-        _numDepositAmount.Value = Math.Clamp(suggested, _numDepositAmount.Minimum, _numDepositAmount.Maximum);
+        _numDepositAmount.Value = Math.Clamp(remaining, _numDepositAmount.Minimum, _numDepositAmount.Maximum);
         _btnCollectDeposit.Enabled = !_collectingDeposit;
 
         await _dbGate.WaitAsync();
         try
         {
             var history = await _inpatientService.GetInpatientDepositHistoryAsync(admId);
+            if (_selectedDeposit?.AdmissionId != admId) return;
             _gridDepositHistory.DataSource = history.Select(h => new
             {
                 ThoiGian = h.PaidAt.ToString("dd/MM/yyyy HH:mm"),
@@ -605,6 +623,7 @@ public sealed class InpatientCashierPage : UserControl
                 GhiChu = h.Note ?? ""
             }).ToList();
 
+            for (int i = 0; i < history.Count; i++) _gridDepositHistory.Rows[i].Tag = history[i];
             DataGridViewHelper.ApplyFixedColumns(_gridDepositHistory,
                 ("ThoiGian", "Thời gian thu", 135, DataGridViewContentAlignment.MiddleCenter),
                 ("SoTien", "Số tiền", 120, DataGridViewContentAlignment.MiddleRight),
@@ -622,7 +641,8 @@ public sealed class InpatientCashierPage : UserControl
     {
         if (_inpatientService is null || _selectedDeposit is null || _collectingDeposit) return;
 
-        var patientName = _selectedDeposit.PatientName;
+        var selected = _selectedDeposit;
+        var patientName = selected.PatientName;
         var req = new RecordInpatientDepositRequest(
             _selectedDeposit.AdmissionId,
             _numDepositAmount.Value,
@@ -642,6 +662,14 @@ public sealed class InpatientCashierPage : UserControl
             Result<int> res;
             try
             {
+                if (req.PaymentMethod == PaymentMethod.BankTransfer)
+                {
+                    var reference = await CashierQrAndPrintHelper.ConfirmTransferAsync(this, _qrService,
+                        _cashierAccountId, CashierQrPurpose.InpatientDeposit, selected.AdmissionId,
+                        selected.PatientId, req.Amount, patientName, req.ReferenceCode);
+                    if (reference == null) return;
+                    req = req with { ReferenceCode = reference };
+                }
                 res = await _inpatientService.RecordInpatientDepositAsync(_cashierAccountId, req);
             }
             finally
@@ -689,7 +717,7 @@ public sealed class InpatientCashierPage : UserControl
                 SoNgay = s.DaysStayed,
                 TongChiPhi = $"{s.GrossTotal:N0} đ",
                 DaTamUng = $"{s.TotalDeposited:N0} đ",
-                ConLai = s.NetPayableOrRefund >= 0 ? $"Thu thêm {s.NetPayableOrRefund:N0} đ" : $"Hoàn trả {Math.Abs(s.NetPayableOrRefund):N0} đ",
+                ConLai = s.IsSettled ? "0 đ" : s.NetPayableOrRefund >= 0 ? $"Thu thêm {s.NetPayableOrRefund:N0} đ" : $"Hoàn trả {Math.Abs(s.NetPayableOrRefund):N0} đ",
                 TrangThai = s.IsSettled ? "Đã quyết toán" : "Chờ quyết toán"
             }).ToList();
 
@@ -745,7 +773,18 @@ public sealed class InpatientCashierPage : UserControl
             $"5. Bệnh nhân phải thanh toán:               {s.PatientObligation,16:N0} đ\r\n" +
             $"6. Đã đóng tạm ứng nội trú:                 -{s.TotalDeposited,15:N0} đ";
 
-        if (s.NetPayableOrRefund > 0)
+        if (s.IsSettled)
+        {
+            var paid = s.NetPayableOrRefund switch
+            {
+                > 0 => $"ĐÃ THU THÊM: {s.NetPayableOrRefund:N0} VNĐ",
+                < 0 => $"ĐÃ HOÀN TRẢ: {Math.Abs(s.NetPayableOrRefund):N0} VNĐ",
+                _ => "ĐÃ QUYẾT TOÁN: 0 VNĐ"
+            };
+            _lblT2NetDelta.Text = $"{paid} • {s.CashierName ?? "Thiếu tên thu ngân"}";
+            _lblT2NetDelta.ForeColor = ThemeColors.Success;
+        }
+        else if (s.NetPayableOrRefund > 0)
         {
             _lblT2NetDelta.Text = $"CẦN THU THÊM: {s.NetPayableOrRefund:N0} VNĐ";
             _lblT2NetDelta.ForeColor = ThemeColors.Danger;
@@ -761,6 +800,9 @@ public sealed class InpatientCashierPage : UserControl
             _lblT2NetDelta.ForeColor = ThemeColors.PrimaryBlue;
         }
 
+        _cboSettleMethod.Enabled = !s.IsSettled && s.NetPayableOrRefund != 0;
+        _cboSettleMethod.SelectedIndex = 0;
+        _cboSettleMethod.Items[1] = s.NetPayableOrRefund < 0 ? "Hoàn qua chuyển khoản" : "Chuyển khoản / VietQR";
         _btnSettle.Enabled = !s.IsSettled && !_settling;
     }
 
@@ -771,7 +813,7 @@ public sealed class InpatientCashierPage : UserControl
         var req = new SettleInpatientDischargeRequest(
             selected.AdmissionId,
             ParseMethod(_cboSettleMethod.SelectedIndex),
-            _txtSettleNote.Text);
+            _txtSettleNote.Text, ExpectedDelta: selected.NetPayableOrRefund);
 
         _settling = true;
         _btnSettle.Enabled = false;
@@ -782,6 +824,22 @@ public sealed class InpatientCashierPage : UserControl
             Result<SettleInpatientDischargeResultDto> res;
             try
             {
+                if (req.PaymentMethod == PaymentMethod.BankTransfer && selected.NetPayableOrRefund > 0)
+                {
+                    var reference = await CashierQrAndPrintHelper.ConfirmTransferAsync(this, _qrService,
+                        _cashierAccountId, CashierQrPurpose.InpatientSettlement, selected.AdmissionId,
+                        selected.PatientId, selected.NetPayableOrRefund, selected.PatientName);
+                    if (reference == null) return;
+                    req = req with { ReferenceCode = reference };
+                }
+                if (req.PaymentMethod == PaymentMethod.BankTransfer && selected.NetPayableOrRefund < 0)
+                {
+                    var reference = Microsoft.VisualBasic.Interaction.InputBox(
+                        $"Hoàn {Math.Abs(selected.NetPayableOrRefund):N0} đ cho {selected.PatientName}. Chỉ nhập mã sau khi đã chuyển và đối chiếu.",
+                        "Xác nhận chuyển khoản hoàn tiền").Trim();
+                    if (reference.Length == 0) return;
+                    req = req with { ReferenceCode = reference };
+                }
                 res = await _inpatientService.SettleInpatientDischargeAsync(_cashierAccountId, req);
             }
             finally
@@ -790,6 +848,7 @@ public sealed class InpatientCashierPage : UserControl
             }
             if (!res.IsSuccess || res.Value is null)
             {
+                if (res.Error.Code == "QUOTE_CHANGED") await LoadSettlementsAsync();
                 MessageBox.Show(res.Error.Message ?? "Không thể quyết toán.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }

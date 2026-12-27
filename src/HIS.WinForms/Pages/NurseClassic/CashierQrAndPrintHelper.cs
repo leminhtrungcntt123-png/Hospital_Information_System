@@ -1,111 +1,153 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Printing;
-using System.Net.Http;
+using HIS.BLL.Services;
+using QRCoder;
 using System.Text;
 using HIS.BLL.DTOs;
 using HIS.Domain;
 
 namespace HIS.WinForms.Pages.NurseClassic;
 
-internal static class VietQrConfig
-{
-    // Có thể thay bằng thông tin ngân hàng / mã QR thật của bệnh viện sau
-    public static string BankId { get; set; } = "MB";
-    public static string AccountNo { get; set; } = "0123456789";
-    public static string AccountName { get; set; } = "BENH VIEN DA KHOA TRUNG TAM";
-    public static string Template { get; set; } = "compact2";
-}
-
 internal static class CashierQrAndPrintHelper
 {
-    private static readonly HttpClient QrHttpClient = new() { Timeout = TimeSpan.FromSeconds(4) };
-
-    public static string BuildVietQrUrl(decimal amount, string transferContent)
+    internal static byte[] RenderQr(CashierQrQuote quote)
     {
-        long rounded = Math.Max(0, (long)Math.Round(amount, MidpointRounding.AwayFromZero));
-        string info = Uri.EscapeDataString(transferContent);
-        string name = Uri.EscapeDataString(VietQrConfig.AccountName);
-        return $"https://img.vietqr.io/image/{VietQrConfig.BankId}-{VietQrConfig.AccountNo}-{VietQrConfig.Template}.png?amount={rounded}&addInfo={info}&accountName={name}";
+        using var generator = new QRCodeGenerator();
+        using var data = generator.CreateQrCode(quote.Payload, QRCodeGenerator.ECCLevel.M);
+        using var qr = new PngByteQRCode(data);
+        // Keep four quiet modules on every edge and draw whole pixels per module.
+        return qr.GetGraphic(Math.Max(1, 312 / data.ModuleMatrix.Count));
     }
 
-    public static async Task LoadQrIntoPictureBoxAsync(PictureBox pic, decimal amount, string transferContent)
+    internal static async Task<string?> ConfirmTransferAsync(
+        IWin32Window owner, CashierQrService? service, int actorId, CashierQrPurpose purpose,
+        int recordId, int patientId, decimal amount, string patientName, string? reference = null)
     {
-        if (pic.IsDisposed || pic.Disposing) return;
-        DrawFallbackQr(pic, amount, transferContent, "Đang tải mã VietQR...");
-
-        try
+        if (service == null)
         {
-            string url = BuildVietQrUrl(amount, transferContent);
-            using var resp = await QrHttpClient.GetAsync(url);
-            if (!resp.IsSuccessStatusCode)
-            {
-                if (!pic.IsDisposed)
-                    DrawFallbackQr(pic, amount, transferContent, "VietQR (Chế độ ngoại tuyến)");
-                return;
-            }
-
-            await using var stream = await resp.Content.ReadAsStreamAsync();
-            using var img = Image.FromStream(stream);
-            var clone = new Bitmap(img);
-            if (pic.IsDisposed || pic.Disposing)
-            {
-                clone.Dispose();
-                return;
-            }
-
-            var old = pic.Image;
-            pic.Image = clone;
-            old?.Dispose();
+            MessageBox.Show(owner, "Chưa cấu hình dịch vụ VietQR.");
+            return null;
         }
-        catch
+        var result = await service.PrepareAsync(actorId, purpose, recordId, patientId, amount);
+        if (!result.IsSuccess)
         {
-            if (!pic.IsDisposed && !pic.Disposing)
-                DrawFallbackQr(pic, amount, transferContent, "VietQR (Chế độ ngoại tuyến)");
-        }
-    }
-
-    private static void DrawFallbackQr(PictureBox pic, decimal amount, string transferContent, string caption)
-    {
-        int w = Math.Max(220, pic.Width);
-        int h = Math.Max(220, pic.Height);
-        var bmp = new Bitmap(w, h);
-        using var g = Graphics.FromImage(bmp);
-        g.Clear(Color.White);
-        using var borderPen = new Pen(Color.FromArgb(27, 110, 194), 2);
-        g.DrawRectangle(borderPen, 2, 2, w - 5, h - 5);
-
-        using var titleFont = new Font("Segoe UI", 10F, FontStyle.Bold);
-        using var textFont = new Font("Segoe UI", 8.5F, FontStyle.Regular);
-        using var blueBrush = new SolidBrush(Color.FromArgb(27, 110, 194));
-        using var darkBrush = new SolidBrush(Color.FromArgb(30, 41, 59));
-
-        g.DrawString(caption, titleFont, blueBrush, new RectangleF(8, 10, w - 16, 24),
-            new StringFormat { Alignment = StringAlignment.Center });
-
-        int boxSize = 110;
-        int startX = (w - boxSize) / 2;
-        int startY = 40;
-        int cell = 5;
-        int n = boxSize / cell;
-        int hash = transferContent.GetHashCode();
-        for (int r = 0; r < n; r++)
-        {
-            for (int c = 0; c < n; c++)
-            {
-                bool isFinder = (r < 5 && c < 5) || (r < 5 && c >= n - 5) || (r >= n - 5 && c < 5);
-                bool bit = isFinder || (((r * 31 + c * 17 + hash) & 3) == 0);
-                if (bit)
-                    g.FillRectangle(darkBrush, startX + c * cell, startY + r * cell, cell - 1, cell - 1);
-            }
+            MessageBox.Show(owner, result.Error.Message, "Không thể tạo VietQR", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return null;
         }
 
-        string info = $"NH: {VietQrConfig.BankId} · STK: {VietQrConfig.AccountNo}\nSố tiền: {amount:N0} đ\nND: {transferContent}";
-        g.DrawString(info, textFont, darkBrush, new RectangleF(8, startY + boxSize + 8, w - 16, h - startY - boxSize - 12),
-            new StringFormat { Alignment = StringAlignment.Center });
+        var quote = result.Value!;
+        using var stream = new MemoryStream(RenderQr(quote));
+        using var image = Image.FromStream(stream);
+        var title = purpose switch
+        {
+            CashierQrPurpose.OutpatientPayment => "Thanh toán ngoại trú",
+            CashierQrPurpose.OutpatientDeposit => "Tạm ứng ngoại trú",
+            CashierQrPurpose.InpatientDeposit => "Tạm ứng nội trú",
+            _ => "Quyết toán nội trú"
+        };
+        using var amountFont = new Font("Segoe UI", 21, FontStyle.Bold);
+        using var dialog = new Form
+        {
+            Text = $"VietQR · {title}",
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+            MaximizeBox = false, MinimizeBox = false,
+            AutoScaleMode = AutoScaleMode.Dpi,
+            AutoScaleDimensions = new SizeF(96, 96),
+            ClientSize = new Size(776, 496),
+            Font = ClassicThemeHelper.BodyFont,
+            BackColor = ThemeColors.ContentBackground
+        };
 
-        var old = pic.Image;
-        pic.Image = bmp;
-        old?.Dispose();
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Padding = new Padding(20, 0, 20, 0)
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 352));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+
+        static Label Caption(string text, Font font, Color color) => new()
+        {
+            Text = text, Font = font, ForeColor = color, UseMnemonic = false, AutoEllipsis = true,
+            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty
+        };
+
+        var person = Caption(patientName, ClassicThemeHelper.TitleFont, ThemeColors.DarkBlue);
+        var total = Caption($"{quote.Amount:N0} đ", amountFont, ThemeColors.PrimaryBlue);
+        total.TextAlign = ContentAlignment.MiddleRight;
+        layout.Controls.Add(person, 0, 0);
+        layout.Controls.Add(total, 1, 0);
+
+        // The image is centered at native resolution inside a square white panel.
+        var qrFrame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Margin = new Padding(0, 0, 8, 0) };
+        qrFrame.Controls.Add(new PictureBox
+        {
+            Dock = DockStyle.Fill, Image = image, SizeMode = PictureBoxSizeMode.CenterImage,
+            AccessibleName = "VietQR chuyển khoản"
+        });
+        layout.Controls.Add(qrFrame, 0, 1);
+
+        var details = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, BackColor = Color.White, ColumnCount = 1, RowCount = 8,
+            Margin = new Padding(8, 0, 0, 0), Padding = new Padding(20, 12, 20, 12)
+        };
+        details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        void Field(string label, string value, int row)
+        {
+            details.RowStyles.Add(new RowStyle(SizeType.Percent, 9));
+            details.RowStyles.Add(new RowStyle(SizeType.Percent, 15));
+            details.Controls.Add(Caption(label, ClassicThemeHelper.BodyFont, ThemeColors.MutedText), 0, row);
+            details.Controls.Add(Caption(value, ClassicThemeHelper.GroupHeaderFont, ThemeColors.DarkBlue), 0, row + 1);
+        }
+        Field("Ngân hàng · Số tài khoản", $"{quote.Bank}   {quote.Account}", 0);
+        Field("Người thụ hưởng", quote.Holder, 2);
+        Field("Nội dung chuyển khoản", quote.Message, 4);
+        details.RowStyles.Add(new RowStyle(SizeType.Percent, 11));
+        details.RowStyles.Add(new RowStyle(SizeType.Percent, 17));
+        details.Controls.Add(Caption("Mã giao dịch ngân hàng", ClassicThemeHelper.BodyBoldFont, ThemeColors.Text), 0, 6);
+        var input = new TextBox
+        {
+            Dock = DockStyle.Top, MaxLength = 30, Text = reference ?? "", Margin = new Padding(0, 4, 0, 0),
+            PlaceholderText = "Nhập mã sau khi đối chiếu tiền về", AccessibleName = "Mã giao dịch ngân hàng"
+        };
+        details.Controls.Add(input, 0, 7);
+        layout.Controls.Add(details, 1, 1);
+
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
+            Margin = Padding.Empty, Padding = new Padding(0, 16, 0, 0)
+        };
+        var confirm = new Button
+        {
+            Text = "Xác nhận đã nhận tiền", DialogResult = DialogResult.OK, Size = new Size(218, 40),
+            Font = ClassicThemeHelper.BodyBoldFont, FlatStyle = FlatStyle.Flat, ForeColor = Color.White,
+            Margin = Padding.Empty
+        };
+        confirm.FlatAppearance.BorderSize = 0;
+        var cancel = new Button
+        {
+            Text = "Hủy", DialogResult = DialogResult.Cancel, Size = new Size(100, 40),
+            Margin = new Padding(0, 0, 12, 0), BackColor = Color.White, FlatStyle = FlatStyle.Flat
+        };
+        cancel.FlatAppearance.BorderColor = ThemeColors.Divider;
+        void UpdateConfirmation()
+        {
+            confirm.Enabled = !string.IsNullOrWhiteSpace(input.Text);
+            confirm.BackColor = confirm.Enabled ? ThemeColors.PrimaryBlue : Color.FromArgb(218, 226, 236);
+        }
+        UpdateConfirmation();
+        input.TextChanged += (_, _) => UpdateConfirmation();
+        buttons.Controls.AddRange([confirm, cancel]);
+        layout.Controls.Add(buttons, 0, 2);
+        layout.SetColumnSpan(buttons, 2);
+        dialog.Controls.Add(layout);
+        dialog.CancelButton = cancel;
+        return dialog.ShowDialog(owner) == DialogResult.OK ? input.Text.Trim() : null;
     }
 
     public static Control BuildOutpatientInvoiceSheetControl(InvoiceDetailDto detail, string cashierFallback)
@@ -146,6 +188,12 @@ internal static class CashierQrAndPrintHelper
     }
 
     public static void DrawHospitalInvoiceDocument(Graphics g, Rectangle bounds, InvoiceDetailDto detail, string cashierFallback)
+    {
+        DrawPage(g, bounds, detail, cashierFallback, 0, detail.Items.Count);
+    }
+
+    private static void DrawPage(Graphics g, Rectangle bounds, InvoiceDetailDto detail, string cashierFallback,
+        int start, int end)
     {
         float x = bounds.Left;
         float y = bounds.Top;
@@ -249,7 +297,7 @@ internal static class CashierQrAndPrintHelper
         }
         y += 26;
 
-        for (int idx = 0; idx < detail.Items.Count; idx++)
+        for (int idx = start; idx < end; idx++)
         {
             var item = detail.Items[idx];
             cx = x;
@@ -280,6 +328,11 @@ internal static class CashierQrAndPrintHelper
             y += rowH;
         }
 
+        if (end < detail.Items.Count)
+        {
+            g.DrawString($"Còn tiếp • Dòng {start + 1}–{end} / {detail.Items.Count}", fItalic, black, x, y + 8);
+            return;
+        }
         // Totals Row in Table
         cx = x;
         float labelSpan = colW[0] + colW[1] + colW[2] + colW[3] + colW[4];
@@ -313,20 +366,22 @@ internal static class CashierQrAndPrintHelper
         }
 
         decimal effectiveDeposit = detail.Status == InvoiceStatus.Paid ? detail.DepositDeducted : detail.AvailableDepositBalance;
-        decimal netPayable = Math.Max(0m, detail.PatientAmount - effectiveDeposit);
+        decimal netPayable = Math.Max(0m, detail.PatientAmount - effectiveDeposit - detail.AdditionalPaid);
 
-        DrawSummaryRow("Tổng số tiền đã tạm ứng trong đợt khám", effectiveDeposit.ToString("N0"));
+        DrawSummaryRow(detail.Status == InvoiceStatus.Paid ? "Tạm ứng đã cấn trừ" : "Số dư tạm ứng", effectiveDeposit.ToString("N0"));
+        DrawSummaryRow("Đã thu thêm", detail.AdditionalPaid.ToString("N0"));
+        DrawSummaryRow("Đã hoàn trả", detail.RefundedAmount.ToString("N0"));
         DrawSummaryRow("Tổng số tiền người bệnh còn phải nộp", netPayable.ToString("N0"), true);
         y += 8;
 
         // Amount in words
-        string words = NumberToVietnameseWords((long)Math.Round(netPayable > 0 ? netPayable : detail.PatientAmount, MidpointRounding.AwayFromZero));
-        g.DrawString($"Số tiền bằng chữ: ({words})", fItalic, black, x, y);
+        string words = NumberToVietnameseWords((long)Math.Round(netPayable, MidpointRounding.AwayFromZero));
+        g.DrawString($"Còn phải nộp bằng chữ: ({words})", fItalic, black, x, y);
         y += 24;
 
         // 6. Signature & Stamp Section
-        DateTime docTime = detail.PaidAt ?? DateTime.Now;
-        g.DrawString($"{docTime:HH:mm:ss} Ngày {docTime:dd} tháng {docTime:MM} năm {docTime:yyyy}",
+        var dateText = detail.PaidAt is DateTime docTime ? $"{docTime:HH:mm:ss} Ngày {docTime:dd} tháng {docTime:MM} năm {docTime:yyyy}" : "Chưa có thời điểm thu";
+        g.DrawString(dateText,
             fItalic, black, new RectangleF(x + w * 0.50f, y, w * 0.50f, 16), new StringFormat { Alignment = StringAlignment.Center });
         y += 18;
 
@@ -346,7 +401,7 @@ internal static class CashierQrAndPrintHelper
             g.DrawRectangle(stampPen, stampX, stampY, 175, 52);
             g.DrawString("PHÒNG TÀI CHÍNH KẾ TOÁN\nĐÃ THU TIỀN", fSmallBold, stampBrush,
                 new RectangleF(stampX, stampY + 4, 175, 30), new StringFormat { Alignment = StringAlignment.Center });
-            g.DrawString($"Thu ngân: {detail.CashierName ?? cashierFallback}", fSmallBold, black,
+            g.DrawString($"Thu ngân: {detail.CashierName ?? "Thiếu dữ liệu"}", fSmallBold, black,
                 new RectangleF(stampX, stampY + 34, 175, 16), new StringFormat { Alignment = StringAlignment.Center });
         }
     }
@@ -355,15 +410,45 @@ internal static class CashierQrAndPrintHelper
     {
         using var doc = new PrintDocument();
         doc.DocumentName = $"HoaDon_{detail.InvoiceNumber}";
+        doc.DefaultPageSettings.Margins = new Margins(42, 42, 50, 50);
+        int start = 0;
+        doc.BeginPrint += (_, _) => start = 0;
 
         doc.PrintPage += (_, e) =>
         {
             e.Graphics!.SmoothingMode = SmoothingMode.AntiAlias;
-            DrawHospitalInvoiceDocument(e.Graphics, e.MarginBounds, detail, cashierFallback);
-            e.HasMorePages = false;
+            var bounds = e.MarginBounds;
+            float scale = Math.Min(1f, Math.Min(bounds.Width / 740f, bounds.Height / 640f));
+            e.Graphics.TranslateTransform(bounds.Left, bounds.Top);
+            e.Graphics.ScaleTransform(scale, scale);
+            int height = (int)(bounds.Height / scale);
+            int end = Math.Min(detail.Items.Count, start + Math.Max(1, (height - 560) / 22));
+            DrawPage(e.Graphics, new Rectangle(0, 0, 740, height), detail, cashierFallback, start, end);
+            start = end;
+            e.HasMorePages = end < detail.Items.Count;
         };
 
         using var preview = new PrintPreviewDialog { Document = doc, Width = 920, Height = 740 };
+        preview.ShowDialog(owner);
+    }
+
+    public static void PrintDeposit(IWin32Window owner, string code, string visit, string patient,
+        decimal amount, string method, string cashier, DateTime paidAt)
+    {
+        using var doc = new PrintDocument { DocumentName = $"TamUng_{code}" };
+        doc.PrintPage += (_, e) =>
+        {
+            using var heading = new Font("Segoe UI", 15, FontStyle.Bold);
+            using var body = new Font("Segoe UI", 11);
+            var bounds = e.MarginBounds;
+            var g = e.Graphics!;
+            g.DrawString($"PHIẾU THU TẠM ỨNG   {code}", heading, Brushes.Black, bounds);
+            bounds.Y += 48;
+            g.DrawString($"Hồ sơ: {visit}     •     {paidAt:dd/MM/yyyy HH:mm:ss}\nNgười bệnh: {patient}\n" +
+                $"Số tiền: {amount:N0} đ   •   {method}\nBằng chữ: {NumberToVietnameseWords((long)amount)}\n" +
+                $"Thu ngân: {cashier}\n\nNgười nộp tiền                                  Người thu tiền", body, Brushes.Black, bounds);
+        };
+        using var preview = new PrintPreviewDialog { Document = doc, Width = 880, Height = 680 };
         preview.ShowDialog(owner);
     }
 
@@ -383,7 +468,7 @@ internal static class CashierQrAndPrintHelper
             using var fTitle = new Font("Times New Roman", 14F, FontStyle.Bold);
             using var fSection = new Font("Times New Roman", 9.5F, FontStyle.Bold);
             using var fBody = new Font("Times New Roman", 9.5F, FontStyle.Regular);
-            using var brush = Brushes.Black;
+            var brush = Brushes.Black;
             using var pen = new Pen(Color.Gray, 1);
 
             g.DrawString("BỆNH VIỆN ĐA KHOA TRUNG TÂM", fHospital, brush, x, y);
@@ -417,7 +502,11 @@ internal static class CashierQrAndPrintHelper
             DrawRow($"Trừ BHYT chi trả ({s.BhytCoveragePct:0}%)", s.InsuranceCovered);
             DrawRow("Chi phí người bệnh phải trả", s.PatientObligation, true);
             DrawRow("Tổng đã tạm ứng", s.TotalDeposited);
-            DrawRow(s.NetPayableOrRefund >= 0 ? "Số tiền còn phải thu thêm" : "Số tiền hoàn trả người bệnh", Math.Abs(s.NetPayableOrRefund), true);
+            var label = s.IsSettled ? (s.NetPayableOrRefund < 0 ? "Đã hoàn trả" : "Đã thu thêm")
+                : (s.NetPayableOrRefund < 0 ? "Cần hoàn trả" : "Cần thu thêm");
+            DrawRow(label, Math.Abs(s.NetPayableOrRefund), true);
+            if (s.SettledAt.HasValue)
+                g.DrawString($"Đã quyết toán {s.SettledAt:dd/MM/yyyy HH:mm}", fBody, brush, x, y + 4);
 
             y += 30;
             g.DrawString("Người bệnh / Người nhà", fSection, brush, x + 50, y);
