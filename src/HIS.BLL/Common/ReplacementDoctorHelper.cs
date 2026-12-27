@@ -53,56 +53,63 @@ internal static class ReplacementDoctorHelper
         ExamShift? shift,
         CancellationToken ct)
     {
-        var candidates = await db.Doctors
-            .AsNoTracking()
-            .Where(d => d.DepartmentId == departmentId && d.Id != excludeDoctorId && d.Account.IsActive)
+        var key = new RequestKey(departmentId, excludeDoctorId, date, shift);
+        var result = await GetAvailableReplacementsAsync(db, [key], ct);
+        return result[key];
+    }
+
+    internal readonly record struct RequestKey(int DepartmentId, int DoctorId, DateOnly Date, ExamShift? Shift);
+
+    internal static async Task<Dictionary<RequestKey, IReadOnlyList<AdminOption>>> GetAvailableReplacementsAsync(
+        AppDbContext db, RequestKey[] requests, CancellationToken ct)
+    {
+        var result = new Dictionary<RequestKey, IReadOnlyList<AdminOption>>();
+        if (requests.Length == 0) return result;
+
+        var departments = requests.Select(r => r.DepartmentId).Distinct().ToArray();
+        var dates = requests.Select(r => r.Date).Distinct().ToArray();
+        var candidates = await db.Doctors.AsNoTracking()
+            .Where(d => departments.Contains(d.DepartmentId) && d.Account.IsActive)
             .OrderBy(d => d.FullName)
-            .Select(d => new { d.Id, d.FullName, d.AccountId })
+            .Select(d => new { d.DepartmentId, d.Id, d.FullName, d.AccountId })
             .ToListAsync(ct);
 
-        if (candidates.Count == 0) return [];
+        var doctorIds = candidates.Select(d => d.Id).ToArray();
+        var accountIds = candidates.Select(d => d.AccountId).ToArray();
+        var schedules = (await db.DoctorSchedules.AsNoTracking()
+            .Where(s => doctorIds.Contains(s.DoctorId) && dates.Contains(s.WorkDate)
+                && (s.Status == DoctorScheduleStatus.Approved || s.Status == DoctorScheduleStatus.Bidding))
+            .Select(s => new { s.DoctorId, s.WorkDate, s.Shift })
+            .ToListAsync(ct)).ToLookup(s => (s.DoctorId, s.WorkDate));
 
-        var candidateIds = candidates.Select(c => c.Id).ToList();
-        var candidateAccountIds = candidates.Select(c => c.AccountId).ToList();
-        var (windowStart, windowEnd) = GetShiftWindow(date, shift);
+        var windows = requests.Select(r => GetShiftWindow(r.Date, r.Shift)).ToArray();
+        var from = windows.Min(w => w.WindowStart);
+        var until = windows.Max(w => w.WindowEnd);
+        var duties = (await db.DutyShifts.AsNoTracking()
+            .Where(d => accountIds.Contains(d.AccountId) && d.Status == DutyShiftStatus.Approved
+                && d.StartTime < until && d.EndTime > from)
+            .Select(d => new { d.AccountId, d.StartTime, d.EndTime })
+            .ToListAsync(ct)).ToLookup(d => d.AccountId);
 
-        var busyBySchedule = await db.DoctorSchedules
-            .AsNoTracking()
-            .Where(s => candidateIds.Contains(s.DoctorId)
-                && s.WorkDate == date
-                && (s.Status == DoctorScheduleStatus.Approved || s.Status == DoctorScheduleStatus.Bidding)
-                && (shift == null || s.Shift == shift.Value))
-            .Select(s => s.DoctorId)
-            .Distinct()
-            .ToListAsync(ct);
+        var leaves = (await db.ScheduleExceptions.AsNoTracking()
+            .Where(e => doctorIds.Contains(e.DoctorId) && dates.Contains(e.Date)
+                && e.Status == ScheduleExceptionStatus.Approved)
+            .Select(e => new { e.DoctorId, e.Date, e.Shift })
+            .ToListAsync(ct)).ToLookup(e => (e.DoctorId, e.Date));
 
-        var busyByDutyAccounts = await db.DutyShifts
-            .AsNoTracking()
-            .Where(ds => candidateAccountIds.Contains(ds.AccountId)
-                && ds.Status == DutyShiftStatus.Approved
-                && ds.StartTime < windowEnd
-                && ds.EndTime > windowStart)
-            .Select(ds => ds.AccountId)
-            .Distinct()
-            .ToListAsync(ct);
+        var byDepartment = candidates.ToLookup(d => d.DepartmentId);
+        foreach (var r in requests)
+        {
+            var (start, end) = GetShiftWindow(r.Date, r.Shift);
+            result[r] = byDepartment[r.DepartmentId]
+                .Where(d => d.Id != r.DoctorId
+                    && !schedules[(d.Id, r.Date)].Any(s => r.Shift == null || s.Shift == r.Shift)
+                    && !duties[d.AccountId].Any(t => t.StartTime < end && t.EndTime > start)
+                    && !leaves[(d.Id, r.Date)].Any(e => r.Shift == null || e.Shift == null || e.Shift == r.Shift))
+                .Select(d => new AdminOption(d.Id, d.FullName))
+                .ToList();
+        }
 
-        var busyByLeave = await db.ScheduleExceptions
-            .AsNoTracking()
-            .Where(ex => candidateIds.Contains(ex.DoctorId)
-                && ex.Date == date
-                && ex.Status == ScheduleExceptionStatus.Approved
-                && (shift == null || ex.Shift == null || ex.Shift == shift.Value))
-            .Select(ex => ex.DoctorId)
-            .Distinct()
-            .ToListAsync(ct);
-
-        var busyIds = new HashSet<int>(busyBySchedule);
-        busyIds.UnionWith(busyByLeave);
-        var busyAccSet = new HashSet<int>(busyByDutyAccounts);
-
-        return candidates
-            .Where(c => !busyIds.Contains(c.Id) && !busyAccSet.Contains(c.AccountId))
-            .Select(c => new AdminOption(c.Id, c.FullName))
-            .ToList();
+        return result;
     }
 }

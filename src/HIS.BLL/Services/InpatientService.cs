@@ -282,7 +282,8 @@ public class InpatientService : IInpatientService
             .Include(a => a.BedHistory)
             .Include(a => a.Records).ThenInclude(r => r.Doctor)
             .Include(a => a.VitalSigns).ThenInclude(v => v.RecordedByNurse)
-            .FirstOrDefaultAsync(a => a.Id == admissionId, ct);
+            .Where(a => a.Id == admissionId)
+            .ReadConsistentlyAsync(_context, (q, token) => q.FirstOrDefaultAsync(token), ct);
 
         if (admission is null)
         {

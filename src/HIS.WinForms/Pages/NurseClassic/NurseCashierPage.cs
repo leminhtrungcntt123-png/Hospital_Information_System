@@ -895,6 +895,13 @@ public sealed class NurseCashierPage : UserControl
                 var res = await _billingService.SettleDischargeAsync(req);
                 if (!res.IsSuccess)
                 {
+                    if (res.Error.Code == "QUOTE_CHANGED")
+                    {
+                        MessageBox.Show(dlg, res.Error.Message, "Bảng kê đã thay đổi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        dlg.DialogResult = DialogResult.Cancel;
+                        dlg.Close();
+                        return;
+                    }
                     MessageBox.Show(dlg, res.Error.Message, "Thanh toán thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     btnConfirm.Enabled = true;
                     return;
