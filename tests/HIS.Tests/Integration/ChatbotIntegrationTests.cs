@@ -24,13 +24,22 @@ using Xunit;
 
 namespace HIS.Tests.Integration;
 
+[Trait("Category", "Integration")]
 public sealed class ChatbotIntegrationTests : IAsyncLifetime
 {
     private readonly RSA _rsa = RSA.Create(2048);
     private readonly RSA _otherRsa = RSA.Create(2048);
+    private readonly string _publicKeyPem;
     private readonly FakeChatbotHandler _fakeHandler = new();
     private readonly ControllableTimeProvider _timeProvider = new(new DateTimeOffset(2026, 12, 28, 2, 0, 0, TimeSpan.Zero));
-    private WebApplicationFactory<Program> _factory = null!;
+    private WebApplicationFactory<Program>? _factory;
+    private WebApplicationFactory<Program> Factory =>
+        _factory ?? throw new InvalidOperationException("Test host is not initialized.");
+
+    public ChatbotIntegrationTests()
+    {
+        _publicKeyPem = _rsa.ExportSubjectPublicKeyInfoPem();
+    }
 
     private int _deptId;
     private int _paraclinicalDeptId;
@@ -55,36 +64,47 @@ public sealed class ChatbotIntegrationTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        var testConnectionString = Environment.GetEnvironmentVariable("HIS_TEST_DB");
+        if (string.IsNullOrWhiteSpace(testConnectionString))
+        {
+            await DisposeResourcesAsync();
+            throw new InvalidOperationException(
+                "HIS_TEST_DB environment variable must be set to a migrated PostgreSQL test database before running Category=Integration tests.");
+        }
+
         var privatePem = _rsa.ExportPkcs8PrivateKeyPem();
 
-        _factory = new WebApplicationFactory<Program>()
-            .WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Development");
-                builder.ConfigureAppConfiguration((_, config) =>
+        try
+        {
+            _factory = new WebApplicationFactory<Program>()
+                .WithWebHostBuilder(builder =>
                 {
-                    config.AddInMemoryCollection(new Dictionary<string, string?>
+                    builder.UseEnvironment("Development");
+                    builder.ConfigureAppConfiguration((_, config) =>
                     {
-                        ["Seed:Enabled"] = "false",
-                        ["Chatbot:BaseUrl"] = "http://localhost:7860",
-                        ["Chatbot:TimeoutSeconds"] = "5",
-                        ["Chatbot:Jwt:Issuer"] = "HIS.Web",
-                        ["Chatbot:Jwt:Scope"] = "chat.send hospital.chat.read",
-                        ["Chatbot:Jwt:LifetimeSeconds"] = "300",
-                        ["Chatbot:Jwt:PrivateKeyPem"] = privatePem
+                        config.AddInMemoryCollection(new Dictionary<string, string?>
+                        {
+                            ["ConnectionStrings:HisDb"] = testConnectionString,
+                            ["Seed:Enabled"] = "false",
+                            ["Chatbot:BaseUrl"] = "http://localhost:7860",
+                            ["Chatbot:TimeoutSeconds"] = "5",
+                            ["Chatbot:Jwt:Issuer"] = "HIS.Web",
+                            ["Chatbot:Jwt:Scope"] = "chat.send hospital.chat.read",
+                            ["Chatbot:Jwt:LifetimeSeconds"] = "300",
+                            ["Chatbot:Jwt:PrivateKeyPem"] = privatePem
+                        });
+                    });
+                    builder.ConfigureServices(services =>
+                    {
+                        services.RemoveAll<TimeProvider>();
+                        services.AddSingleton<TimeProvider>(_timeProvider);
+                        services.AddHttpClient("HospitalChatbot")
+                            .ConfigurePrimaryHttpMessageHandler(() => _fakeHandler);
                     });
                 });
-                builder.ConfigureServices(services =>
-                {
-                    services.RemoveAll<TimeProvider>();
-                    services.AddSingleton<TimeProvider>(_timeProvider);
-                    services.AddHttpClient("HospitalChatbot")
-                        .ConfigurePrimaryHttpMessageHandler(() => _fakeHandler);
-                });
-            });
 
-        using var scope = _factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            using var scope = _factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         var passwordHash = BCrypt.Net.BCrypt.HashPassword(TestPassword);
         var dept = new Department
@@ -292,33 +312,89 @@ public sealed class ChatbotIntegrationTests : IAsyncLifetime
         await db.SaveChangesAsync();
         _appointmentAId = apptA.Id;
         _appointmentBId = apptB.Id;
+        }
+        catch
+        {
+            try
+            {
+                await CleanupRecordsAsync();
+            }
+            catch
+            {
+                // Preserve the original initialization failure.
+            }
+
+            await DisposeResourcesAsync();
+            throw;
+        }
     }
 
     public async Task DisposeAsync()
     {
+        try
+        {
+            await CleanupRecordsAsync();
+        }
+        finally
+        {
+            await DisposeResourcesAsync();
+        }
+    }
+
+    private async Task CleanupRecordsAsync()
+    {
+        if (_factory == null)
+        {
+            return;
+        }
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var appointmentIds = new[] { _appointmentAId, _appointmentBId }.Where(id => id > 0).ToArray();
+        if (appointmentIds.Length > 0)
+            await db.Appointments.Where(a => appointmentIds.Contains(a.Id)).ExecuteDeleteAsync();
+
+        var slotIds = new[] { _slotAId, _slotBId }.Where(id => id > 0).ToArray();
+        if (slotIds.Length > 0)
+            await db.AppointmentSlots.Where(s => slotIds.Contains(s.Id)).ExecuteDeleteAsync();
+
+        if (_scheduleId > 0)
+            await db.DoctorSchedules.Where(s => s.Id == _scheduleId).ExecuteDeleteAsync();
+
+        var linkedAccountIds = new[] { _patientAAccountId, _patientBAccountId }.Where(id => id > 0).ToArray();
+        if (linkedAccountIds.Length > 0)
+            await db.AccountPatientProfiles.Where(l => linkedAccountIds.Contains(l.AccountId)).ExecuteDeleteAsync();
+
+        var patientIds = new[] { _patientAId, _patientBId }.Where(id => id > 0).ToArray();
+        if (patientIds.Length > 0)
+            await db.Patients.Where(p => patientIds.Contains(p.Id)).ExecuteDeleteAsync();
+
+        if (_doctorId > 0)
+            await db.Doctors.Where(d => d.Id == _doctorId).ExecuteDeleteAsync();
+
+        if (_roomId > 0)
+            await db.ClinicRooms.Where(r => r.Id == _roomId).ExecuteDeleteAsync();
+
+        var deptIds = new[] { _deptId, _paraclinicalDeptId, _lockedDeptId }.Where(id => id > 0).ToArray();
+        if (deptIds.Length > 0)
+            await db.Departments.Where(d => deptIds.Contains(d.Id)).ExecuteDeleteAsync();
+
+        var accountIds = new[]
+        {
+            _doctorAccountId, _patientAAccountId, _patientBAccountId,
+            _patientNoProfileAccountId, _lockedAccountId
+        }.Where(id => id > 0).ToArray();
+        if (accountIds.Length > 0)
+            await db.Accounts.Where(a => accountIds.Contains(a.Id)).ExecuteDeleteAsync();
+    }
+
+    private async Task DisposeResourcesAsync()
+    {
         if (_factory != null)
         {
-            using var scope = _factory.Services.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-
-            await db.Appointments.Where(a => a.Id == _appointmentAId || a.Id == _appointmentBId).ExecuteDeleteAsync();
-            await db.AppointmentSlots.Where(s => s.Id == _slotAId || s.Id == _slotBId).ExecuteDeleteAsync();
-            await db.DoctorSchedules.Where(s => s.Id == _scheduleId).ExecuteDeleteAsync();
-            await db.AccountPatientProfiles
-                .Where(l => l.AccountId == _patientAAccountId || l.AccountId == _patientBAccountId)
-                .ExecuteDeleteAsync();
-            await db.Patients.Where(p => p.Id == _patientAId || p.Id == _patientBId).ExecuteDeleteAsync();
-            await db.Doctors.Where(d => d.Id == _doctorId).ExecuteDeleteAsync();
-            await db.ClinicRooms.Where(r => r.Id == _roomId).ExecuteDeleteAsync();
-            await db.Departments.Where(d => d.Id == _deptId || d.Id == _paraclinicalDeptId || d.Id == _lockedDeptId).ExecuteDeleteAsync();
-            await db.Accounts.Where(a =>
-                a.Id == _doctorAccountId
-                || a.Id == _patientAAccountId
-                || a.Id == _patientBAccountId
-                || a.Id == _patientNoProfileAccountId
-                || a.Id == _lockedAccountId).ExecuteDeleteAsync();
-
             await _factory.DisposeAsync();
+            _factory = null;
         }
 
         _rsa.Dispose();
@@ -399,8 +475,8 @@ public sealed class ChatbotIntegrationTests : IAsyncLifetime
         var taskB = SendChatAsync(clientB, tokenB, "Lịch của B");
         var results = await Task.WhenAll(taskA, taskB);
 
-        Assert.Equal(HttpStatusCode.OK, results[0].StatusCode);
-        Assert.Equal(HttpStatusCode.OK, results[1].StatusCode);
+        await AssertStatusOkAsync(results[0], "Patient A");
+        await AssertStatusOkAsync(results[1], "Patient B");
 
         var jsonA = await results[0].Content.ReadFromJsonAsync<JsonElement>();
         var jsonB = await results[1].Content.ReadFromJsonAsync<JsonElement>();
@@ -416,7 +492,7 @@ public sealed class ChatbotIntegrationTests : IAsyncLifetime
         _fakeHandler.Reset();
 
         // 1. Unauthenticated / expired session -> 401
-        using var anonClient = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var anonClient = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         var (_, anonToken) = await GetLoginAntiforgeryAsync(anonClient);
         var reqAnon = new HttpRequestMessage(HttpMethod.Post, "/api/chat")
         {
@@ -463,7 +539,7 @@ public sealed class ChatbotIntegrationTests : IAsyncLifetime
         var jwtA = CreateSignedJwt(_rsa, _patientAAccountId, "PATIENT", ["HospitalChatbot", "HospitalChatData"], "chat.send hospital.chat.read");
         var jwtB = CreateSignedJwt(_rsa, _patientBAccountId, "PATIENT", ["HospitalChatbot", "HospitalChatData"], "chat.send hospital.chat.read");
 
-        using var client = _factory.CreateClient();
+        using var client = Factory.CreateClient();
 
         // 1. /api/triage-rules
         var rulesRes = await SendBearerGetAsync(client, "/api/triage-rules", jwtA);
@@ -492,7 +568,7 @@ public sealed class ChatbotIntegrationTests : IAsyncLifetime
         Assert.Equal("08:30", slot.GetProperty("start_time").GetString());
         Assert.Equal("09:00", slot.GetProperty("end_time").GetString());
 
-        using (var verifyScope = _factory.Services.CreateScope())
+        using (var verifyScope = Factory.Services.CreateScope())
         {
             var bookingSvc = verifyScope.ServiceProvider.GetRequiredService<IGuestBookingService>();
             var remaining = await bookingSvc.GetSlotRemainingAsync(
@@ -551,7 +627,7 @@ public sealed class ChatbotIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task FourGetEndpoints_InvalidJwtCases_Return401Or403()
     {
-        using var client = _factory.CreateClient();
+        using var client = Factory.CreateClient();
         var endpoints = new[]
         {
             "/api/triage-rules",
@@ -636,7 +712,7 @@ public sealed class ChatbotIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task GetDepartments_PublicEndpoint_FiltersParaclinicalAndLocked_ReturnsCleanArray()
     {
-        using var anonClient = _factory.CreateClient();
+        using var anonClient = Factory.CreateClient();
         var res = await anonClient.GetAsync("/api/departments");
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
 
@@ -655,7 +731,7 @@ public sealed class ChatbotIntegrationTests : IAsyncLifetime
 
     private async Task<(HttpClient Client, string AntiforgeryToken, string SessionToken)> CreateAuthenticatedClientWithSessionAsync(string username)
     {
-        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         var (_, loginToken) = await GetLoginAntiforgeryAsync(client);
 
         var loginForm = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -708,7 +784,7 @@ public sealed class ChatbotIntegrationTests : IAsyncLifetime
     private JwtSecurityToken ValidateJwt(string token, string expectedAudience)
     {
         using var publicRsa = RSA.Create();
-        publicRsa.ImportFromPem(_rsa.ExportSubjectPublicKeyInfoPem());
+        publicRsa.ImportFromPem(_publicKeyPem);
         var handler = new JwtSecurityTokenHandler { MapInboundClaims = false };
         handler.ValidateToken(token, new TokenValidationParameters
         {
@@ -764,10 +840,36 @@ public sealed class ChatbotIntegrationTests : IAsyncLifetime
             Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
         };
 
+    private static async Task AssertStatusOkAsync(HttpResponseMessage response, string label)
+    {
+        if (response.StatusCode == HttpStatusCode.OK)
+        {
+            return;
+        }
+
+        var body = await response.Content.ReadAsStringAsync();
+        var snippet = body.Length > 300 ? body[..300] : body;
+        Assert.Fail($"{label} expected HTTP 200 OK but got {(int)response.StatusCode} {response.StatusCode}. Body: {snippet}");
+    }
+
     private sealed class ControllableTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
+        private static readonly TimeZoneInfo VietnamTimeZone = ResolveVietnamTimeZone();
+
         public override DateTimeOffset GetUtcNow() => utcNow;
-        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time");
+        public override TimeZoneInfo LocalTimeZone => VietnamTimeZone;
+
+        private static TimeZoneInfo ResolveVietnamTimeZone()
+        {
+            try
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time");
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                return TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh");
+            }
+        }
     }
 
     private sealed record CapturedUpstreamRequest(HttpMethod Method, string Path, string? AuthScheme, string? AuthToken);
