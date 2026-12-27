@@ -203,7 +203,8 @@ public record CreateDepositRequest(
     string? ReferenceCode,
     string? Note,
     int CashierAccountId,
-    string? ApprovedBy = null);
+    string? ApprovedBy = null,
+    Guid? OperationId = null);
 
 public record DeductDepositRequest(
     int AppointmentId,
@@ -218,7 +219,8 @@ public record RefundDepositRequest(
     string Reason,
     PaymentMethod Method,
     string? ReferenceCode,
-    int CashierAccountId);
+    int CashierAccountId,
+    Guid? OperationId = null);
 
 public record RefundInvoiceRequest(
     int InvoiceId,

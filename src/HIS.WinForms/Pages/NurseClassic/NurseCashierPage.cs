@@ -1,6 +1,5 @@
 using System.Globalization;
 using HIS.BLL.DTOs;
-using HIS.BLL.Options;
 using HIS.BLL.Services;
 using HIS.Domain;
 
@@ -10,8 +9,8 @@ public sealed class NurseCashierPage : UserControl
 {
     private readonly IBillingService? _billingService;
     private readonly ICashierShiftService? _shiftService;
+    private readonly CashierQrService? _qrService;
     private readonly IEmailSender? _emailSender;
-    private readonly BillingOptions? _billingOptions;
     private readonly int _actorId;
     private readonly SemaphoreSlim _dbGate = new(1, 1);
 
@@ -67,12 +66,12 @@ public sealed class NurseCashierPage : UserControl
         ICashierShiftService? shiftService,
         int actorId,
         IEmailSender? emailSender = null,
-        BillingOptions? billingOptions = null)
+        CashierQrService? qrService = null)
     {
         _billingService = billingService;
         _shiftService = shiftService;
         _emailSender = emailSender;
-        _billingOptions = billingOptions;
+        _qrService = qrService;
         _actorId = actorId;
         BackColor = ThemeColors.ContentBackground;
         Dock = DockStyle.Fill;
@@ -372,14 +371,27 @@ public sealed class NurseCashierPage : UserControl
         };
 
         _cboDepositMethod = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
-        _cboDepositMethod.Items.AddRange(["Tiền mặt", "Chuyển khoản"]);
+        _cboDepositMethod.Items.AddRange(["Tiền mặt", "Chuyển khoản (VietQR)"]);
         _cboDepositMethod.SelectedIndex = 0;
 
         _txtDepositRef = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Mã giao dịch (nếu chuyển khoản)..." };
         _txtDepositNote = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Lý do: Tạm ứng xét nghiệm / thủ thuật..." };
 
         _btnCreateDeposit = CreateClassicBtn("Thu tạm ứng ngoại trú", true, 180, AppIcons.Act_Approve);
-        _btnCreateDeposit.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, CreateOutpatientDepositAsync, _lblStatus);
+        _cboDepositMethod.SelectedIndexChanged += (_, _) =>
+            _btnCreateDeposit.Text = _cboDepositMethod.SelectedIndex == 1 ? "Tạo VietQR tạm ứng" : "Thu tạm ứng ngoại trú";
+        _btnCreateDeposit.Click += async (_, _) =>
+        {
+            _btnCreateDeposit.Enabled = false;
+            try
+            {
+                await NursePageHelper.RunExclusiveAsync(this, _dbGate, CreateOutpatientDepositAsync, _lblStatus);
+            }
+            finally
+            {
+                if (!IsDisposed) _btnCreateDeposit.Enabled = true;
+            }
+        };
 
         formGrid.Controls.Add(new Label { Text = "Tìm bệnh nhân:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
         formGrid.Controls.Add(searchPatientRow, 1, 0);
@@ -421,13 +433,19 @@ public sealed class NurseCashierPage : UserControl
         btnFilterDep.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, LoadDepositsAsync, _lblStatus);
         _btnRefundDeposit = CreateClassicBtn("Hoàn dư phiếu chọn", false, 165, AppIcons.Act_Refresh);
         _btnRefundDeposit.Click += async (_, _) => await NursePageHelper.RunExclusiveAsync(this, _dbGate, RefundSelectedDepositAsync, _lblStatus);
-        var btnPrintOutDep = CreateClassicBtn("In phiếu thu", true, 130, AppIcons.Act_Export);
-        btnPrintOutDep.Click += (_, _) => PrintSelectedOutpatientDeposit();
         depFilterBar.Controls.Add(new Label { Text = "Lọc phiếu:", AutoSize = true, Margin = new Padding(4, 7, 4, 0), ForeColor = ThemeColors.Text });
         depFilterBar.Controls.Add(_txtDepositFilter);
         depFilterBar.Controls.Add(btnFilterDep);
         depFilterBar.Controls.Add(_btnRefundDeposit);
-        depFilterBar.Controls.Add(btnPrintOutDep);
+        var printDeposit = CreateClassicBtn("In phiếu", false, 96);
+        printDeposit.Click += (_, _) =>
+        {
+            if (_dgvDeposits.CurrentRow?.Tag is not DepositDto d) return;
+            CashierQrAndPrintHelper.PrintDeposit(this, d.DepositCode, d.AppointmentCode ?? "Ngoại trú",
+                d.PatientName, d.Amount, d.PaymentMethod == PaymentMethod.BankTransfer ? "Chuyển khoản" : "Tiền mặt",
+                d.CashierName, d.CreatedAt);
+        };
+        depFilterBar.Controls.Add(printDeposit);
 
         _dgvDeposits = NursePageHelper.CreateFramedClassicGrid(
             out var depGridHost,
@@ -632,8 +650,8 @@ public sealed class NurseCashierPage : UserControl
         {
             Text = $"Phiếu thu & Bảng kê chi phí KCB — {detail.PatientName} ({detail.AppointmentCode})",
             StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(920, 760),
-            MinimumSize = new Size(880, 640),
+            ClientSize = new Size(860, 740),
+            MinimumSize = new Size(800, 620),
             BackColor = Color.FromArgb(220, 226, 234)
         };
 
@@ -692,6 +710,11 @@ public sealed class NurseCashierPage : UserControl
         }
 
         var detail = res.Value;
+        if (detail.Status != InvoiceStatus.Unpaid || detail.AppointmentStatusId != (int)AppointmentStatusId.Completed)
+        {
+            MessageBox.Show(this, "Chỉ quyết toán lượt đã hoàn tất khám và chưa thu tiền. Có thể thu tạm ứng trong khi khám.");
+            return;
+        }
         int? paidInvoiceId = await ShowPaymentDialogAsync(detail);
         if (!paidInvoiceId.HasValue) return;
 
@@ -727,7 +750,7 @@ public sealed class NurseCashierPage : UserControl
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
-            ClientSize = new Size(640, 430),
+            ClientSize = new Size(580, 350),
             BackColor = ThemeColors.ContentBackground
         };
 
@@ -745,38 +768,19 @@ public sealed class NurseCashierPage : UserControl
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var infoBanner = NursePageHelper.CreateAutoInfoBanner(out var lblP1, out var lblP2, out var lblP3);
-        infoBanner.MinimumSize = new Size(0, 98);
         lblP1.Text = $"{detail.PatientName} · Ngày sinh: {detail.DateOfBirth:dd/MM/yyyy} · Mã lượt: {detail.AppointmentCode}";
         lblP2.Text = $"Tổng chi phí: {detail.TotalAmount:N0} đ   |   BHYT chi trả: {detail.InsuranceCoveredAmount:N0} đ";
         lblP3.ForeColor = ThemeColors.DarkBlue;
-        lblP3.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
 
-        var firstDeposit = detail.PatientDeposits?.FirstOrDefault(d => d.Status == DepositStatus.Active && d.Balance > 0);
-        var chkDeductDeposit = new CheckBox
+        decimal balance = detail.AvailableDepositBalance;
+        decimal net = detail.PatientAmount - balance;
+        decimal due = Math.Max(0m, net);
+        lblP3.Text = net < 0 ? $"HOÀN TIỀN MẶT: {-net:N0} đ" : $"SỐ TIỀN CẦN THU: {due:N0} đ";
+        var deposits = new Label
         {
-            AutoSize = true,
-            Visible = firstDeposit != null,
-            Checked = firstDeposit != null,
-            Text = firstDeposit != null
-                ? $"Cấn trừ phiếu tạm ứng {firstDeposit.DepositCode} (Số dư: {firstDeposit.Balance:N0} đ)"
-                : string.Empty,
-            Margin = new Padding(0, 6, 0, 6)
+            AutoSize = true, Margin = new Padding(0, 6, 0, 6),
+            Text = $"Tạm ứng của lượt: {balance:N0} đ · Cấn trừ: {Math.Min(balance, detail.PatientAmount):N0} đ"
         };
-
-        decimal GetRemainingToPay()
-        {
-            decimal deduct = (chkDeductDeposit.Visible && chkDeductDeposit.Checked && firstDeposit != null)
-                ? Math.Min(detail.PatientAmount, firstDeposit.Balance)
-                : 0m;
-            return Math.Max(0m, detail.PatientAmount - deduct);
-        }
-
-        void UpdateRemainingBanner()
-        {
-            decimal remaining = GetRemainingToPay();
-            lblP3.Text = $"SỐ TIỀN CẦN THU: {remaining:N0} đ";
-        }
-        UpdateRemainingBanner();
 
         var methodPanel = new TableLayoutPanel
         {
@@ -796,7 +800,6 @@ public sealed class NurseCashierPage : UserControl
 
         var txtCashGiven = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Nhập số tiền khách đưa..." };
         var lblChange = new Label { AutoSize = true, Text = "Tiền thừa: 0 đ", Font = new Font("Segoe UI", 9.5F, FontStyle.Bold), ForeColor = ThemeColors.Success };
-        var txtRefCode = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Mã giao dịch ngân hàng (nếu có)..." };
         var txtNote = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Ghi chú thu ngân..." };
 
         methodPanel.Controls.Add(new Label { Text = "Hình thức thu:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
@@ -808,23 +811,8 @@ public sealed class NurseCashierPage : UserControl
         methodPanel.Controls.Add(new Label { Text = "Ghi chú:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
         methodPanel.Controls.Add(txtNote, 1, 3);
 
-        var qrPanel = new Panel { Dock = DockStyle.Fill, BackColor = ThemeColors.PanelBackground, Visible = false, Padding = new Padding(8), MinimumSize = new Size(0, 245) };
-        var picQr = new PictureBox { Size = new Size(220, 220), SizeMode = PictureBoxSizeMode.Zoom, Location = new Point(12, 10) };
-        var lblQrDetails = new Label
-        {
-            Location = new Point(246, 12),
-            Size = new Size(345, 128),
-            Font = new Font("Segoe UI", 9F, FontStyle.Regular)
-        };
-        var lblRefCaption = new Label { Text = "Mã tham chiếu CK:", Location = new Point(246, 146), AutoSize = true };
-        txtRefCode.Location = new Point(246, 170);
-        txtRefCode.Width = 340;
-        txtRefCode.Dock = DockStyle.None;
-        qrPanel.Controls.AddRange([picQr, lblQrDetails, lblRefCaption, txtRefCode]);
-
         void RecalculateCash()
         {
-            decimal due = GetRemainingToPay();
             if (decimal.TryParse(txtCashGiven.Text.Trim(), NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out decimal given) ||
                 decimal.TryParse(txtCashGiven.Text.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out given))
             {
@@ -839,102 +827,31 @@ public sealed class NurseCashierPage : UserControl
             }
         }
 
-        bool qrValid = true;
-        string? qrError = null;
-
-        void RefreshQr()
-        {
-            decimal due = GetRemainingToPay();
-            string content = $"TT {detail.AppointmentCode}";
-            if (due <= 0)
-            {
-                CashierQrAndPrintHelper.ClearQrPictureBox(picQr);
-                qrValid = true;
-                qrError = null;
-                lblQrDetails.ForeColor = ThemeColors.Success;
-                lblQrDetails.Text = "Số tiền cần thu là 0 đ (đã cấn trừ đủ tạm ứng/BHYT). Không cần chuyển khoản VietQR.";
-                return;
-            }
-
-            if (CashierQrAndPrintHelper.TryRenderOfflineVietQr(picQr, _billingOptions, due, content, out _, out var err))
-            {
-                qrValid = true;
-                qrError = null;
-                lblQrDetails.ForeColor = ThemeColors.Text;
-                lblQrDetails.Text = CashierQrAndPrintHelper.FormatAccountSummary(_billingOptions, due, content);
-            }
-            else
-            {
-                qrValid = false;
-                qrError = err;
-                lblQrDetails.ForeColor = ThemeColors.Danger;
-                lblQrDetails.Text = $"Không thể tạo mã VietQR:\n{err}";
-            }
-        }
-
-        cboMethod.SelectedIndexChanged += (_, _) =>
-        {
-            bool isTransfer = cboMethod.SelectedIndex == 1;
-            txtCashGiven.Enabled = !isTransfer;
-            qrPanel.Visible = isTransfer;
-            dlg.ClientSize = new Size(640, isTransfer ? 690 : 430);
-            if (isTransfer)
-            {
-                txtCashGiven.Clear();
-                lblChange.Text = "-";
-                lblChange.ForeColor = ThemeColors.MutedText;
-                RefreshQr();
-            }
-            else
-            {
-                CashierQrAndPrintHelper.ClearQrPictureBox(picQr);
-                qrValid = true;
-                qrError = null;
-                txtCashGiven.Text = GetRemainingToPay().ToString("0");
-                RecalculateCash();
-            }
-        };
-
-        chkDeductDeposit.CheckedChanged += (_, _) =>
-        {
-            UpdateRemainingBanner();
-            if (cboMethod.SelectedIndex == 1)
-            {
-                RefreshQr();
-            }
-            else
-            {
-                txtCashGiven.Text = GetRemainingToPay().ToString("0");
-                RecalculateCash();
-            }
-        };
-        txtCashGiven.TextChanged += (_, _) => { if (cboMethod.SelectedIndex == 0) RecalculateCash(); };
-        txtCashGiven.Text = GetRemainingToPay().ToString("0");
+        cboMethod.Enabled = due > 0;
+        txtCashGiven.Enabled = due > 0;
+        txtCashGiven.TextChanged += (_, _) => RecalculateCash();
+        txtCashGiven.Text = due.ToString("0");
 
         var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) };
-        var btnConfirm = CreateClassicBtn("Xác nhận thanh toán", true, 210, AppIcons.Act_Approve);
-        btnConfirm.Height = 34;
-        var btnCancel = CreateClassicBtn("Hủy", false, 95);
-        btnCancel.Height = 34;
+        var btnConfirm = CreateClassicBtn("Xác nhận thanh toán", true, 175, AppIcons.Act_Approve);
+        if (net < 0) btnConfirm.Text = "Xác nhận hoàn tiền";
+        cboMethod.SelectedIndexChanged += (_, _) =>
+        {
+            txtCashGiven.Enabled = cboMethod.SelectedIndex == 0;
+            btnConfirm.Text = cboMethod.SelectedIndex == 1 ? "Tạo VietQR" : "Xác nhận thanh toán";
+        };
+        var btnCancel = CreateClassicBtn("Hủy", false, 90);
         btnCancel.Margin = new Padding(0, 0, 8, 0);
         btnCancel.DialogResult = DialogResult.Cancel;
         btnBar.Controls.AddRange([btnConfirm, btnCancel]);
 
         int? resultInvoiceId = null;
-        string idempotencyKey = $"OUT-{detail.AppointmentId}-{Guid.NewGuid():N}";
+        string idempotencyKey = Guid.NewGuid().ToString("N");
 
         btnConfirm.Click += async (_, _) =>
         {
             if (_billingService == null) return;
-            decimal due = GetRemainingToPay();
             bool isTransfer = cboMethod.SelectedIndex == 1;
-
-            if (isTransfer && due > 0 && !qrValid)
-            {
-                MessageBox.Show(dlg, qrError ?? "Cấu hình VietQR không hợp lệ, không thể xác nhận chuyển khoản.", "Lỗi VietQR",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
 
             if (!isTransfer && due > 0)
             {
@@ -955,25 +872,27 @@ public sealed class NurseCashierPage : UserControl
             }
 
             btnConfirm.Enabled = false;
+            btnCancel.Enabled = false;
+            methodPanel.Enabled = false;
             try
             {
-                decimal? deductAmt = (chkDeductDeposit.Visible && chkDeductDeposit.Checked && firstDeposit != null)
-                    ? Math.Min(detail.PatientAmount, firstDeposit.Balance)
-                    : null;
-                int? depositId = deductAmt.HasValue ? firstDeposit!.Id : null;
+                string? reference = null;
+                if (isTransfer)
+                {
+                    reference = await CashierQrAndPrintHelper.ConfirmTransferAsync(dlg, _qrService, _actorId,
+                        CashierQrPurpose.OutpatientPayment, detail.AppointmentId, detail.PatientId, due, detail.PatientName);
+                    if (reference == null)
+                    {
+                        btnConfirm.Enabled = true;
+                        return;
+                    }
+                }
 
-                var req = new CheckoutInvoiceRequest(
-                    detail.AppointmentId,
-                    isTransfer ? PaymentMethod.BankTransfer : PaymentMethod.Cash,
-                    isTransfer && !string.IsNullOrWhiteSpace(txtRefCode.Text) ? txtRefCode.Text.Trim() : null,
-                    string.IsNullOrWhiteSpace(txtNote.Text) ? null : txtNote.Text.Trim(),
-                    _actorId,
-                    idempotencyKey,
-                    depositId,
-                    deductAmt,
-                    RequireCompletedVisit: false);
-
-                var res = await _billingService.CheckoutInvoiceAsync(req);
+                var req = new SettleDischargeRequest(detail.AppointmentId,
+                    isTransfer ? PaymentMethod.BankTransfer : PaymentMethod.Cash, reference,
+                    txtNote.Text.Trim(), _actorId, idempotencyKey, RequireCompletedVisit: true,
+                    ExpectedPatientAmount: detail.PatientAmount, ExpectedDepositBalance: balance);
+                var res = await _billingService.SettleDischargeAsync(req);
                 if (!res.IsSuccess)
                 {
                     MessageBox.Show(dlg, res.Error.Message, "Thanh toán thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -981,7 +900,7 @@ public sealed class NurseCashierPage : UserControl
                     return;
                 }
 
-                resultInvoiceId = res.Value;
+                resultInvoiceId = res.Value!.InvoiceId;
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
             }
@@ -990,20 +909,23 @@ public sealed class NurseCashierPage : UserControl
                 MessageBox.Show(dlg, ex.Message, "Lỗi thanh toán", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 btnConfirm.Enabled = true;
             }
+            finally
+            {
+                btnCancel.Enabled = true;
+                methodPanel.Enabled = true;
+            }
         };
 
-        var middleHost = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, AutoSize = true };
-        middleHost.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        middleHost.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-        middleHost.Controls.Add(methodPanel, 0, 0);
-        middleHost.Controls.Add(qrPanel, 0, 1);
-
         root.Controls.Add(infoBanner, 0, 0);
-        root.Controls.Add(chkDeductDeposit, 0, 1);
-        root.Controls.Add(middleHost, 0, 2);
+        root.Controls.Add(deposits, 0, 1);
+        root.Controls.Add(methodPanel, 0, 2);
         root.Controls.Add(btnBar, 0, 3);
         dlg.Controls.Add(root);
         dlg.CancelButton = btnCancel;
+        dlg.FormClosing += (_, e) =>
+        {
+            if (!btnConfirm.Enabled && !resultInvoiceId.HasValue) e.Cancel = true;
+        };
         dlg.ShowDialog(this);
         return await Task.FromResult(resultInvoiceId);
     }
@@ -1042,18 +964,20 @@ public sealed class NurseCashierPage : UserControl
         }
 
         var detail = res.Value;
-        string? email = detail.PatientEmail;
-        if (string.IsNullOrWhiteSpace(email))
+        var email = PromptSimpleText("Xác nhận email nhận biên lai", "Email bệnh nhân:", detail.PatientEmail ?? "");
+        if (string.IsNullOrWhiteSpace(email)) return;
+        if (!System.Net.Mail.MailAddress.TryCreate(email.Trim(), out var address) || address.Address != email.Trim())
         {
-            email = PromptSimpleText("Nhập email nhận biên lai", "Email bệnh nhân:", string.Empty);
-            if (string.IsNullOrWhiteSpace(email)) return;
+            MessageBox.Show(this, "Địa chỉ email không hợp lệ.");
+            return;
         }
 
         try
         {
             string body = $"<h3>Biên lai thanh toán viện phí {detail.InvoiceNumber}</h3>" +
-                          $"<p>Bệnh nhân: <b>{detail.PatientName}</b> ({detail.AppointmentCode})</p>" +
-                          $"<p>Tổng chi phí: {detail.TotalAmount:N0} đ | BHYT chi trả: {detail.InsuranceCoveredAmount:N0} đ | Thực trả: <b>{detail.PatientAmount:N0} đ</b></p>";
+                          $"<p>Bệnh nhân: <b>{System.Net.WebUtility.HtmlEncode(detail.PatientName)}</b> ({System.Net.WebUtility.HtmlEncode(detail.AppointmentCode)})</p>" +
+                          $"<p>Tổng chi phí: {detail.TotalAmount:N0} đ | BHYT chi trả: {detail.InsuranceCoveredAmount:N0} đ | Người bệnh chịu: <b>{detail.PatientAmount:N0} đ</b></p>" +
+                          $"<p>Đã cấn trừ: {detail.DepositDeducted:N0} đ | Thu thêm: {detail.AdditionalPaid:N0} đ | Đã hoàn: {detail.RefundedAmount:N0} đ</p>";
             await _emailSender.SendEmailAsync(email.Trim(), $"Biên lai viện phí {detail.InvoiceNumber}", body);
             _lblStatus.Text = $"Đã gửi email biên lai {detail.InvoiceNumber} tới {email.Trim()}.";
             MessageBox.Show(this, $"Đã gửi biên lai thành công tới {email.Trim()}.", "Gửi Email thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1072,6 +996,9 @@ public sealed class NurseCashierPage : UserControl
         if (string.IsNullOrWhiteSpace(q)) return;
 
         var list = await _billingService.SearchPatientsAsync(q);
+        _depositVisits.Clear();
+        _cboDepositVisit.Items.Clear();
+        _txtDepositRef.Clear();
         _depositPatients = list.ToList();
         _cboDepositPatient.Items.Clear();
         foreach (var p in _depositPatients)
@@ -1087,12 +1014,15 @@ public sealed class NurseCashierPage : UserControl
 
         var patient = _depositPatients[_cboDepositPatient.SelectedIndex];
         var visits = await _billingService.GetPendingInvoicesAsync(patient.PatientCode, InvoiceStatus.Unpaid);
+        if (_cboDepositPatient.SelectedIndex < 0 || _depositPatients[_cboDepositPatient.SelectedIndex].Id != patient.Id)
+            return;
+        _txtDepositRef.Clear();
         _depositVisits = visits.Where(v => v.PatientCode == patient.PatientCode).ToList();
         _cboDepositVisit.Items.Clear();
-        _cboDepositVisit.Items.Add("(Tự động gắn lượt khám ngoại trú mới nhất)");
+        _cboDepositVisit.Items.Add("Chọn lượt khám ngoại trú");
         foreach (var v in _depositVisits)
             _cboDepositVisit.Items.Add($"{v.AppointmentCode} — {v.DepartmentName} ({v.ExamDate:dd/MM/yyyy})");
-        _cboDepositVisit.SelectedIndex = 0;
+        _cboDepositVisit.SelectedIndex = _depositVisits.Count == 1 ? 1 : 0;
     }
 
     private async Task CreateOutpatientDepositAsync()
@@ -1115,15 +1045,29 @@ public sealed class NurseCashierPage : UserControl
             : null;
         var method = _cboDepositMethod.SelectedIndex == 1 ? PaymentMethod.BankTransfer : PaymentMethod.Cash;
 
+        if (!appId.HasValue)
+        {
+            MessageBox.Show(this, "Chọn lượt khám được tạm ứng.");
+            return;
+        }
+        var amount = _numDepositAmount.Value;
+        string? reference = null;
+        if (method == PaymentMethod.BankTransfer)
+        {
+            reference = await CashierQrAndPrintHelper.ConfirmTransferAsync(this, _qrService, _actorId,
+                CashierQrPurpose.OutpatientDeposit, appId.Value, patient.Id, amount, patient.FullName, _txtDepositRef.Text);
+            if (reference == null) return;
+        }
+
         var res = await _billingService.CreateDepositAsync(new CreateDepositRequest(
             patient.Id,
             appId,
-            _numDepositAmount.Value,
+            amount,
             method,
             "Tạm ứng ngoại trú",
-            string.IsNullOrWhiteSpace(_txtDepositRef.Text) ? null : _txtDepositRef.Text.Trim(),
+            reference,
             string.IsNullOrWhiteSpace(_txtDepositNote.Text) ? "Tạm ứng xét nghiệm / thủ thuật ngoại trú" : _txtDepositNote.Text.Trim(),
-            _actorId));
+            _actorId, OperationId: Guid.NewGuid()));
 
         if (!res.IsSuccess)
         {
@@ -1134,47 +1078,7 @@ public sealed class NurseCashierPage : UserControl
         _txtDepositRef.Clear();
         _txtDepositNote.Clear();
         await LoadDepositsAsync();
-        var created = res.Value!;
-        _lblStatus.Text = $"Đã lập phiếu tạm ứng ngoại trú {created.DepositCode} ({created.Amount:N0} đ).";
-        var askPrint = MessageBox.Show(
-            this,
-            $"Đã thu tạm ứng ngoại trú {created.Amount:N0} đ (Phiếu {created.DepositCode}).\n\nBạn có muốn in Phiếu thu tạm ứng ngay không?",
-            "Thu tạm ứng thành công",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Information);
-        if (askPrint == DialogResult.Yes)
-        {
-            CashierQrAndPrintHelper.PrintDepositReceipt(
-                this,
-                created.DepositCode,
-                created.AppointmentCode ?? created.PatientCode,
-                created.PatientName,
-                "Khám & Cận lâm sàng Ngoại trú",
-                created.Amount,
-                created.PaymentMethod == PaymentMethod.BankTransfer ? "Chuyển khoản / VietQR" : "Tiền mặt",
-                _currentShift?.CashierName ?? _actorId.ToString(),
-                DateTime.Now,
-                created.Note);
-        }
-    }
-
-    private void PrintSelectedOutpatientDeposit()
-    {
-        if (_dgvDeposits.CurrentRow == null) return;
-        int idx = _dgvDeposits.CurrentRow.Index;
-        if (idx < 0 || idx >= _depositRows.Count) return;
-        var dep = _depositRows[idx];
-        CashierQrAndPrintHelper.PrintDepositReceipt(
-            this,
-            dep.DepositCode,
-            dep.AppointmentCode ?? dep.PatientCode,
-            dep.PatientName,
-            "Khám & Cận lâm sàng Ngoại trú",
-            dep.Amount,
-            dep.PaymentMethod == PaymentMethod.BankTransfer ? "Chuyển khoản / VietQR" : "Tiền mặt",
-            _currentShift?.CashierName ?? _actorId.ToString(),
-            dep.CreatedAt,
-            dep.Note);
+        _lblStatus.Text = $"Đã lập phiếu tạm ứng ngoại trú {res.Value!.DepositCode} ({res.Value.Amount:N0} đ).";
     }
 
     private async Task LoadDepositsAsync()
@@ -1198,6 +1102,7 @@ public sealed class NurseCashierPage : UserControl
             TrangThai = d.Status.ToString()
         }).ToList();
 
+        for (int i = 0; i < _depositRows.Count; i++) _dgvDeposits.Rows[i].Tag = _depositRows[i];
         SetHeader(_dgvDeposits, "MaPhieu", "Mã phiếu");
         SetHeader(_dgvDeposits, "MaLuot", "Mã lượt");
         SetHeader(_dgvDeposits, "HoTen", "Bệnh nhân");
@@ -1214,29 +1119,50 @@ public sealed class NurseCashierPage : UserControl
     private async Task RefundSelectedDepositAsync()
     {
         if (_billingService == null || _dgvDeposits.CurrentRow == null) return;
-        int idx = _dgvDeposits.CurrentRow.Index;
-        if (idx < 0 || idx >= _depositRows.Count) return;
-
-        var dep = _depositRows[idx];
+        if (_dgvDeposits.CurrentRow.Tag is not DepositDto dep) return;
         if (dep.Balance <= 0)
         {
             MessageBox.Show(this, "Phiếu tạm ứng này không còn số dư để hoàn.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
-        string? reason = PromptSimpleText($"Hoàn tiền phiếu {dep.DepositCode}", $"Lý do hoàn {dep.Balance:N0} đ:", "Hoàn tiền tạm ứng dư ngoại trú");
-        if (string.IsNullOrWhiteSpace(reason)) return;
-
+        using var dialog = new Form { Text = $"Hoàn tạm ứng {dep.DepositCode}", StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(442, 350), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false };
+        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
+            WrapContents = false, Padding = new Padding(16), AutoScroll = true };
+        dialog.Controls.Add(panel);
+        var amount = new NumericUpDown { Width = 385, ThousandsSeparator = true, Maximum = dep.Balance, Minimum = 1, Value = dep.Balance };
+        var method = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 385 };
+        method.Items.AddRange(["Tiền mặt", "Chuyển khoản"]);
+        method.SelectedIndex = 0;
+        var reference = new TextBox { Width = 385, MaxLength = 30, Enabled = false };
+        var reason = new TextBox { Width = 385, MaxLength = 140 };
+        var confirm = CreateClassicBtn("Xác nhận hoàn", true, 160);
+        confirm.DialogResult = DialogResult.OK;
+        void ValidateRefund() => confirm.Enabled = !string.IsNullOrWhiteSpace(reason.Text) &&
+            (method.SelectedIndex == 0 || !string.IsNullOrWhiteSpace(reference.Text));
+        method.SelectedIndexChanged += (_, _) => { reference.Enabled = method.SelectedIndex == 1; ValidateRefund(); };
+        reason.TextChanged += (_, _) => ValidateRefund();
+        reference.TextChanged += (_, _) => ValidateRefund();
+        ValidateRefund();
+        Label Caption(string text) => new() { Text = text, AutoSize = true, MaximumSize = new Size(390, 0) };
+        panel.Controls.AddRange([Caption($"{dep.PatientName} • Số dư {dep.Balance:N0} đ"), Caption("Số tiền hoàn (đ)"),
+            amount, Caption("Hình thức hoàn"), method, Caption("Mã giao dịch sau khi chuyển khoản"), reference,
+            Caption("Lý do hoàn"), reason, confirm]);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var bank = method.SelectedIndex == 1;
         var res = await _billingService.RefundDepositAsync(new RefundDepositRequest(
-            dep.Id, dep.Balance, reason.Trim(), PaymentMethod.Cash, null, _actorId));
+            dep.Id, amount.Value, reason.Text.Trim(), bank ? PaymentMethod.BankTransfer : PaymentMethod.Cash,
+            bank ? reference.Text.Trim() : null, _actorId, Guid.NewGuid()));
         if (!res.IsSuccess)
         {
+            await LoadDepositsAsync();
             MessageBox.Show(this, res.Error.Message, "Hoàn tiền thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
         await LoadDepositsAsync();
-        _lblStatus.Text = $"Đã hoàn {dep.Balance:N0} đ cho phiếu {dep.DepositCode}.";
+        _lblStatus.Text = $"Đã hoàn {amount.Value:N0} đ cho phiếu {dep.DepositCode}.";
     }
 
     private async Task ToggleShiftAsync()
