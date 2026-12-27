@@ -13,9 +13,31 @@ public partial class StaffService
     public Task<bool> IsSessionActiveAsync(int accountId, string role, CancellationToken ct = default) =>
         _context.Accounts.AnyAsync(account => account.Id == accountId && account.IsActive && account.Role.Code == role, ct);
 
+    public async Task<bool> IsDesktopSessionValidAsync(int accountId, string role, int? departmentId, CancellationToken ct = default)
+    {
+        var account = await _context.Accounts.AsNoTracking()
+            .Where(a => a.Id == accountId && a.IsActive && a.Role.Code == role)
+            .Select(a => new
+            {
+                RoleCode = a.Role.Code,
+                DepartmentId = a.Role.Code == "DOCTOR" && a.Doctor != null ? (int?)a.Doctor.DepartmentId
+                    : a.Role.Code == "NURSE" && a.Nurse != null ? a.Nurse.DepartmentId
+                    : a.Role.Code == "DEPARTMENT_HEAD" && a.DepartmentHead != null ? (int?)a.DepartmentHead.DepartmentId
+                    : null
+            })
+            .FirstOrDefaultAsync(ct);
+
+        if (account == null) return false;
+        if (account.RoleCode is "DOCTOR" or "NURSE" or "DEPARTMENT_HEAD" && departmentId.HasValue)
+        {
+            return account.DepartmentId == departmentId;
+        }
+        return true;
+    }
+
     public async Task<IReadOnlyList<AdminAccountRow>> GetAdminStaffAsync(int actorId, CancellationToken ct = default) =>
         (await GetAdminAccountsAsync(actorId, ct))
-            .Where(account => account.Role is "DOCTOR" or "NURSE" or "DEPARTMENT_HEAD" or "ACCOUNTANT").ToList();
+            .Where(account => account.Role is "DOCTOR" or "NURSE" or "DEPARTMENT_HEAD" or "CASHIER" or "ACCOUNTANT").ToList();
 
     public async Task<IReadOnlyList<AdminRoleOption>> GetAdminRolesAsync(int actorId, CancellationToken ct = default)
     {
@@ -36,15 +58,19 @@ public partial class StaffService
             .OrderBy(account => account.Role.Code).ThenBy(account => account.Username)
             .Select(account => new AdminAccountRow(
                 account.Id, account.Username,
-                account.Doctor != null ? account.Doctor.FullName
+                account.Role.Code == "DOCTOR" && account.Doctor != null ? account.Doctor.FullName
+                    : account.Role.Code == "NURSE" && account.Nurse != null ? account.Nurse.FullName
+                    : account.Role.Code == "DEPARTMENT_HEAD" && account.DepartmentHead != null ? account.DepartmentHead.FullName
+                    : account.Doctor != null ? account.Doctor.FullName
                     : account.Nurse != null ? account.Nurse.FullName
                     : account.DepartmentHead != null ? account.DepartmentHead.FullName
-                    : account.Username,
+                    : account.PatientLinks.Where(l => l.Relationship == PatientRelationship.Self).Select(l => l.Patient.FullName).FirstOrDefault() ?? account.Username,
                 account.Role.Code, account.Role.Name,
-                account.Doctor != null ? account.Doctor.Department.Name
-                    : account.Nurse != null && account.Nurse.Department != null ? account.Nurse.Department.Name
-                    : account.DepartmentHead != null ? account.DepartmentHead.Department.Name : null,
-                account.IsActive, account.Id != actorId))
+                account.Role.Code == "DOCTOR" && account.Doctor != null ? account.Doctor.Department.Name
+                    : account.Role.Code == "NURSE" && account.Nurse != null && account.Nurse.Department != null ? account.Nurse.Department.Name
+                    : account.Role.Code == "DEPARTMENT_HEAD" && account.DepartmentHead != null ? account.DepartmentHead.Department.Name : null,
+                account.IsActive, account.Id != actorId,
+                account.LockedUntil, account.FailedLoginCount))
             .ToListAsync(ct);
     }
 
@@ -72,7 +98,7 @@ public partial class StaffService
 
             var role = await _context.Roles.SingleOrDefaultAsync(role => role.Id == request.RoleId, ct);
             AdminRules.Require(role != null, "Vai trò không tồn tại.");
-            AdminRules.Require(role!.Code is "ADMIN" or "DOCTOR" or "NURSE" or "DEPARTMENT_HEAD" or "PATIENT" or "ACCOUNTANT",
+            AdminRules.Require(role!.Code is "ADMIN" or "DOCTOR" or "NURSE" or "DEPARTMENT_HEAD" or "CASHIER" or "PATIENT" or "ACCOUNTANT",
                 "Vai trò này chưa được hỗ trợ tại màn quản trị.");
 
             if (role!.Code is "DOCTOR" or "NURSE" or "DEPARTMENT_HEAD")
@@ -188,12 +214,46 @@ public partial class StaffService
                     "Không ngừng hoạt động quản trị viên cuối cùng.");
             }
 
+            var now = DateTime.SpecifyKind(_adminClock.GetLocalNow().DateTime, DateTimeKind.Unspecified);
             account!.IsActive = active;
+            if (active)
+            {
+                account.LockedUntil = null;
+                account.FailedLoginCount = 0;
+            }
+            account.UpdatedAt = now;
             _context.AccessLogs.Add(new AccessLog
             {
                 AccountId = actorId,
                 Action = active ? "ADMIN_ACTIVATE_ACCOUNT" : "ADMIN_DEACTIVATE_ACCOUNT",
-                OccurredAt = DateTime.SpecifyKind(_adminClock.GetLocalNow().DateTime, DateTimeKind.Unspecified)
+                OccurredAt = now
+            });
+            await _context.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        });
+    }
+
+    public async Task UnlockTemporaryLockAsync(int actorId, int accountId, CancellationToken ct = default)
+    {
+        await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            _context.ChangeTracker.Clear();
+            await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            await AdminRules.RequireAdminAsync(_context, actorId, ct);
+
+            var account = await _context.Accounts
+                .SingleOrDefaultAsync(a => a.Id == accountId, ct);
+            AdminRules.Require(account != null, "Không tìm thấy tài khoản.");
+
+            var now = DateTime.SpecifyKind(_adminClock.GetLocalNow().DateTime, DateTimeKind.Unspecified);
+            account!.LockedUntil = null;
+            account.FailedLoginCount = 0;
+            account.UpdatedAt = now;
+            _context.AccessLogs.Add(new AccessLog
+            {
+                AccountId = actorId,
+                Action = "ADMIN_UNLOCK_TEMPORARY",
+                OccurredAt = now
             });
             await _context.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);

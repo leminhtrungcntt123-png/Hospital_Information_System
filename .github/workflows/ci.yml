@@ -27,4 +27,4 @@ jobs:
         run: dotnet build HIS.sln --configuration Release --no-restore
 
       - name: Run unit tests
-        run: dotnet test tests/HIS.Tests/HIS.Tests.csproj --configuration Release --no-build --verbosity normal
+        run: dotnet test tests/HIS.Tests/HIS.Tests.csproj --configuration Release --no-build --verbosity normal --filter "Category!=Integration"

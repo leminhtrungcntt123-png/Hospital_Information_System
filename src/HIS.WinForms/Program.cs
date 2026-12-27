@@ -1,5 +1,7 @@
+using HIS.WinForms.Infrastructure;
 using HIS.BLL;
 using HIS.DAL;
+using HIS.DAL.Seed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -28,10 +30,19 @@ static class Program
                 services.AddHisBusiness(context.Configuration);
 
                 services.AddScoped<UserSession>();
+                services.AddSingleton<IUiOperationRunner, UiOperationRunner>();
                 services.AddTransient<LoginForm>();
                 services.AddTransient<MainForm>();
             })
             .Build();
+
+        // Khởi tạo cấu hình nghiệp vụ mặc định trong PostgreSQL (idempotent, không ghi đè giá trị Admin đã sửa).
+        using (var seedScope = host.Services.CreateScope())
+        {
+            var db = seedScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var clock = seedScope.ServiceProvider.GetRequiredService<TimeProvider>();
+            SystemConfigurationSeeder.EnsureSeededAsync(db, clock).GetAwaiter().GetResult();
+        }
 
         // Mỗi phiên đăng nhập dùng một DI scope riêng để DbContext và UserSession được làm mới.
         while (true)

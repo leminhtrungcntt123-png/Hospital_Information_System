@@ -95,6 +95,16 @@ function openAppointmentDetailModal(appointmentId) {
     rows.push(['Thời gian đặt lịch', esc(formatPortalDateTime(item.createdAt))]);
 
     const bodyHtml = `
+        <div style="display:flex; gap:14px; align-items:center; justify-content:space-between; flex-wrap:wrap; background:#f8fcfe; border:1px solid #cbe4ee; border-radius:10px; padding:12px 14px; margin-bottom:12px;">
+            <div>
+                <div style="font-size:12px; color:#557185; font-weight:600;">MÃ LỊCH HẸN · NHÁNH A</div>
+                <div style="font-size:20px; font-weight:800; color:#007d9f; letter-spacing:0.5px;">${esc(item.appointmentCode)}</div>
+                <div style="font-size:12px; color:#4b677a; margin-top:4px;">Quét mã QR tại quầy lễ tân để check-in nhanh</div>
+            </div>
+            <div id="apptDetailQrBox" style="min-width:124px; min-height:124px; display:flex; align-items:center; justify-content:center; background:#fff; border:1px solid #d5eaf3; border-radius:8px; padding:6px;">
+                <span style="font-size:12px; color:#627d92;">Đang tải QR…</span>
+            </div>
+        </div>
         <div style="background:#f0f8fb; border:1px solid #d5eaf3; border-radius:10px; padding:14px 16px; margin-bottom:12px;">
             <dl style="display:grid; grid-template-columns:160px 1fr; gap:8px 14px; margin:0; font-size:14px;">
                 ${rows
@@ -105,19 +115,233 @@ function openAppointmentDetailModal(appointmentId) {
                     .join('')}
             </dl>
         </div>
-        <p style="font-size:12px; color:#627d92; margin:0;">Vui lòng đến trước giờ khám 15 phút, mang theo giấy tờ tùy thân / thẻ BHYT (nếu có) và xuất trình mã lịch hẹn tại quầy tiếp nhận.</p>
+        <div style="background:#fff8e6; border:1px solid #f0d080; border-radius:8px; padding:10px 12px; font-size:12.5px; color:#6b4b00;">
+            <strong>Lưu ý tiếp nhận:</strong> Vui lòng có mặt <strong>trước giờ khám 15 phút</strong>, mang theo CCCD / thẻ BHYT (nếu có). Check-in <strong>trễ quá 15 phút</strong> sẽ chuyển sang luồng trực tiếp (nhánh B).
+        </div>
     `;
 
     const footerHtml = `
+        ${
+            item.canReschedule
+                ? `<button type="button" class="btn primary" onclick="closeModal(); openRescheduleModal(${item.id})">Đổi lịch</button>`
+                : ''
+        }
         ${
             item.canCancel
                 ? `<button type="button" class="btn outline" onclick="closeModal(); cancelPatientAppointment(${item.id}, '${esc(item.appointmentCode)}')">Hủy lịch</button>`
                 : ''
         }
-        <button type="button" class="btn primary" onclick="closeModal()">Đóng</button>
+        <button type="button" class="btn outline" onclick="closeModal()">Đóng</button>
     `;
 
-    openModal(`Thông tin lịch hẹn ${item.appointmentCode}`, bodyHtml, footerHtml);
+    openModal(`Phiếu khám & QR · ${item.appointmentCode}`, bodyHtml, footerHtml);
+    loadAppointmentQrIntoModal(item.id, item.appointmentCode);
+}
+
+async function loadAppointmentQrIntoModal(appointmentId, code) {
+    const box = document.getElementById('apptDetailQrBox');
+    if (!box) return;
+    try {
+        const baseUrl = config.appointmentQrUrl || '/Patient/MyAppointments/Qr';
+        const url = `${baseUrl}?id=${encodeURIComponent(appointmentId)}`;
+        const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+        const body = await res.json();
+        if (!res.ok || !body.qrCodeDataUri) throw new Error(body.message || 'Không tải được mã QR.');
+        box.innerHTML = `<img src="${esc(body.qrCodeDataUri)}" alt="QR ${esc(code)}" width="120" height="120" style="display:block;" />`;
+    } catch {
+        box.innerHTML = `<span style="font-size:11px; color:#8ba2b1;">Không tải được QR</span>`;
+    }
+}
+
+const rescheduleState = {
+    appointment: null,
+    dates: [],
+    selectedDate: '',
+    slots: [],
+    selectedSlotKey: '',
+    loadingDates: false,
+    loadingSlots: false,
+    submitting: false,
+    error: '',
+};
+
+function openRescheduleModal(appointmentId) {
+    const item = patientAppointmentsState.items.find((a) => Number(a.id) === Number(appointmentId));
+    if (!item || !item.doctorId) {
+        alert('Không xác định được bác sĩ của lịch hẹn để đổi lịch.');
+        return;
+    }
+
+    rescheduleState.appointment = item;
+    rescheduleState.dates = [];
+    rescheduleState.selectedDate = '';
+    rescheduleState.slots = [];
+    rescheduleState.selectedSlotKey = '';
+    rescheduleState.loadingDates = true;
+    rescheduleState.loadingSlots = false;
+    rescheduleState.submitting = false;
+    rescheduleState.error = '';
+
+    renderRescheduleModal();
+    loadRescheduleDates();
+}
+
+function renderRescheduleModal() {
+    const st = rescheduleState;
+    const item = st.appointment;
+    if (!item) return;
+
+    const currentRange = item.startTime ? formatPortalSlotRange(item.startTime, item.endTime) : 'Chưa xếp giờ';
+    const remainingTurns = Math.max(0, (item.maxReschedules ?? 2) - (item.rescheduleCount ?? 0));
+
+    const datesHtml = st.loadingDates
+        ? '<p style="font-size:13px; color:#627d92;">Đang tải các ngày khám còn chỗ…</p>'
+        : st.dates.length === 0
+            ? '<p style="font-size:13px; color:#8a4b00;">Bác sĩ hiện chưa còn khung giờ trống trong thời gian tới.</p>'
+            : `<div style="display:flex; flex-wrap:wrap; gap:8px;">${st.dates
+                  .map(
+                      (iso) =>
+                          `<button type="button" class="btn ${st.selectedDate === iso ? 'primary' : 'outline'}" style="padding:6px 12px; font-size:13px;" onclick="selectRescheduleDate('${esc(iso)}')">${esc(formatPortalDate(iso))}</button>`,
+                  )
+                  .join('')}</div>`;
+
+    const slotsHtml = !st.selectedDate
+        ? ''
+        : st.loadingSlots
+            ? '<p style="font-size:13px; color:#627d92; margin-top:10px;">Đang tải khung giờ trống…</p>'
+            : st.slots.length === 0
+                ? '<p style="font-size:13px; color:#8a4b00; margin-top:10px;">Ngày đã chọn không còn khung giờ đặt trước (Nhánh A).</p>'
+                : `<div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;">${st.slots
+                      .map((slot) => {
+                          const key = `${slot.scheduleId}|${slot.startTime}`;
+                          const active = st.selectedSlotKey === key;
+                          return `<button type="button" class="btn ${active ? 'primary' : 'outline'}" style="padding:7px 12px; font-size:13px;" onclick="selectRescheduleSlot('${esc(key)}')">${esc(formatPortalTime(slot.startTime))} <small>(còn ${esc(slot.remaining)})</small></button>`;
+                      })
+                      .join('')}</div>`;
+
+    const bodyHtml = `
+        <div style="background:#f0f8fb; border:1px solid #d5eaf3; border-radius:8px; padding:10px 14px; margin-bottom:12px; font-size:13.5px;">
+            <div><strong>Mã lịch:</strong> ${esc(item.appointmentCode)} · <strong>BS:</strong> ${esc(item.doctorName)}</div>
+            <div><strong>Lịch hiện tại:</strong> ${esc(currentRange)}</div>
+            <div style="color:#4b677a; font-size:12.5px; margin-top:4px;">Số lần đổi còn lại: <strong>${remainingTurns}</strong>/${item.maxReschedules ?? 2}</div>
+        </div>
+        ${st.error ? `<div class="notice error" role="alert" style="margin-bottom:10px;">${esc(st.error)}</div>` : ''}
+        <div style="margin-bottom:12px;">
+            <div style="font-weight:700; margin-bottom:6px; color:#15334d;">1. Chọn ngày khám mới</div>
+            ${datesHtml}
+        </div>
+        <div>
+            <div style="font-weight:700; margin-bottom:6px; color:#15334d;">2. Chọn khung giờ mới</div>
+            ${slotsHtml || '<p style="font-size:13px; color:#627d92;">Vui lòng chọn ngày khám để xem khung giờ trống.</p>'}
+        </div>
+    `;
+
+    const footerHtml = `
+        <button type="button" class="btn outline" onclick="closeModal()">Hủy</button>
+        <button type="button" class="btn primary" onclick="submitRescheduleAppointment()" ${!st.selectedSlotKey || st.submitting ? 'disabled' : ''}>
+            ${st.submitting ? 'Đang cập nhật…' : 'Xác nhận đổi lịch'}
+        </button>
+    `;
+
+    openModal(`Đổi lịch khám · ${item.appointmentCode}`, bodyHtml, footerHtml);
+}
+
+async function loadRescheduleDates() {
+    const st = rescheduleState;
+    if (!st.appointment?.doctorId) return;
+    try {
+        const base = config.bookingAvailableDatesUrl || '/Booking/AvailableDates';
+        const res = await fetch(`${base}?doctorId=${encodeURIComponent(st.appointment.doctorId)}&days=14`, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+        });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.message || 'Không tải được ngày khám.');
+        st.dates = Array.isArray(body.dates) ? body.dates : [];
+        st.loadingDates = false;
+        if (st.dates.length > 0) {
+            st.selectedDate = st.dates[0];
+            renderRescheduleModal();
+            await loadRescheduleSlots();
+            return;
+        }
+    } catch (err) {
+        st.loadingDates = false;
+        st.error = err.message;
+    }
+    renderRescheduleModal();
+}
+
+function selectRescheduleDate(iso) {
+    rescheduleState.selectedDate = iso;
+    rescheduleState.selectedSlotKey = '';
+    rescheduleState.slots = [];
+    rescheduleState.error = '';
+    loadRescheduleSlots();
+}
+
+async function loadRescheduleSlots() {
+    const st = rescheduleState;
+    if (!st.appointment?.doctorId || !st.selectedDate) return;
+    st.loadingSlots = true;
+    renderRescheduleModal();
+    try {
+        const base = config.bookingSlotsUrl || '/Booking/Slots';
+        const res = await fetch(
+            `${base}?doctorId=${encodeURIComponent(st.appointment.doctorId)}&date=${encodeURIComponent(st.selectedDate)}`,
+            { credentials: 'same-origin', cache: 'no-store' },
+        );
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.message || 'Không tải được khung giờ trống.');
+        st.slots = Array.isArray(body.slots) ? body.slots : [];
+    } catch (err) {
+        st.error = err.message;
+    } finally {
+        st.loadingSlots = false;
+        renderRescheduleModal();
+    }
+}
+
+function selectRescheduleSlot(key) {
+    rescheduleState.selectedSlotKey = key;
+    rescheduleState.error = '';
+    renderRescheduleModal();
+}
+
+async function submitRescheduleAppointment() {
+    const st = rescheduleState;
+    if (!st.appointment || !st.selectedSlotKey || st.submitting) return;
+    const [scheduleIdStr, startTime] = st.selectedSlotKey.split('|');
+    const newScheduleId = Number(scheduleIdStr);
+    if (!newScheduleId || !startTime) return;
+
+    st.submitting = true;
+    st.error = '';
+    renderRescheduleModal();
+    try {
+        const csrf = document.querySelector('[name="__RequestVerificationToken"]')?.value || '';
+        const res = await fetch(config.rescheduleAppointmentUrl || '/Patient/MyAppointments/Reschedule', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                RequestVerificationToken: csrf,
+            },
+            body: JSON.stringify({
+                appointmentId: st.appointment.id,
+                newScheduleId,
+                newStartTime: startTime,
+            }),
+        });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.message || 'Không thể đổi lịch khám.');
+        closeModal();
+        await loadPatientAppointments();
+    } catch (err) {
+        st.submitting = false;
+        st.error = err.message;
+        renderRescheduleModal();
+    }
 }
 
 function appointmentBadgeClass(statusId) {
@@ -229,9 +453,10 @@ function appointmentsPage() {
                     <td><span class="${appointmentBadgeClass(a.statusId)}">${esc(a.statusName)}</span></td>
                     <td>
                         <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-                            <button type="button" class="btn outline" onclick="openAppointmentDetailModal(${a.id})">${icon('eye')}Chi tiết</button>
+                            <button type="button" class="btn outline" onclick="openAppointmentDetailModal(${a.id})">${icon('eye')}Chi tiết &amp; QR</button>
+                            ${a.canReschedule ? `<button type="button" class="btn primary" onclick="openRescheduleModal(${a.id})">Đổi lịch</button>` : ''}
                             ${a.canCancel ? `<button type="button" class="btn outline" onclick="cancelPatientAppointment(${a.id}, '${esc(a.appointmentCode)}')" ${s.cancellingId === a.id ? 'disabled' : ''}>${s.cancellingId === a.id ? 'Đang hủy…' : 'Hủy lịch'}</button>` : ''}
-                            ${Number(a.statusId) === 10 ? link('Đặt lại', 'public/booking', 'calendar', 'btn primary') : ''}
+                            ${Number(a.statusId) === 10 && !a.canReschedule ? link('Đặt lại', 'public/booking', 'calendar', 'btn primary') : ''}
                         </div>
                     </td>
                 </tr>`,

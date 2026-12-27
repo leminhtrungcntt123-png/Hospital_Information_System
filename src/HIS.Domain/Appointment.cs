@@ -14,7 +14,18 @@ public class Appointment
     public BookingChannel BookingChannel { get; set; } = BookingChannel.Web;
     public VisitType VisitType { get; set; } = VisitType.Scheduled;
     public int PriorityLevel { get; set; }
+    public string? PriorityReason { get; set; }
     public string? QueueNumber { get; set; }
+    public int? QueueSequence { get; set; }
+    public QueueStage QueueStage { get; set; } = QueueStage.WaitingNewExam;
+    public bool IsLateArrival { get; set; }
+    public DateTime? ReadyAt { get; set; }
+    public int SkipCount { get; set; }
+    public DateTime? SkippedAt { get; set; }
+    public int? ReinsertAtCallSeq { get; set; }
+    public bool IsReinserted { get; set; }
+    public int RescheduleCount { get; set; }
+    public DateTime? ConsentAcceptedAt { get; set; }
     public string? Reason { get; set; }
     public DateTime? HoldUntil { get; set; }
     public DateTime? CheckedInAt { get; set; }

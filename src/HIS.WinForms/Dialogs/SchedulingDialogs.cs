@@ -165,9 +165,12 @@ internal sealed class UpsertScheduleDialog : Form
         Controls.Add(_numSlotMinutes);
         Controls.Add(_cboStatus);
 
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = 54, BackColor = Theme.Canvas };
+        var footer = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(4),
+            FlowDirection = FlowDirection.RightToLeft, BackColor = Theme.Canvas
+        };
         var btnSave = UiHelpers.CreateButton("Lưu lịch", Theme.Blue, Color.White, 96, 32);
-        btnSave.Location = new Point(226, 11);
         btnSave.Click += (_, _) =>
         {
             if (DoctorId <= 0)
@@ -178,9 +181,8 @@ internal sealed class UpsertScheduleDialog : Form
             DialogResult = DialogResult.OK;
         };
         var btnCancel = UiHelpers.CreateButton("Hủy", Theme.Surface, Theme.Navy, 90, 32);
-        btnCancel.Location = new Point(330, 11);
         btnCancel.Click += (_, _) => DialogResult = DialogResult.Cancel;
-        footer.Controls.AddRange([btnSave, btnCancel]);
+        footer.Controls.AddRange([btnCancel, btnSave]);
         Controls.Add(footer);
         AcceptButton = btnSave;
         CancelButton = btnCancel;
@@ -232,9 +234,12 @@ internal sealed class CreateExceptionRequestDialog : Form
         _txtReason = new TextBox { Location = new Point(22, y + 22), Size = new Size(408, 64), Multiline = true };
         Controls.Add(_txtReason);
 
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = 54, BackColor = Theme.Canvas };
+        var footer = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(4),
+            FlowDirection = FlowDirection.RightToLeft, BackColor = Theme.Canvas
+        };
         var btnSave = UiHelpers.CreateButton("Gửi đơn", Theme.Amber, Color.White, 100, 32);
-        btnSave.Location = new Point(232, 11);
         btnSave.Click += (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(Reason))
@@ -245,9 +250,8 @@ internal sealed class CreateExceptionRequestDialog : Form
             DialogResult = DialogResult.OK;
         };
         var btnCancel = UiHelpers.CreateButton("Hủy", Theme.Surface, Theme.Navy, 90, 32);
-        btnCancel.Location = new Point(340, 11);
         btnCancel.Click += (_, _) => DialogResult = DialogResult.Cancel;
-        footer.Controls.AddRange([btnSave, btnCancel]);
+        footer.Controls.AddRange([btnCancel, btnSave]);
         Controls.Add(footer);
         AcceptButton = btnSave;
         CancelButton = btnCancel;
@@ -364,7 +368,7 @@ internal sealed class ShiftDecisionDetailDialog : Form
 
         var sub = new Label
         {
-            Text = $"Ngày {workDate:dd/MM/yyyy} · {(shift == ExamShift.Morning ? "Ca Sáng" : "Ca Chiều")} · Trạng thái: {candidate.Status} · Loại HĐ: {candidate.EmploymentType}",
+            Text = $"Ngày {workDate:dd/MM/yyyy} · {(shift == ExamShift.Morning ? "Ca Sáng" : "Ca Chiều")} · Trạng thái: {candidate.Status}",
             Location = new Point(22, y),
             AutoSize = true,
             Font = new Font("Segoe UI", 9F),

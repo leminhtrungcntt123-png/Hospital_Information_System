@@ -429,7 +429,8 @@ public static class DevDataSeeder
                     CheckedInAt = todayMorning,
                     BookingChannel = BookingChannel.Web,
                     VisitType = VisitType.Scheduled,
-                    QueueNumber = "O01",
+                    QueueNumber = "A001",
+                    QueueSequence = 1,
                     Reason = "Đau tức ngực, khó thở nhẹ khi gắng sức",
                     CreatedAt = todayMorning
                 };
@@ -444,7 +445,8 @@ public static class DevDataSeeder
                     StatusId = (int)AppointmentStatusId.CheckedIn,
                     BookingChannel = BookingChannel.OnSite,
                     VisitType = VisitType.WalkIn,
-                    QueueNumber = "W02",
+                    QueueNumber = "B002",
+                    QueueSequence = 2,
                     Reason = "Khám tổng quát định kỳ",
                     CreatedAt = todayMorning.AddMinutes(30)
                 };
@@ -466,7 +468,8 @@ public static class DevDataSeeder
                     StatusId = (int)AppointmentStatusId.Completed,
                     BookingChannel = BookingChannel.Web,
                     VisitType = VisitType.Scheduled,
-                    QueueNumber = "O05",
+                    QueueNumber = "A005",
+                    QueueSequence = 5,
                     Reason = "Tái khám huyết áp",
                     CreatedAt = DateTime.Now.AddDays(-2)
                 };
@@ -481,7 +484,8 @@ public static class DevDataSeeder
                     StatusId = (int)AppointmentStatusId.Completed,
                     BookingChannel = BookingChannel.Web,
                     VisitType = VisitType.Scheduled,
-                    QueueNumber = "O03",
+                    QueueNumber = "A003",
+                    QueueSequence = 3,
                     Reason = "Khám sức khỏe",
                     CreatedAt = DateTime.Now.AddDays(-10)
                 };
@@ -514,6 +518,116 @@ public static class DevDataSeeder
                         CreatedAt = DateTime.Now.AddDays(-10)
                     }
                 );
+                await db.SaveChangesAsync();
+            }
+
+            // 7b. DỮ LIỆU MẪU CẤP CỨU (HIS-49) & PHẪU THUẬT - HỒI PHỤC (HIS-51)
+            if (!await db.Appointments.AnyAsync(a => a.AppointmentCode == "CC0001"))
+            {
+                db.Appointments.Add(new Appointment
+                {
+                    AppointmentCode = "CC0001",
+                    PatientId = pNgoc.Id,
+                    DoctorId = doc1.Id,
+                    DepartmentId = deptNoi.Id,
+                    RoomId = room1.Id,
+                    StatusId = (int)AppointmentStatusId.CheckedIn,
+                    CheckedInAt = today.ToDateTime(new TimeOnly(8, 15)),
+                    BookingChannel = BookingChannel.OnSite,
+                    VisitType = VisitType.WalkIn,
+                    PriorityLevel = 3,
+                    QueueNumber = "CC01",
+                    Reason = "Đau bụng cấp hố chậu phải, sốt cao 39°C (Cấp cứu)",
+                    CreatedAt = today.ToDateTime(new TimeOnly(8, 15))
+                });
+                await db.SaveChangesAsync();
+            }
+
+            if (!await db.Appointments.AnyAsync(a => a.AppointmentCode == "CC0002"))
+            {
+                db.Appointments.Add(new Appointment
+                {
+                    AppointmentCode = "CC0002",
+                    PatientId = pMinh.Id,
+                    DoctorId = doc1.Id,
+                    DepartmentId = deptNoi.Id,
+                    RoomId = room1.Id,
+                    StatusId = (int)AppointmentStatusId.CheckedIn,
+                    CheckedInAt = today.ToDateTime(new TimeOnly(14, 15)),
+                    BookingChannel = BookingChannel.OnSite,
+                    VisitType = VisitType.WalkIn,
+                    PriorityLevel = 3,
+                    QueueNumber = "CC02",
+                    Reason = "Khó thở cấp, đau thắt ngực (Cấp cứu)",
+                    CreatedAt = today.ToDateTime(new TimeOnly(14, 15))
+                });
+                await db.SaveChangesAsync();
+            }
+
+            var emAppDone = await db.Appointments.FirstOrDefaultAsync(a => a.AppointmentCode == "CC0000");
+            if (emAppDone == null)
+            {
+                emAppDone = new Appointment
+                {
+                    AppointmentCode = "CC0000",
+                    PatientId = pBao.Id,
+                    DoctorId = doc1.Id,
+                    DepartmentId = deptNoi.Id,
+                    RoomId = room1.Id,
+                    StatusId = (int)AppointmentStatusId.Completed,
+                    CheckedInAt = DateTime.Now.AddDays(-1).Date.AddHours(9),
+                    BookingChannel = BookingChannel.OnSite,
+                    VisitType = VisitType.WalkIn,
+                    PriorityLevel = 3,
+                    QueueNumber = "CC00",
+                    Reason = "Đau bụng cấp, nghi viêm ruột thừa",
+                    CreatedAt = DateTime.Now.AddDays(-1).Date.AddHours(9)
+                };
+                db.Appointments.Add(emAppDone);
+                await db.SaveChangesAsync();
+            }
+
+            var emRecord = await db.MedicalRecords.FirstOrDefaultAsync(m => m.AppointmentId == emAppDone.Id);
+            if (emRecord == null)
+            {
+                emRecord = new MedicalRecord
+                {
+                    AppointmentId = emAppDone.Id,
+                    DoctorId = doc1.Id,
+                    Symptoms = "Đau âm ỉ chuyển hố chậu phải, buồn nôn, sốt 38.8°C",
+                    ClinicalExamination = "Phản ứng thành bụng (+), điểm McBurney đau chói",
+                    PrimaryDiagnosisCode = "K35.8",
+                    PrimaryDiagnosisDesc = "Viêm ruột thừa cấp",
+                    Conclusion = "Chỉ định phẫu thuật nội soi cắt ruột thừa cấp cứu",
+                    IsEmergency = true,
+                    EmergencyTriageLevel = "Cam - Rất khẩn",
+                    EmergencyIntervention = "Truyền dịch NaCl 0.9%, kháng sinh dự phòng, giảm đau tĩnh mạch",
+                    EmergencyOutcome = "Ổn định tạm thời, chuyển phẫu thuật cấp cứu",
+                    CreatedAt = DateTime.Now.AddDays(-1).Date.AddHours(9).AddMinutes(20)
+                };
+                db.MedicalRecords.Add(emRecord);
+                await db.SaveChangesAsync();
+            }
+
+            if (!await db.SurgeryRecords.AnyAsync(s => s.MedicalRecordId == emRecord.Id))
+            {
+                var sStart = DateTime.Now.AddDays(-1).Date.AddHours(10).AddMinutes(30);
+                db.SurgeryRecords.Add(new SurgeryRecord
+                {
+                    MedicalRecordId = emRecord.Id,
+                    SurgeonId = doc1.Id,
+                    ProcedureName = "Phẫu thuật nội soi cắt ruột thừa cấp cứu",
+                    SurgeryType = "Cấp cứu",
+                    AnesthesiaMethod = "Gây mê nội khí quản",
+                    SurgeryStartTime = sStart,
+                    SurgeryEndTime = sStart.AddMinutes(55),
+                    OperativeFindings = "Ruột thừa viêm sung huyết, chưa vỡ, không dịch ổ bụng",
+                    Complications = "Không",
+                    RecoveryRoom = "Hồi sức ngoại A1",
+                    RecoveryStatus = "Đang hồi phục",
+                    RecoveryNotes = "Sinh hiệu ổn định, tỉnh táo, vết mổ khô",
+                    CreatedAt = sStart
+                });
                 await db.SaveChangesAsync();
             }
 
@@ -572,7 +686,7 @@ public static class DevDataSeeder
                 }
             }
 
-            // 11. TÀI KHOẢN KẾ TOÁN / THU NGÂN (Role Nurse = 4 để giữ nguyên schema develop)
+            // 11. TÀI KHOẢN KẾ TOÁN / THU NGÂN (Role Cashier = 6)
             var cashierAcc = await db.Accounts.FirstOrDefaultAsync(a => a.Username == "ketoan");
             if (cashierAcc == null)
             {
@@ -581,7 +695,7 @@ public static class DevDataSeeder
                     Username = "ketoan",
                     Email = "ketoan@his.local",
                     PasswordHash = passwordHash,
-                    RoleId = (int)RoleId.Nurse,
+                    RoleId = (int)RoleId.Cashier,
                     IsActive = true
                 };
                 db.Accounts.Add(cashierAcc);

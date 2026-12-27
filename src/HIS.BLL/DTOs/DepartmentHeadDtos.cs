@@ -17,7 +17,9 @@ public record DepartmentExceptionItemDto(
     string? ApprovedByName,
     DateTime? ApprovedAt,
     int AffectedAppointmentsCount = 0,
-    IReadOnlyList<AdminOption>? AvailableReplacements = null
+    IReadOnlyList<AdminOption>? AvailableReplacements = null,
+    bool IsUrgent = false,
+    bool IsIncident = false
 );
 
 public record ExceptionApprovalPreviewDto(
@@ -80,7 +82,8 @@ public record UpsertDoctorScheduleRequest(
     TimeOnly EndTime,
     int SlotDurationMinutes,
     DoctorScheduleStatus Status = DoctorScheduleStatus.Approved,
-    string? DoctorNote = null
+    string? DoctorNote = null,
+    int ActorAccountId = 0
 );
 
 public record DepartmentDutyShiftDto(
@@ -147,7 +150,13 @@ public record DepartmentMedicalRecordDto(
     string DiagnosisDesc,
     string Conclusion,
     string? ClinicalExamination = null,
-    string? Symptoms = null
+    string? Symptoms = null,
+    string RecordType = "Ngoại trú",
+    bool IsEmergency = false,
+    string? EmergencyTriageLevel = null,
+    string? EmergencyIntervention = null,
+    string? EmergencyOutcome = null,
+    int SurgeryCount = 0
 );
 
 public record DepartmentPatientListItemDto(

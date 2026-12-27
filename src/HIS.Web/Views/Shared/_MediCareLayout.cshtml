@@ -34,6 +34,8 @@
         addRelativeUrl = Url.Action("AddRelative", "FamilyProfiles", new { area = "Patient" }),
         myAppointmentsUrl = Url.Action("List", "MyAppointments", new { area = "Patient" }),
         cancelAppointmentUrl = Url.Action("Cancel", "MyAppointments", new { area = "Patient" }),
+        rescheduleAppointmentUrl = Url.Action("Reschedule", "MyAppointments", new { area = "Patient" }),
+        appointmentQrUrl = Url.Action("Qr", "MyAppointments", new { area = "Patient" }),
         medicalRecordsUrl = Url.Action("List", "MedicalRecords", new { area = "Patient" }),
         notificationsUrl = Url.Action("List", "Notifications", new { area = "Patient" }),
         markNotificationReadUrl = Url.Action("MarkRead", "Notifications", new { area = "Patient" }),
@@ -65,6 +67,7 @@
     @RenderBody()
     <partial name="MediCare/_Overlays" />
     <partial name="MediCare/_SessionControls" />
+    <partial name="MediCare/_PatientChatbot" />
 
     <script id="his-ui-config" type="application/json">@Html.Raw(JsonSerializer.Serialize(config))</script>
     <partial name="MediCare/_Scripts" />

@@ -32,9 +32,20 @@ public sealed class WalkInReceptionRequest
 
     [Range(0, 3)]
     public int PriorityLevel { get; set; }
+
+    [StringLength(120)]
+    public string? PriorityReason { get; set; }
+
     public bool IdentityVerified { get; set; }
 }
 
+public sealed record CheckInResultDto(
+    string QueueNumber,
+    int QueueSequence,
+    bool IsLateArrival,
+    int PriorityLevel,
+    string? PriorityReason,
+    string? WarningMessage);
 
 public record ReceptionVisit(
     int Id,
@@ -48,7 +59,10 @@ public record ReceptionVisit(
     BookingChannel Channel,
     int StatusId,
     string? QueueNumber,
-    int PriorityLevel);
+    int PriorityLevel,
+    bool IsLateArrival = false,
+    string? PriorityReason = null,
+    DateTime? SlotStartTime = null);
 
 public record ReceptionSchedule(int Id, string Label);
 
@@ -63,4 +77,5 @@ public record ReceptionDesk(
     DateOnly Date,
     IReadOnlyList<ReceptionVisit> Visits,
     IReadOnlyList<ReceptionSchedule> Schedules,
-    IReadOnlyList<ReceptionPatient> Patients);
+    IReadOnlyList<ReceptionPatient> Patients,
+    int DepartmentId = 0);

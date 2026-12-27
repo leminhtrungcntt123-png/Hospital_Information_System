@@ -8,7 +8,8 @@ public class MedicationConfiguration : IEntityTypeConfiguration<Medication>
 {
     public void Configure(EntityTypeBuilder<Medication> builder)
     {
-        builder.ToTable("medications");
+        builder.ToTable("medications", t =>
+            t.HasCheckConstraint("ck_medications_price_non_negative", "price >= 0"));
         builder.HasKey(e => e.Id);
 
         builder.Property(e => e.Name).HasMaxLength(150).IsRequired();

@@ -9,6 +9,8 @@ public class ScheduleException
     public ExamShift? Shift { get; set; }
     public ScheduleExceptionType Type { get; set; }
     public ScheduleExceptionStatus Status { get; set; } = ScheduleExceptionStatus.Pending;
+    public bool IsUrgent { get; set; }
+    public bool IsIncident { get; set; }
     public int? ReplacementDoctorId { get; set; }
     public string? Reason { get; set; }
     public int? ApprovedBy { get; set; }

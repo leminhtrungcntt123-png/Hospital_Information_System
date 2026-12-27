@@ -398,6 +398,20 @@ public sealed class DepartmentHeadDashboardPage : UserControl
         }).ToList();
 
         if (_dgvQueue.Columns["Id"] != null) _dgvQueue.Columns["Id"]!.Visible = false;
+        void SetHeader(string name, string text)
+        {
+            if (_dgvQueue.Columns.Contains(name)) _dgvQueue.Columns[name]!.HeaderText = text;
+        }
+        SetHeader("STT", "STT");
+        SetHeader("MaHen", "Mã hẹn");
+        SetHeader("BenhNhan", "Bệnh nhân");
+        SetHeader("Tuoi", "Tuổi");
+        SetHeader("GioiTinh", "Giới tính");
+        SetHeader("TrangThai", "Trạng thái");
+        SetHeader("Phong", "Phòng");
+        SetHeader("BacSi", "Bác sĩ");
+        SetHeader("GioHen", "Giờ hẹn");
+        SetHeader("LyDo", "Lý do khám");
         _dgvQueue.ClearSelection();
         _lblRecordCount.Text = $"Tổng số: {items.Count} lượt khám hôm nay";
     }

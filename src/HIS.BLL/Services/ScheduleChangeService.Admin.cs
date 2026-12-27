@@ -66,7 +66,8 @@ public partial class ScheduleChangeService
 
             if (request.Approve)
             {
-                AdminRules.Require(StartOfChange(change) > Now, "Không thay đổi ca đã bắt đầu hoặc đã qua.");
+                if (!change.IsIncident)
+                    AdminRules.Require(StartOfChange(change) > Now, "Không thay đổi ca đã bắt đầu hoặc đã qua.");
                 AdminRules.Require(!await db.ScheduleExceptions.AnyAsync(other => other.Id != change.Id
                     && other.DoctorId == change.DoctorId && other.Date == change.Date
                     && other.Status == ScheduleExceptionStatus.Approved
@@ -91,6 +92,8 @@ public partial class ScheduleChangeService
             }
             else
             {
+                if (!change.IsIncident)
+                    AdminRules.Require(StartOfChange(change) > Now, "Đơn đã quá thời điểm bắt đầu ca, không thể từ chối (phải xử lý quá hạn thành Expired).");
                 change.Status = ScheduleExceptionStatus.Rejected;
             }
 
@@ -139,7 +142,7 @@ public partial class ScheduleChangeService
 
         var hasReceivedVisits = await db.Appointments.AnyAsync(appointment =>
             appointment.DoctorId == change.DoctorId
-            && appointment.StatusId >= 3 && appointment.StatusId <= 6
+            && ((appointment.StatusId >= 3 && appointment.StatusId <= 6) || appointment.StatusId == (int)AppointmentStatusId.Skipped)
             && ((appointment.Slot != null && appointment.Slot.StartTime >= from && appointment.Slot.StartTime < until)
                 || (appointment.Slot == null && appointment.CreatedAt >= from && appointment.CreatedAt < until)), ct);
 
@@ -173,7 +176,7 @@ public partial class ScheduleChangeService
                         && slot.Doctor.Account.IsActive && slot.StartTime >= from && slot.StartTime < until
                         && slot.StartTime > Now && slot.Status == SlotStatus.Available && slot.BookedCount < slot.Capacity
                         && !db.Appointments.Any(existing => existing.PatientId == appointment.PatientId
-                            && existing.SlotId == slot.Id && existing.StatusId >= 1 && existing.StatusId <= 5)
+                            && existing.SlotId == slot.Id && AppointmentStateMachine.ActiveBookingStatusIds.Contains(existing.StatusId))
                         && (!change.ReplacementDoctorId.HasValue || slot.DoctorId == change.ReplacementDoctorId)
                         && !db.ScheduleExceptions.Any(exception => exception.Id != change.Id
                             && exception.DoctorId == slot.DoctorId && exception.Date == change.Date

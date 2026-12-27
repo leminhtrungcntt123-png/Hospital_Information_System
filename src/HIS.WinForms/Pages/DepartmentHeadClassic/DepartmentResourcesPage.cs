@@ -144,7 +144,7 @@ public sealed class DepartmentResourcesPage : UserControl
             _doctors = await _service.GetDoctorsInDepartmentAsync(_deptId);
             _staff = await _service.GetStaffInDepartmentAsync(_deptId);
             _rooms = await _service.GetRoomsInDepartmentAsync(_deptId);
-            _patients = await _service.GetPatientsAsync(_deptId);
+            _patients = await _service.GetPatientsAsync(_deptId, _actorId);
             if (IsDisposed || Disposing) return;
 
             _shell.ConnectionStatusLabel.Text = "Đã kết nối BLL (IDepartmentHeadService)";

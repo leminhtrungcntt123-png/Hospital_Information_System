@@ -8,7 +8,8 @@ public class ServiceConfiguration : IEntityTypeConfiguration<Service>
 {
     public void Configure(EntityTypeBuilder<Service> builder)
     {
-        builder.ToTable("services");
+        builder.ToTable("services", t =>
+            t.HasCheckConstraint("ck_services_price_non_negative", "price >= 0"));
         builder.HasKey(e => e.Id);
 
         builder.Property(e => e.Name).HasMaxLength(150).IsRequired();

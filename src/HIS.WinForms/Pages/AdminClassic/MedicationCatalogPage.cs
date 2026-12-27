@@ -1,10 +1,11 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
-public class MedicationCatalogPage : UserControl
+public class MedicationCatalogPage : OperationPage
 {
     private readonly IHospitalCatalogService? _catalog;
     private readonly ClassicPageShell _shell;
@@ -30,13 +31,17 @@ public class MedicationCatalogPage : UserControl
         var btnEdit = ClassicPageShell.CreateClassicButton("Sửa", 95, ClassicButtonVariant.Primary, AppIcons.Act_Edit);
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 105, ClassicButtonVariant.Default, AppIcons.Act_Refresh);
         var btnExport = ClassicPageShell.CreateClassicButton("Xuất Excel", 130, ClassicButtonVariant.Success, AppIcons.Act_Export);
-        btnAdd.Click += async (_, _) => await UpsertAsync(null);
+        btnAdd.Click += async (_, _) => await RunPageAsync(() => UpsertAsync(null), _shell.ConnectionStatusLabel);
         btnEdit.Click += async (_, _) =>
         {
-            if (_shell.Grid.CurrentRow?.DataBoundItem is AdminMedicationRow r) await UpsertAsync(r);
+            if (_shell.Grid.CurrentRow?.DataBoundItem is AdminMedicationRow r) await RunPageAsync(() => UpsertAsync(r), _shell.ConnectionStatusLabel);
             else MessageBox.Show("Vui lòng chọn thuốc cần sửa.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
-        btnRefresh.Click += async (_, _) => { ClearEditor(); await LoadDataAsync(); };
+        btnRefresh.Click += async (_, _) => await RunPageAsync(() =>
+        {
+            ClearEditor();
+            return LoadDataAsync();
+        }, _shell.ConnectionStatusLabel);
         btnExport.Click += (_, _) => UiHelper.ExportGridToCsv(_shell.Grid, "thuoc", this);
         _shell.ToolbarPanel.Controls.AddRange(new Control[] { btnAdd, btnEdit, btnRefresh, btnExport });
 
@@ -61,7 +66,7 @@ public class MedicationCatalogPage : UserControl
         _shell.FilterPanel.Controls.Add(_txtSearch);
 
         Controls.Add(_shell);
-        Load += async (_, _) => await LoadDataAsync();
+        Load += async (_, _) => await RunPageAsync(LoadDataAsync, _shell.ConnectionStatusLabel);
     }
 
     private async Task LoadDataAsync()
@@ -75,11 +80,11 @@ public class MedicationCatalogPage : UserControl
         _isLoading = true;
         try
         {
-            _all = await _catalog.GetMedicationsAsync();
+            _all = await CurrentAsync(Service(_catalog).GetMedicationsAsync(ct: ReadToken));
             if (IsDisposed || Disposing) return;
             _shell.BindWithoutSelection(ApplyFilter, ClearEditor);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi tải thuốc: {ex.Message}";
@@ -145,7 +150,7 @@ public class MedicationCatalogPage : UserControl
 
         try
         {
-            await _catalog.UpsertMedicationAsync(new UpsertMedicationRequest
+            await CurrentAsync(Service(_catalog).UpsertMedicationAsync(new UpsertMedicationRequest
             {
                 Id = existing?.Id,
                 Name = name,
@@ -154,10 +159,10 @@ public class MedicationCatalogPage : UserControl
                 Unit = _txtEditUnit.Text.Trim(),
                 Price = _numEditPrice.Value,
                 IsActive = _chkEditActive.Checked
-            });
+            }));
             if (existing == null) ClearEditor();
             await LoadDataAsync();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested) { MessageBox.Show(this, ex.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 }

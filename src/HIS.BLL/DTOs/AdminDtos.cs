@@ -59,7 +59,9 @@ public record AdminAccountRow(
     string RoleName,
     string? Department,
     bool IsActive,
-    bool CanChangeStatus);
+    bool CanChangeStatus,
+    DateTime? LockedUntil = null,
+    int FailedLoginCount = 0);
 
 public record RevenueDay(
     DateOnly Date,
@@ -205,6 +207,17 @@ public record DepartmentVisitStat(
     string DepartmentName,
     int Visits,
     decimal Revenue);
+
+public record DoctorKpiRow(
+    int Rank,
+    int DoctorId,
+    string DoctorName,
+    int DepartmentId,
+    string DepartmentName,
+    bool IsParaclinical,
+    int CompletedCount,
+    int TotalAssignedCount,
+    double CompletionRatePct);
 
 public record RevenueBucket(
     string Label,

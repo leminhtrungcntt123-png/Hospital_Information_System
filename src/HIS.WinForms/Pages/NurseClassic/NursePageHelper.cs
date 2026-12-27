@@ -23,6 +23,7 @@ internal static class NursePageHelper
         AppointmentStatusId.Confirmed => "Đã xác nhận",
         AppointmentStatusId.CheckedIn => "Đã check-in (Chờ sinh hiệu)",
         AppointmentStatusId.ReadyForDoctor => "Sẵn sàng khám",
+        AppointmentStatusId.Skipped => "Gọi nhỡ",
         AppointmentStatusId.InProgress => "Đang khám",
         AppointmentStatusId.Completed => "Đã hoàn thành",
         AppointmentStatusId.Cancelled => "Đã hủy",

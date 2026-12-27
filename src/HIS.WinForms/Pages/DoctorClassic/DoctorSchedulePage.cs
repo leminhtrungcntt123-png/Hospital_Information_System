@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
@@ -10,14 +11,13 @@ namespace HIS.WinForms.Pages.DoctorClassic;
 /// <summary>
 /// Trang theo dõi lịch khám, ca trực đêm và gửi yêu cầu báo nghỉ/đổi ca của bác sĩ.
 /// </summary>
-public sealed class DoctorSchedulePage : UserControl
+public sealed class DoctorSchedulePage : OperationPage
 {
     private readonly IDoctorService? _doctorService;
     private readonly IDepartmentHeadService? _deptService;
     private readonly IScheduleChangeService? _scheduleChangeService;
     private readonly IDepartmentService? _departmentCatalog;
     private readonly int _actorId;
-    private readonly SemaphoreSlim _dbGate = new(1, 1);
 
     private DoctorPageHelper.DoctorContext? _ctx;
     private IReadOnlyList<DepartmentScheduleItemDto> _schedules = Array.Empty<DepartmentScheduleItemDto>();
@@ -42,16 +42,16 @@ public sealed class DoctorSchedulePage : UserControl
         _actorId = actorId;
         _departmentCatalog = departmentCatalog;
         BuildLayout();
-        Load += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
+        Load += async (_, _) => await RunPageAsync(LoadDataAsync, _lblStatus);
     }
 
     private void BuildLayout()
     {
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 105, ClassicButtonVariant.Primary, AppIcons.Act_Refresh);
-        btnRefresh.Click += async (_, _) => await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, LoadDataAsync, _lblStatus);
+        btnRefresh.Click += async (_, _) => await RunPageAsync(LoadDataAsync, _lblStatus);
 
         var btnLeave = ClassicPageShell.CreateClassicButton("Báo nghỉ / Đổi ca", 150, ClassicButtonVariant.Warning, AppIcons.Act_Edit);
-        btnLeave.Click += async (_, _) => await OpenLeaveDialogAsync();
+        btnLeave.Click += async (_, _) => await RunPageAsync(OpenLeaveDialogAsync, _lblStatus);
 
         _cboView = new ComboBox { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList, Font = UiHelper.BodyFont };
         _cboView.Items.AddRange(new object[] { "Lịch khám theo ca", "Lịch trực đêm / Ngoài giờ", "Đơn nghỉ phép & Đổi ca" });
@@ -81,28 +81,32 @@ public sealed class DoctorSchedulePage : UserControl
         }
 
         _lblStatus.Text = "Đang tải lịch làm việc của bác sĩ...";
-        _ctx = await DoctorPageHelper.ResolveDoctorContextAsync(_doctorService, _deptService, _actorId, _departmentCatalog);
+        _ctx = await CurrentAsync(DoctorPageHelper.ResolveDoctorContextAsync(
+            Service(_doctorService), Service(_deptService), _actorId, Service(_departmentCatalog), ReadToken));
         if (_ctx == null || _ctx.DepartmentId <= 0)
         {
             _lblStatus.Text = "Không xác định được khoa của bác sĩ.";
             return;
         }
 
-        _schedules = (await _deptService.GetSchedulesAsync(_ctx.DepartmentId))
+        _schedules = (await CurrentAsync(Service(_deptService).GetSchedulesAsync(_ctx.DepartmentId, ct: ReadToken)))
             .Where(s => s.DoctorId == _ctx.DoctorId)
             .OrderByDescending(s => s.WorkDate)
             .ToList();
-        _dutyShifts = (await _deptService.GetDutyShiftsAsync(_ctx.DepartmentId))
+        _dutyShifts = (await CurrentAsync(Service(_deptService).GetDutyShiftsAsync(_ctx.DepartmentId, ct: ReadToken)))
             .Where(d => d.AccountId == _actorId)
             .OrderByDescending(d => d.StartTime)
             .ToList();
-        _exceptions = (await _deptService.GetExceptionsAsync(_ctx.DepartmentId))
+        _exceptions = (await CurrentAsync(Service(_deptService).GetExceptionsAsync(_ctx.DepartmentId, ct: ReadToken)))
             .Where(e => e.DoctorId == _ctx.DoctorId)
             .OrderByDescending(e => e.Date)
             .ToList();
 
         BindGrid();
-        _lblStatus.Text = $"Đã tải lịch của BS. {_ctx.FullName}.";
+        string displayName = _ctx.FullName.StartsWith("BS.", StringComparison.OrdinalIgnoreCase)
+            ? _ctx.FullName
+            : $"BS. {_ctx.FullName}";
+        _lblStatus.Text = $"Đã tải lịch của {displayName}.";
     }
 
     private void BindGrid()
@@ -227,18 +231,15 @@ public sealed class DoctorSchedulePage : UserControl
             _ => null
         };
 
-        await DoctorPageHelper.RunExclusiveAsync(this, _dbGate, async () =>
+        var res = await CurrentAsync(Service(_scheduleChangeService).ProcessDoctorLeaveAsync(_ctx.DoctorId, DateOnly.FromDateTime(dtp.Value), shift, null));
+        if (res.IsSuccess)
         {
-            var res = await _scheduleChangeService.ProcessDoctorLeaveAsync(_ctx.DoctorId, DateOnly.FromDateTime(dtp.Value), shift, null);
-            if (res.IsSuccess)
-            {
-                _lblStatus.Text = "Đã xử lý báo nghỉ / điều chuyển lịch khám.";
-                await LoadDataAsync();
-            }
-            else
-            {
-                _lblStatus.Text = $"Không thể xử lý: {res.Error}";
-            }
-        }, _lblStatus);
+            _lblStatus.Text = "Đã xử lý báo nghỉ / điều chuyển lịch khám.";
+            await LoadDataAsync();
+        }
+        else
+        {
+            _lblStatus.Text = $"Không thể xử lý: {res.Error}";
+        }
     }
 }

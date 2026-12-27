@@ -1,3 +1,4 @@
+using HIS.WinForms.Infrastructure;
 using System.Drawing;
 using System.Windows.Forms;
 using HIS.BLL.Services;
@@ -5,7 +6,7 @@ using HIS.WinForms.Controls;
 
 namespace HIS.WinForms.Pages;
 
-public sealed class ReportsPage : UserControl
+public sealed class ReportsPage : OperationPage
 {
     private readonly IAdminReportService _reportService;
     private readonly UserSession _session;
@@ -50,8 +51,6 @@ public sealed class ReportsPage : UserControl
         var btnLoad = UiHelpers.CreateButton("Xem báo cáo", Theme.Blue, Color.White, 120, 32);
         var btnExport = UiHelpers.CreateButton("Xuất CSV doanh thu", Theme.Green, Color.White, 150, 32);
 
-        btnLoad.Click += async (_, _) => await LoadAllAsync();
-        btnExport.Click += async (_, _) => await OnExportCsvAsync();
 
         filterBar.Controls.Add(new Label { Text = "Từ ngày:", AutoSize = true, Margin = new Padding(0, 8, 6, 0), ForeColor = Theme.Navy, Font = new Font("Segoe UI", 9F, FontStyle.Bold) });
         filterBar.Controls.Add(_dtpFrom);
@@ -98,7 +97,6 @@ public sealed class ReportsPage : UserControl
         var logBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Canvas, Padding = new Padding(0, 4, 0, 4) };
         _txtLogSearch = new TextBox { Width = 240, PlaceholderText = "Lọc theo username, hành động, bệnh nhân...", Font = new Font("Segoe UI", 9F) };
         var btnLogFilter = UiHelpers.CreateButton("Tìm log", Theme.Surface, Theme.Navy, 90, 28);
-        btnLogFilter.Click += async (_, _) => await LoadAuditLogsAsync();
         logBar.Controls.AddRange([_txtLogSearch, btnLogFilter]);
 
         _gridAuditLogs = UiHelpers.CreateGrid();
@@ -123,7 +121,10 @@ public sealed class ReportsPage : UserControl
         Controls.Add(filterBar);
         Controls.Add(header);
 
-        Load += async (_, _) => await LoadAllAsync();
+        btnLoad.Click += async (_, _) => await RunPageAsync(LoadAllAsync, _lblStatus);
+        btnExport.Click += async (_, _) => await RunPageAsync(OnExportCsvAsync, _lblStatus);
+        btnLogFilter.Click += async (_, _) => await RunPageAsync(LoadAuditLogsAsync, _lblStatus);
+        Load += async (_, _) => await RunPageAsync(LoadAllAsync, _lblStatus);
     }
 
     private async Task LoadAllAsync()
@@ -134,7 +135,7 @@ public sealed class ReportsPage : UserControl
             var to = DateOnly.FromDateTime(_dtpTo.Value);
             if (from > to) (from, to) = (to, from);
 
-            var rev = await _reportService.GetRevenueAsync(_session.AccountId, from, to);
+            var rev = await CurrentAsync(Service(_reportService).GetRevenueAsync(_session.AccountId, from, to, ct: ReadToken));
             _cardRevenue.Value = $"{rev.Revenue:N0}";
             _cardPayments.Value = $"{rev.Payments:N0}";
             _cardDeposits.Value = $"{rev.Deposits:N0}";
@@ -146,7 +147,7 @@ public sealed class ReportsPage : UserControl
                 _gridRevenue.Rows.Add(d.Date.ToString("dd/MM/yyyy"), d.Visits, $"{d.Deposits:N0}", $"{d.Payments:N0}", $"{d.Refunds:N0}", $"{d.Revenue:N0}");
             }
 
-            var deptStats = await _reportService.GetDepartmentStatsAsync(_session.AccountId, from, to);
+            var deptStats = await CurrentAsync(Service(_reportService).GetDepartmentStatsAsync(_session.AccountId, from, to, ct: ReadToken));
             _gridDeptStats.Rows.Clear();
             foreach (var s in deptStats)
             {
@@ -158,7 +159,7 @@ public sealed class ReportsPage : UserControl
             _lblStatus.Text = $"Đã cập nhật báo cáo từ {from:dd/MM/yyyy} đến {to:dd/MM/yyyy}.";
             _lblStatus.ForeColor = Theme.Green;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi tải báo cáo: {ex.Message}";
             _lblStatus.ForeColor = Theme.Red;
@@ -169,7 +170,7 @@ public sealed class ReportsPage : UserControl
     {
         var from = DateOnly.FromDateTime(_dtpFrom.Value);
         var to = DateOnly.FromDateTime(_dtpTo.Value);
-        var logs = await _reportService.GetAuditLogsAsync(_session.AccountId, from, to, search: _txtLogSearch.Text);
+        var logs = await CurrentAsync(Service(_reportService).GetAuditLogsAsync(_session.AccountId, from, to, search: _txtLogSearch.Text, ct: ReadToken));
         _gridAuditLogs.Rows.Clear();
         foreach (var l in logs)
         {
@@ -186,7 +187,7 @@ public sealed class ReportsPage : UserControl
         {
             var from = DateOnly.FromDateTime(_dtpFrom.Value);
             var to = DateOnly.FromDateTime(_dtpTo.Value);
-            var bytes = await _reportService.ExportRevenueAsync(_session.AccountId, from, to);
+            var bytes = await CurrentAsync(Service(_reportService).ExportRevenueAsync(_session.AccountId, from, to, ct: ReadToken));
 
             using var sfd = new SaveFileDialog
             {
@@ -196,9 +197,10 @@ public sealed class ReportsPage : UserControl
             if (sfd.ShowDialog(this) != DialogResult.OK) return;
 
             await File.WriteAllBytesAsync(sfd.FileName, bytes);
+            ReadToken.ThrowIfCancellationRequested();
             MessageBox.Show(this, $"Đã xuất báo cáo thành công:\n{sfd.FileName}", "Xuất CSV", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             MessageBox.Show(this, ex.Message, "Lỗi xuất CSV", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }

@@ -111,7 +111,7 @@ public class AuthService : IAuthService
                 return InvalidLogin();
             }
 
-            if (account.Role.Code is not ("ADMIN" or "DEPARTMENT_HEAD" or "DOCTOR" or "NURSE" or "PATIENT"))
+            if (account.Role.Code is not ("ADMIN" or "DEPARTMENT_HEAD" or "DOCTOR" or "NURSE" or "CASHIER" or "PATIENT"))
             {
                 return InvalidLogin();
             }
@@ -125,15 +125,29 @@ public class AuthService : IAuthService
                 ?? account.DepartmentHead?.FullName
                 ?? account.PatientLinks.FirstOrDefault(link => link.Relationship == PatientRelationship.Self)?.Patient.FullName
                 ?? account.Username;
-            var departmentName = account.Doctor?.Department?.Name
-                ?? account.Nurse?.Department?.Name
-                ?? account.DepartmentHead?.Department?.Name;
-            return Result.Success(new AuthResponse(account.Id, account.Username, account.Role.Code, fullName, departmentName));
+            var department = account.Doctor?.Department
+                ?? account.Nurse?.Department
+                ?? account.DepartmentHead?.Department;
+            return Result.Success(new AuthResponse(
+                account.Id,
+                account.Username,
+                account.Role.Code,
+                fullName,
+                department?.Name,
+                department?.Id,
+                department?.DepartmentType));
         });
     }
 
     public async Task<Result<AuthResponse>> RegisterPatientAsync(RegisterPatientRequest request, CancellationToken ct = default)
     {
+        if (!request.ConsentAccepted)
+        {
+            return Result.Failure<AuthResponse>(
+                "AUTH_CONSENT_REQUIRED",
+                "Vui lòng đồng ý cho Bệnh viện Đa khoa MediCare thu thập và xử lý dữ liệu cá nhân, dữ liệu sức khỏe theo Luật BVDLCN số 91/2025/QH15.");
+        }
+
         if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
         {
             return Result.Failure<AuthResponse>("AUTH_INVALID_INPUT", "Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.");
@@ -213,6 +227,7 @@ public class AuthService : IAuthService
             PhoneNumber = request.PhoneNumber?.Trim() ?? string.Empty,
             NationalId = request.NationalId?.Trim(),
             Address = request.Address?.Trim(),
+            HealthDataConsentAt = now,
             CreatedAt = now
         };
 
@@ -236,6 +251,14 @@ public class AuthService : IAuthService
 
         try
         {
+            await _db.SaveChangesAsync(ct);
+            _db.AccessLogs.Add(new AccessLog
+            {
+                AccountId = account.Id,
+                PatientId = patient.Id,
+                Action = "HEALTH_DATA_CONSENT",
+                OccurredAt = now
+            });
             await _db.SaveChangesAsync(ct);
             return Result.Success(new AuthResponse(account.Id, account.Username, patientRole.Code, patient.FullName));
         }

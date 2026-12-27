@@ -55,6 +55,10 @@ public class RegisterViewModel
     [Display(Name = "Xác nhận mật khẩu")]
     [Compare("Password", ErrorMessage = "Mật khẩu xác nhận không khớp")]
     public string ConfirmPassword { get; set; } = string.Empty;
+
+    [Range(typeof(bool), "true", "true", ErrorMessage = "Vui lòng đồng ý xử lý dữ liệu cá nhân và dữ liệu sức khỏe theo Luật BVDLCN số 91/2025/QH15.")]
+    [Display(Name = "Đồng ý xử lý dữ liệu y tế")]
+    public bool ConsentAccepted { get; set; }
 }
 
 

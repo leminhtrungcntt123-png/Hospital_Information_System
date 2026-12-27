@@ -1,9 +1,10 @@
+using HIS.WinForms.Infrastructure;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
 
 namespace HIS.WinForms.Pages;
 
-public sealed class LabParameterConfigPage : UserControl
+public sealed class LabParameterConfigPage : OperationPage
 {
     private readonly IDoctorService? _doctorService;
     private readonly IHospitalCatalogService? _catalogService;
@@ -58,6 +59,7 @@ public sealed class LabParameterConfigPage : UserControl
         var header = new Label
         {
             Text = "Cấu hình chỉ số xét nghiệm theo loại dịch vụ (Chỉ Admin & Trưởng khoa CLS)",
+            UseMnemonic = false,
             Font = new Font("Segoe UI", 13F, FontStyle.Bold),
             ForeColor = ThemeColors.Text,
             AutoSize = true,
@@ -85,7 +87,7 @@ public sealed class LabParameterConfigPage : UserControl
             Width = 360,
             Font = new Font("Segoe UI", 9.5F)
         };
-        _cboService.SelectedIndexChanged += async (_, _) => await LoadParametersAsync();
+        _cboService.SelectionChangeCommitted += async (_, _) => await LoadParametersAsync();
         filterPanel.Controls.Add(_cboService);
 
         var btnRefresh = new Button
@@ -105,7 +107,14 @@ public sealed class LabParameterConfigPage : UserControl
         {
             Dock = DockStyle.Fill,
             Orientation = Orientation.Vertical,
-            SplitterDistance = 620
+            FixedPanel = FixedPanel.Panel2
+        };
+        bool splitterSized = false;
+        body.SizeChanged += (_, _) =>
+        {
+            if (splitterSized || body.Width < 700) return;
+            splitterSized = true;
+            body.SplitterDistance = Math.Clamp((int)(body.Width * 0.56), 420, 660);
         };
 
         _grid = new DataGridView
@@ -120,6 +129,8 @@ public sealed class LabParameterConfigPage : UserControl
             BackgroundColor = Color.White,
             BorderStyle = BorderStyle.FixedSingle,
             RowHeadersVisible = false,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+            ColumnHeadersHeight = 32,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill
         };
         _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = nameof(LabTestParameterDto.DisplayOrder), HeaderText = "TT", FillWeight = 10 });
@@ -138,7 +149,7 @@ public sealed class LabParameterConfigPage : UserControl
             ColumnCount = 2,
             RowCount = 8
         };
-        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+        editor.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
         editor.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         void AddField(int row, string label, Control ctrl)
@@ -169,7 +180,7 @@ public sealed class LabParameterConfigPage : UserControl
         _txtUnit = new TextBox { Font = new Font("Segoe UI", 9.5F), PlaceholderText = "Ví dụ: mmol/L, 10^9/L, g/L..." };
         _txtRange = new TextBox { Font = new Font("Segoe UI", 9.5F), PlaceholderText = "Ví dụ: 3.9 - 6.4" };
         _numOrder = new NumericUpDown { Minimum = 0, Maximum = 999, Value = 1, Font = new Font("Segoe UI", 9.5F) };
-        _chkActive = new CheckBox { Text = "Đang sử dụng cho phiếu mới", Checked = true, AutoSize = true, Font = new Font("Segoe UI", 9.5F) };
+        _chkActive = new CheckBox { Text = "Đang sử dụng cho phiếu mới", Checked = true, AutoSize = false, Height = 28, Font = new Font("Segoe UI", 9.5F) };
 
         AddField(1, "Tên chỉ số *", _txtName);
         AddField(2, "Đơn vị", _txtUnit);
@@ -236,34 +247,36 @@ public sealed class LabParameterConfigPage : UserControl
         Controls.Add(root);
     }
 
-    private async Task LoadServicesAsync()
+    private Task LoadServicesAsync() => RunPageAsync(async () =>
     {
         if (_catalogService == null) return;
         try
         {
-            var all = await _catalogService.GetServicesAsync();
+            var all = await CurrentAsync(Service(_catalogService).GetServicesAsync(ct: ReadToken));
             _services = all.Where(s => s.IsActive).OrderBy(s => s.Name).ToList();
             _cboService.DataSource = _services;
             _cboService.DisplayMember = nameof(AdminServiceRow.Name);
             _cboService.ValueMember = nameof(AdminServiceRow.Id);
             if (_services.Count > 0)
             {
-                await LoadParametersAsync();
+                await LoadParametersCoreAsync();
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi tải danh sách dịch vụ: {ex.Message}";
             _lblStatus.ForeColor = ThemeColors.Danger;
         }
-    }
+    }, _lblStatus);
 
-    private async Task LoadParametersAsync()
+    private Task LoadParametersAsync() => RunPageAsync(LoadParametersCoreAsync, _lblStatus);
+
+    private async Task LoadParametersCoreAsync()
     {
         if (_doctorService == null || _cboService.SelectedValue is not int serviceId) return;
         try
         {
-            _parameters = (await _doctorService.GetLabTestParametersAsync(serviceId, activeOnly: false)).ToList();
+            _parameters = (await CurrentAsync(Service(_doctorService).GetLabTestParametersAsync(serviceId, activeOnly: false, cancellationToken: ReadToken))).ToList();
             _grid.DataSource = null;
             _grid.DataSource = _parameters;
             _lblStatus.Text = $"Tìm thấy {_parameters.Count} chỉ số cho dịch vụ đang chọn.";
@@ -273,7 +286,7 @@ public sealed class LabParameterConfigPage : UserControl
                 ClearEditor();
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             _lblStatus.Text = $"Lỗi tải chỉ số: {ex.Message}";
             _lblStatus.ForeColor = ThemeColors.Danger;
@@ -306,10 +319,10 @@ public sealed class LabParameterConfigPage : UserControl
         _txtName.Focus();
     }
 
-    private async Task SaveParameterAsync()
+    private Task SaveParameterAsync() => RunPageAsync(async () =>
     {
         if (_doctorService == null || _cboService.SelectedValue is not int serviceId) return;
-        var res = await _doctorService.SaveLabTestParameterAsync(
+        var res = await CurrentAsync(Service(_doctorService).SaveLabTestParameterAsync(
             _actorAccountId,
             new SaveLabTestParameterRequest(
                 _editingId,
@@ -318,7 +331,7 @@ public sealed class LabParameterConfigPage : UserControl
                 _txtUnit.Text,
                 _txtRange.Text,
                 (int)_numOrder.Value,
-                _chkActive.Checked));
+                _chkActive.Checked)));
 
         if (!res.IsSuccess)
         {
@@ -328,11 +341,11 @@ public sealed class LabParameterConfigPage : UserControl
 
         _lblStatus.Text = "Đã lưu cấu hình chỉ số xét nghiệm.";
         _lblStatus.ForeColor = ThemeColors.Success;
-        await LoadParametersAsync();
+        await LoadParametersCoreAsync();
         ClearEditor();
-    }
+    }, _lblStatus);
 
-    private async Task DeleteParameterAsync()
+    private Task DeleteParameterAsync() => RunPageAsync(async () =>
     {
         if (_doctorService == null || _editingId is null)
         {
@@ -345,7 +358,7 @@ public sealed class LabParameterConfigPage : UserControl
             return;
         }
 
-        var res = await _doctorService.DeleteLabTestParameterAsync(_actorAccountId, _editingId.Value);
+        var res = await CurrentAsync(Service(_doctorService).DeleteLabTestParameterAsync(_actorAccountId, _editingId.Value));
         if (!res.IsSuccess)
         {
             MessageBox.Show(res.Error.Message, "Không thể xóa chỉ số", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -355,6 +368,6 @@ public sealed class LabParameterConfigPage : UserControl
         _lblStatus.Text = "Đã xóa chỉ số xét nghiệm.";
         _lblStatus.ForeColor = ThemeColors.Success;
         ClearEditor();
-        await LoadParametersAsync();
-    }
+        await LoadParametersCoreAsync();
+    }, _lblStatus);
 }

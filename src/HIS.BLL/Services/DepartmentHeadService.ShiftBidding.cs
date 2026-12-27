@@ -13,6 +13,9 @@ public partial class DepartmentHeadService
         if (!request.DepartmentId.HasValue || request.DepartmentId.Value <= 0)
             return Result.Failure<int>("INVALID_DEPARTMENT", "Vui lòng chọn khoa chuyên môn cho đợt đăng ký lịch.");
 
+        if (!await CanManageDepartmentAsync(request.CreatedByAccountId, request.DepartmentId.Value, ct))
+            return Result.Failure<int>("FORBIDDEN", "Bạn không có quyền tạo kỳ lập lịch cho khoa khác.");
+
         bool deptExists = await _context.Departments.AnyAsync(d => d.Id == request.DepartmentId.Value, ct);
         if (!deptExists)
             return Result.Failure<int>("NOT_FOUND", "Không tìm thấy khoa chuyên môn đã chọn.");
@@ -28,6 +31,9 @@ public partial class DepartmentHeadService
 
         var localNow = LocalNow;
         var today = DateOnly.FromDateTime(localNow);
+        if (request.EndDate < today)
+            return Result.Failure<int>("PAST_DATE", "Không thể tạo kỳ lập lịch có ngày kết thúc trong quá khứ.");
+
         int daysSinceMonday = ((int)today.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7;
         var currentMonday = today.AddDays(-daysSinceMonday);
         var nextSunday = currentMonday.AddDays(13);
@@ -574,6 +580,9 @@ public partial class DepartmentHeadService
         if (schedule == null)
             return Result.Failure("NOT_FOUND", "Không tìm thấy ca đăng ký.");
 
+        if (schedule.WorkDate.ToDateTime(schedule.StartTime) <= LocalNow)
+            return Result.Failure("PAST_SHIFT", "Không thể duyệt/gán phòng cho ca trực đã bắt đầu hoặc đã qua.");
+
         if (request.ExpectedDepartmentId is > 0 && schedule.DepartmentId != request.ExpectedDepartmentId.Value)
             return Result.Failure("FORBIDDEN", "Ca khám này không thuộc khoa bạn đang chọn.");
 
@@ -698,6 +707,11 @@ public partial class DepartmentHeadService
         if (oldRecord.Status != DoctorScheduleStatus.Bidding && oldRecord.Status != DoctorScheduleStatus.Rejected)
             return Result.Failure<int>("INVALID_STATUS", "Chỉ có thể điều chuyển ca đang đăng ký hoặc đã bị từ chối.");
 
+        var localNow = LocalNow;
+        var today = DateOnly.FromDateTime(localNow);
+        if (oldRecord.WorkDate.ToDateTime(oldRecord.StartTime) <= localNow || request.TargetDate < today)
+            return Result.Failure<int>("PAST_SHIFT", "Không thể điều chuyển ca trực đã qua hoặc sang ngày trong quá khứ.");
+
         var room = await _context.ClinicRooms.FirstOrDefaultAsync(r => r.Id == request.TargetRoomId && r.DepartmentId == oldRecord.DepartmentId && r.IsActive, ct);
         if (room == null)
             return Result.Failure<int>("INVALID_ROOM", "Phòng khám điều chuyển không hợp lệ hoặc đã đóng.");
@@ -791,6 +805,9 @@ public partial class DepartmentHeadService
 
         if (period == null)
             return Result.Failure<int>("NOT_FOUND", "Không tìm thấy kỳ đăng ký.");
+
+        if (period.Status == SchedulingPeriodStatus.Closed || period.EndDate < DateOnly.FromDateTime(LocalNow))
+            return Result.Failure<int>("PERIOD_CLOSED_OR_EXPIRED", "Không thể xuất bản kỳ lập lịch đã đóng hoặc đã quá ngày kết thúc.");
 
         if (expectedDepartmentId is > 0 && period.DepartmentId != expectedDepartmentId.Value)
             return Result.Failure<int>("FORBIDDEN", "Kỳ đăng ký này không thuộc khoa bạn đang chọn.");
@@ -888,5 +905,35 @@ public partial class DepartmentHeadService
 
     private Task<bool> IsActiveHospitalAdminAsync(int accountId, CancellationToken ct) =>
         _context.Accounts.AsNoTracking().AnyAsync(a => a.Id == accountId && a.IsActive && a.RoleId == (int)RoleId.Admin, ct);
+
+    private async Task<bool> CanManageDepartmentAsync(int actorAccountId, int targetDepartmentId, CancellationToken ct)
+    {
+        if (actorAccountId <= 0 || targetDepartmentId <= 0)
+        {
+            return false;
+        }
+
+        var account = await _context.Accounts
+            .AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == actorAccountId && a.IsActive, ct);
+        if (account is null)
+        {
+            return false;
+        }
+
+        if (account.RoleId == (int)RoleId.Admin)
+        {
+            return true;
+        }
+
+        if (account.RoleId == (int)RoleId.DepartmentHead)
+        {
+            return await _context.DepartmentHeads
+                .AsNoTracking()
+                .AnyAsync(h => h.AccountId == actorAccountId && h.DepartmentId == targetDepartmentId, ct);
+        }
+
+        return false;
+    }
 }
 

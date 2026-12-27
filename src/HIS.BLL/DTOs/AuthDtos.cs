@@ -10,12 +10,20 @@ public record RegisterPatientRequest(
     string PhoneNumber = "",
     string? Email = null,
     string? NationalId = null,
-    string? Address = null
+    string? Address = null,
+    bool ConsentAccepted = false
 );
 
 public record LoginRequest(string Username, string Password);
 
-public record AuthResponse(int AccountId, string Username, string Role, string? FullName = null, string? DepartmentName = null);
+public record AuthResponse(
+    int AccountId,
+    string Username,
+    string Role,
+    string? FullName = null,
+    string? DepartmentName = null,
+    int? DepartmentId = null,
+    HIS.Domain.DepartmentType? DepartmentType = null);
 
 public record ForgotPasswordRequest([Required, StringLength(100)] string EmailOrUsername);
 

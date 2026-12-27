@@ -55,6 +55,14 @@
             <span asp-validation-for="ConfirmPassword" class="mvc-validation"></span>
         </div>
 
+        <div class="field">
+            <label style="display:flex; align-items:flex-start; gap:8px; font-weight:normal; cursor:pointer;">
+                <input asp-for="ConsentAccepted" type="checkbox" style="width:auto; margin-top:4px;" />
+                <span>Tôi đồng ý cho Bệnh viện Đa khoa MediCare thu thập và xử lý dữ liệu cá nhân, dữ liệu sức khỏe phục vụ khám chữa bệnh theo <strong>Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15</strong>.</span>
+            </label>
+            <span asp-validation-for="ConsentAccepted" class="mvc-validation"></span>
+        </div>
+
         <button type="submit" class="btn primary full large">Tạo tài khoản</button>
     </form>
     <p class="mvc-auth-switch">

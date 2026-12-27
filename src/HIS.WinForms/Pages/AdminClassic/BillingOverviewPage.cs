@@ -1,10 +1,11 @@
+using HIS.WinForms.Infrastructure;
 using System.Windows.Forms;
 using HIS.BLL.DTOs;
 using HIS.BLL.Services;
 
 namespace HIS.WinForms.Pages.AdminClassic;
 
-public class BillingOverviewPage : UserControl
+public class BillingOverviewPage : OperationPage
 {
     private readonly IBillingService? _billing;
     private readonly ClassicPageShell _shell;
@@ -26,7 +27,7 @@ public class BillingOverviewPage : UserControl
         _dtpTo = new DateTimePicker { Format = DateTimePickerFormat.Short, Width = 145, Margin = new Padding(4), Font = UiHelper.BodyFont, Value = DateTime.Today };
         _txtSearch = new TextBox { Width = 240, Margin = new Padding(4), Font = UiHelper.BodyFont, PlaceholderText = "Mã hóa đơn, tên bệnh nhân..." };
         var btnFilter = ClassicPageShell.CreateClassicButton("Tra cứu", 105, ClassicButtonVariant.Primary, AppIcons.Act_Search);
-        btnFilter.Click += async (_, _) => await LoadDataAsync();
+        btnFilter.Click += async (_, _) => await RunPageAsync(LoadDataAsync, _shell.ConnectionStatusLabel);
 
         _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Từ ngày:"));
         _shell.FilterPanel.Controls.Add(_dtpFrom);
@@ -37,7 +38,7 @@ public class BillingOverviewPage : UserControl
         _shell.FilterPanel.Controls.Add(btnFilter);
 
         Controls.Add(_shell);
-        Load += async (_, _) => await LoadDataAsync();
+        Load += async (_, _) => await RunPageAsync(LoadDataAsync, _shell.ConnectionStatusLabel);
     }
 
     private async Task LoadDataAsync()
@@ -59,7 +60,7 @@ public class BillingOverviewPage : UserControl
         try
         {
             var filter = new LedgerFilterDto(from, to);
-            var rows = await _billing.GetLedgerAsync(filter, exportAll: true);
+            var rows = await CurrentAsync(Service(_billing).GetLedgerAsync(filter, exportAll: true, ct: ReadToken));
             if (IsDisposed || Disposing) return;
             var kw = _txtSearch.Text.Trim();
             var filtered = string.IsNullOrEmpty(kw)
@@ -70,7 +71,7 @@ public class BillingOverviewPage : UserControl
             _shell.Grid.DataSource = filtered.ToList();
             _shell.RecordCountLabel.Text = $"Tổng số: {filtered.Count} giao dịch";
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReadToken.IsCancellationRequested)
         {
             if (IsDisposed || Disposing) return;
             _shell.ConnectionStatusLabel.Text = $"Lỗi tải thu chi: {ex.Message}";

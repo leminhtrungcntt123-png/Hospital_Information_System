@@ -68,14 +68,9 @@ public class DepartmentEditDialog : Form
         {
             Text = "Lưu",
             DialogResult = DialogResult.OK,
-            Size = new Size(95, 34),
-            Location = new Point(220, 13),
-            BackColor = Color.FromArgb(22, 102, 177),
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Cursor = Cursors.Hand
+            Location = new Point(195, 13)
         };
-        _btnSave.FlatAppearance.BorderSize = 0;
+        UiHelper.ApplyButtonStyle(_btnSave, ClassicButtonVariant.Primary, AppIcons.Act_Save, 34, 105);
         _btnSave.Click += (s, e) =>
         {
             if (string.IsNullOrWhiteSpace(_txtName.Text))
@@ -90,14 +85,9 @@ public class DepartmentEditDialog : Form
         {
             Text = "Hủy",
             DialogResult = DialogResult.Cancel,
-            Size = new Size(95, 34),
-            Location = new Point(325, 13),
-            BackColor = Color.FromArgb(234, 242, 255),
-            ForeColor = Color.FromArgb(16, 59, 128),
-            FlatStyle = FlatStyle.Flat,
-            Cursor = Cursors.Hand
+            Location = new Point(310, 13)
         };
-        _btnCancel.FlatAppearance.BorderSize = 0;
+        UiHelper.ApplyButtonStyle(_btnCancel, ClassicButtonVariant.Default, AppIcons.Act_Reject, 34, 105);
 
         buttonPanel.Controls.Add(_btnSave);
         buttonPanel.Controls.Add(_btnCancel);

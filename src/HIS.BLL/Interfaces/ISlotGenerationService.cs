@@ -14,4 +14,5 @@ public interface ISlotGenerationService
     Task<IReadOnlyList<AppointmentSlotItemDto>> SearchSlotsAsync(SlotSearchRequest request, CancellationToken ct = default);
     Task<Result<int>> ExpirePendingHoldsAsync(CancellationToken ct = default);
     Task<Result<int>> ExpireStaleActiveVisitsAsync(CancellationToken ct = default);
+    Task<Result<int>> ProcessNoShowsAsync(int? departmentId = null, int? performedByAccountId = null, CancellationToken ct = default);
 }

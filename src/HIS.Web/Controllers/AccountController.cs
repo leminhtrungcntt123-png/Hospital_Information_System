@@ -74,7 +74,8 @@ public class AccountController : Controller
         {
             "DOCTOR" or "DOC" => "DOCTOR",
             "NURSE" => "NURSE",
-            "ACCOUNTANT" or "CASHIER" => "ACCOUNTANT",
+            "CASHIER" => "CASHIER",
+            "ACCOUNTANT" => "ACCOUNTANT",
             "DEPT_HEAD" or "DEPARTMENT_HEAD" => "DEPARTMENT_HEAD",
             "PATIENT" => "PATIENT",
             _ => "ADMIN"
@@ -205,7 +206,8 @@ public class AccountController : Controller
             new(ClaimTypes.Name, username),
             // Giữ claim Role đầu tiên khớp với DB Role (NURSE cho tài khoản ketoan) để AccountStatusCookieOptions xác thực hợp lệ.
             new(ClaimTypes.Role, targetRole == "ACCOUNTANT" ? "NURSE" : targetRole),
-            new("FullName", fullName)
+            new("FullName", fullName),
+            new("AuthSessionId", Guid.NewGuid().ToString("N"))
         };
 
         if (targetRole == "ACCOUNTANT")
@@ -272,7 +274,8 @@ public class AccountController : Controller
             new(ClaimTypes.NameIdentifier, auth.AccountId.ToString()),
             new(ClaimTypes.Name, auth.Username),
             new(ClaimTypes.Role, auth.Role),
-            new("FullName", string.IsNullOrWhiteSpace(auth.FullName) ? auth.Username : auth.FullName)
+            new("FullName", string.IsNullOrWhiteSpace(auth.FullName) ? auth.Username : auth.FullName),
+            new("AuthSessionId", Guid.NewGuid().ToString("N"))
         };
 
         bool isCashierAccount = string.Equals(auth.Username, "ketoan", StringComparison.OrdinalIgnoreCase);
@@ -363,7 +366,10 @@ public class AccountController : Controller
             model.FullName,
             model.DateOfBirth,
             model.PhoneNumber,
-            model.Email
+            model.Email,
+            null,
+            null,
+            model.ConsentAccepted
         ), ct);
 
         if (!result.IsSuccess && result.Error.Code != "AUTH_REGISTRATION_CONFLICT")
@@ -462,8 +468,12 @@ public class AccountController : Controller
 
     private static string? ResolveDashboardRole(ClaimsPrincipal user)
     {
-        if (user.IsInRole("ACCOUNTANT")
-            || string.Equals(user.Identity?.Name, "ketoan", StringComparison.OrdinalIgnoreCase))
+        if (user.IsInRole("CASHIER"))
+        {
+            return "CASHIER";
+        }
+
+        if (user.IsInRole("ACCOUNTANT"))
         {
             return "ACCOUNTANT";
         }

@@ -175,7 +175,7 @@ public sealed class DepartmentDutyShiftPage : UserControl
         if (MessageBox.Show(this, "Bạn có chắc chắn muốn xóa ca trực này?", "Xác nhận", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
 
-        var res = await _service.DeleteDutyShiftAsync(id, _deptId);
+        var res = await _service.DeleteDutyShiftAsync(id, _deptId, _actorId);
         if (!res.IsSuccess)
         {
             MessageBox.Show(this, res.Error.Message, "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);

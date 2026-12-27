@@ -15,6 +15,7 @@ public sealed class AccountSecurityPage : UserControl
     private TextBox _txtSearch = null!;
     private ComboBox _cmbStatus = null!;
     private Button _btnToggleLock = null!;
+    private Button _btnUnlockTemp = null!;
     private Button _btnResetPassword = null!;
     private List<AdminAccountRow> _allAccounts = new();
     private bool _isLoading;
@@ -34,23 +35,25 @@ public sealed class AccountSecurityPage : UserControl
         Dock = DockStyle.Fill;
         _shell = new ClassicPageShell(
             "Khóa / Mở khóa tài khoản",
-            "Quản lý trạng thái hoạt động và bảo mật tài khoản nhân viên.");
+            "Quản lý trạng thái hoạt động, khóa tạm thời và bảo mật tài khoản.");
 
-        _btnToggleLock = ClassicPageShell.CreateClassicButton("Khóa / Mở khóa", 145, ClassicButtonVariant.Danger, AppIcons.Act_Lock);
-        _btnResetPassword = ClassicPageShell.CreateClassicButton("Đặt lại mật khẩu", 140, ClassicButtonVariant.Primary, AppIcons.Act_Edit);
+        _btnToggleLock = ClassicPageShell.CreateClassicButton("Vô hiệu hóa", 130, ClassicButtonVariant.Danger, AppIcons.Act_Lock);
+        _btnUnlockTemp = ClassicPageShell.CreateClassicButton("Mở khóa tạm", 135, ClassicButtonVariant.Success, AppIcons.Act_Refresh);
+        _btnResetPassword = ClassicPageShell.CreateClassicButton("Đặt lại mật khẩu", 145, ClassicButtonVariant.Primary, AppIcons.Act_Edit);
         var btnRefresh = ClassicPageShell.CreateClassicButton("Làm mới", 110, ClassicButtonVariant.Default, AppIcons.Act_Refresh);
 
         _btnToggleLock.Click += async (_, _) => await ToggleLockAsync();
+        _btnUnlockTemp.Click += async (_, _) => await UnlockTemporaryAsync();
         _btnResetPassword.Click += async (_, _) => await ResetPasswordAsync();
         btnRefresh.Click += async (_, _) => await LoadAccountsAsync();
 
-        _shell.ToolbarPanel.Controls.AddRange(new Control[] { _btnToggleLock, _btnResetPassword, btnRefresh });
+        _shell.ToolbarPanel.Controls.AddRange(new Control[] { _btnToggleLock, _btnUnlockTemp, _btnResetPassword, btnRefresh });
 
         _txtSearch = new TextBox { Width = 260, Margin = new Padding(4), PlaceholderText = "Tìm theo tên, tài khoản..." };
         _txtSearch.TextChanged += (_, _) => ApplyFilter();
 
         _cmbStatus = new ComboBox { Width = 185, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(4) };
-        _cmbStatus.Items.AddRange(new object[] { "Tất cả", "Đang hoạt động", "Đã khóa" });
+        _cmbStatus.Items.AddRange(new object[] { "Tất cả", "Hoạt động", "Khóa tạm", "Vô hiệu hóa" });
         _cmbStatus.SelectedIndex = 0;
         _cmbStatus.SelectedIndexChanged += (_, _) => ApplyFilter();
 
@@ -59,7 +62,62 @@ public sealed class AccountSecurityPage : UserControl
         _shell.FilterPanel.Controls.Add(ClassicPageShell.CreateFilterLabel("Trạng thái:"));
         _shell.FilterPanel.Controls.Add(_cmbStatus);
 
+        DataGridViewHelper.ConfigureGrid(_shell.Grid);
+        _shell.Grid.SelectionChanged += (_, _) => UpdateActionButtons();
+        _shell.Grid.CellClick += (_, _) => UpdateActionButtons();
+        _shell.Grid.CellFormatting += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            if (_shell.Grid.Columns[e.ColumnIndex].Name == "TrangThai" && e.Value is string text)
+            {
+                if (text.StartsWith("Vô hiệu hóa", StringComparison.Ordinal))
+                    e.CellStyle!.ForeColor = Theme.Red;
+                else if (text.StartsWith("Khóa tạm", StringComparison.Ordinal))
+                    e.CellStyle!.ForeColor = Color.DarkOrange;
+                else
+                    e.CellStyle!.ForeColor = Theme.Green;
+            }
+        };
+
         Controls.Add(_shell);
+    }
+
+    private static bool IsTemporarilyLocked(AdminAccountRow a, DateTime now) =>
+        a.IsActive && a.LockedUntil.HasValue && a.LockedUntil.Value > now;
+
+    private static string FormatStatus(AdminAccountRow a, DateTime now)
+    {
+        if (!a.IsActive) return "Vô hiệu hóa";
+        if (IsTemporarilyLocked(a, now)) return $"Khóa tạm đến {a.LockedUntil!.Value:HH:mm dd/MM/yyyy}";
+        return "Hoạt động";
+    }
+
+    private AdminAccountRow? GetSelectedAccount()
+    {
+        if (_shell.Grid.CurrentRow?.Cells["Id"]?.Value is not int accountId) return null;
+        return _allAccounts.FirstOrDefault(a => a.Id == accountId);
+    }
+
+    private void UpdateActionButtons()
+    {
+        var account = GetSelectedAccount();
+        var now = DateTime.Now;
+        if (account == null)
+        {
+            _btnToggleLock.Text = "Vô hiệu hóa";
+            _btnToggleLock.Enabled = false;
+            _btnUnlockTemp.Enabled = false;
+            _btnResetPassword.Enabled = false;
+            return;
+        }
+
+        bool isProtectedAdmin = !account.CanChangeStatus
+            || account.Username.Equals("admin", StringComparison.OrdinalIgnoreCase);
+
+        _btnToggleLock.Text = account.IsActive ? "Vô hiệu hóa" : "Kích hoạt lại";
+        _btnToggleLock.Enabled = _coreStaffService != null && _actorId > 0 && !isProtectedAdmin;
+        _btnUnlockTemp.Enabled = _coreStaffService != null && _actorId > 0 && IsTemporarilyLocked(account, now);
+        _btnResetPassword.Enabled = _legacyStaffService != null;
     }
 
     private async Task LoadAccountsAsync()
@@ -79,10 +137,11 @@ public sealed class AccountSecurityPage : UserControl
                 var staff = await _legacyStaffService.GetStaffAsync();
                 if (IsDisposed || Disposing) return;
                 _allAccounts = staff.Select(s => new AdminAccountRow(
-                    s.Id, s.Username, s.FullName, s.RoleName, s.RoleName, null, s.IsActive, false)).ToList();
+                    s.Id, s.Username, s.FullName, s.RoleCode, s.RoleName, s.DepartmentName, s.IsActive, false, s.LockedUntil, s.FailedLoginCount)).ToList();
                 _shell.ConnectionStatusLabel.Text = "Chỉ xem (Khóa/Mở khóa cần Core IStaffService)";
             }
             ApplyFilter();
+            UpdateActionButtons();
         }
         catch (Exception ex)
         {
@@ -99,14 +158,16 @@ public sealed class AccountSecurityPage : UserControl
     {
         string kw = _txtSearch.Text.Trim();
         int statusIdx = _cmbStatus.SelectedIndex;
+        var now = DateTime.Now;
 
         var filtered = _allAccounts.Where(a =>
             (string.IsNullOrEmpty(kw)
                 || a.Username.Contains(kw, StringComparison.OrdinalIgnoreCase)
                 || a.Name.Contains(kw, StringComparison.OrdinalIgnoreCase))
             && (statusIdx == 0
-                || (statusIdx == 1 && a.IsActive)
-                || (statusIdx == 2 && !a.IsActive)))
+                || (statusIdx == 1 && a.IsActive && !IsTemporarilyLocked(a, now))
+                || (statusIdx == 2 && IsTemporarilyLocked(a, now))
+                || (statusIdx == 3 && !a.IsActive)))
             .ToList();
 
         _shell.Grid.DataSource = filtered.Select(a => new
@@ -116,10 +177,30 @@ public sealed class AccountSecurityPage : UserControl
             HoTen = a.Name,
             VaiTro = a.RoleName,
             Khoa = a.Department ?? "-",
-            TrangThai = a.IsActive ? "Hoạt động" : "Đã khóa"
+            TrangThai = FormatStatus(a, now)
         }).ToList();
 
+        void SetHeader(string name, string text)
+        {
+            if (_shell.Grid.Columns.Contains(name)) _shell.Grid.Columns[name]!.HeaderText = text;
+        }
+        SetHeader("Id", "Mã TK");
+        SetHeader("TaiKhoan", "Tên đăng nhập");
+        SetHeader("HoTen", "Họ và tên");
+        SetHeader("VaiTro", "Vai trò");
+        SetHeader("Khoa", "Khoa");
+        SetHeader("TrangThai", "Trạng thái");
+
+        DataGridViewHelper.SetColumnSpecs(_shell.Grid,
+            new GridColumnSpec("Id", 7, 68, DataGridViewContentAlignment.MiddleCenter),
+            new GridColumnSpec("TaiKhoan", 15, 130, DataGridViewContentAlignment.MiddleLeft),
+            new GridColumnSpec("HoTen", 20, 170, DataGridViewContentAlignment.MiddleLeft),
+            new GridColumnSpec("VaiTro", 15, 130, DataGridViewContentAlignment.MiddleLeft),
+            new GridColumnSpec("Khoa", 18, 150, DataGridViewContentAlignment.MiddleLeft),
+            new GridColumnSpec("TrangThai", 25, 210, DataGridViewContentAlignment.MiddleLeft));
+
         _shell.RecordCountLabel.Text = $"Tổng số: {filtered.Count} bản ghi";
+        UpdateActionButtons();
     }
 
     private async Task ToggleLockAsync()
@@ -130,16 +211,17 @@ public sealed class AccountSecurityPage : UserControl
             return;
         }
 
-        if (_shell.Grid.CurrentRow?.Cells["Id"]?.Value is not int accountId)
-        {
-            return;
-        }
+        var account = GetSelectedAccount();
+        if (account == null) return;
 
-        var account = _allAccounts.FirstOrDefault(a => a.Id == accountId);
-        if (account == null)
-        {
-            return;
-        }
+        string actionText = account.IsActive ? "vô hiệu hóa" : "kích hoạt lại";
+        var confirm = MessageBox.Show(
+            this,
+            $"Xác nhận {actionText} tài khoản '{account.Username}' ({account.Name})?",
+            "Xác nhận thao tác",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+        if (confirm != DialogResult.Yes) return;
 
         try
         {
@@ -149,6 +231,32 @@ public sealed class AccountSecurityPage : UserControl
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "Không thể cập nhật", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private async Task UnlockTemporaryAsync()
+    {
+        if (_coreStaffService == null || _actorId <= 0) return;
+
+        var account = GetSelectedAccount();
+        if (account == null || !IsTemporarilyLocked(account, DateTime.Now)) return;
+
+        var confirm = MessageBox.Show(
+            this,
+            $"Xác nhận mở khóa tạm cho tài khoản '{account.Username}' ({account.Name})?",
+            "Xác nhận mở khóa tạm",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+        if (confirm != DialogResult.Yes) return;
+
+        try
+        {
+            await _coreStaffService.UnlockTemporaryLockAsync(_actorId, account.Id);
+            await LoadAccountsAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Không thể mở khóa tạm", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 

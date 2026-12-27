@@ -34,4 +34,6 @@ public class Doctor
     public ICollection<AppointmentSlot> AppointmentSlots { get; set; } = [];
     public ICollection<Appointment> Appointments { get; set; } = [];
     public ICollection<MedicalRecord> MedicalRecords { get; set; } = [];
+    public ICollection<InpatientAdmission> InpatientAdmissions { get; set; } = [];
+    public ICollection<InpatientRecord> InpatientRecords { get; set; } = [];
 }
