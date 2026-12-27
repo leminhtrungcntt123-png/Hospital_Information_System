@@ -366,6 +366,69 @@ public sealed class TransactionConcurrencyIntegrationTests : IAsyncLifetime
         Assert.True(finalEx.Status is ScheduleExceptionStatus.Approved or ScheduleExceptionStatus.Rejected);
     }
 
+    [Theory]
+    [InlineData(-1, 10, true)]
+    [InlineData(0, 8, true)]
+    [InlineData(0, 9, false)]
+    [InlineData(1, 8, false)]
+    public async Task ProcessNoShows_OnlyMarksAppointmentsAfterTheirShiftEnds(
+        int dayOffset, int endHour, bool shouldMarkNoShow)
+    {
+        var (department, room, _, doctor, _) = await SeedDepartmentGraphAsync();
+        var (account, patient) = await SeedPatientAsync();
+        var workDate = DateOnly.FromDateTime(FixedClock.GetLocalNow().DateTime).AddDays(dayOffset);
+        var schedule = new DoctorSchedule
+        {
+            DoctorId = doctor.Id,
+            DepartmentId = department.Id,
+            RoomId = room.Id,
+            WorkDate = workDate,
+            Shift = ExamShift.Morning,
+            StartTime = new TimeOnly(7, 0),
+            EndTime = new TimeOnly(endHour, 0),
+            Status = DoctorScheduleStatus.Approved
+        };
+        var slot = new AppointmentSlot
+        {
+            Schedule = schedule,
+            DoctorId = doctor.Id,
+            RoomId = room.Id,
+            StartTime = workDate.ToDateTime(schedule.StartTime),
+            EndTime = workDate.ToDateTime(schedule.StartTime.AddMinutes(30)),
+            Capacity = 1,
+            BookedCount = 1,
+            Status = SlotStatus.Full
+        };
+        var appointment = new Appointment
+        {
+            AppointmentCode = $"NS-{_suffix}",
+            PatientId = patient.Id,
+            BookedBy = account.Id,
+            Slot = slot,
+            DoctorId = doctor.Id,
+            DepartmentId = department.Id,
+            RoomId = room.Id,
+            StatusId = (int)AppointmentStatusId.Confirmed
+        };
+
+        await using var setup = CreateDbContext();
+        setup.Appointments.Add(appointment);
+        await setup.SaveChangesAsync();
+        _scheduleIds.Add(schedule.Id);
+        _slotIds.Add(slot.Id);
+        _appointmentIds.Add(appointment.Id);
+
+        await using var db = CreateDbContext();
+        var result = await new SlotGenerationService(db, FixedClock).ProcessNoShowsAsync(department.Id);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(shouldMarkNoShow ? 1 : 0, result.Value);
+        var status = await db.Appointments.Where(a => a.Id == appointment.Id).Select(a => a.StatusId).SingleAsync();
+        Assert.Equal((int)(shouldMarkNoShow ? AppointmentStatusId.NoShow : AppointmentStatusId.Confirmed), status);
+        var bookedCount = await db.AppointmentSlots.Where(s => s.Id == slot.Id).Select(s => s.BookedCount).SingleAsync();
+        Assert.Equal(shouldMarkNoShow ? 0 : 1, bookedCount);
+    }
+
     [Fact]
     public async Task DeleteDoctorSchedule_PreservesHistoricalCancelledAppointment_AndBlocksOngoing()
     {
