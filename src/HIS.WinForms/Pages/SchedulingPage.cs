@@ -637,11 +637,22 @@ public sealed class SchedulingPage : UserControl
         {
             if (started || Parent == null || !IsHandleCreated || IsDisposed) return;
             started = true;
-            await Task.Yield();
-            if (IsDisposed || Parent == null) return;
-            ClampHorizontalSplitter(_splitDoc, 0.69, 180, 120);
-            ClampHorizontalSplitter(_splitManage, 0.55, 180, 160);
-            await _dbGate.RunAsync(InitializeDataAsync);
+            try
+            {
+                await Task.Yield();
+                if (IsDisposed || Parent == null) return;
+                ClampHorizontalSplitter(_splitDoc, 0.69, 180, 120);
+                ClampHorizontalSplitter(_splitManage, 0.55, 180, 160);
+                await _dbGate.RunAsync(InitializeDataAsync);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceError("SchedulingPage.StartOnce failed: {0}", ex);
+                if (!IsDisposed && !Disposing && _lblStatus != null)
+                {
+                    _lblStatus.Text = "Không thể tải dữ liệu lịch khám. Vui lòng thử làm mới.";
+                }
+            }
         }
         ParentChanged += StartOnce;
         Load += StartOnce;

@@ -10,10 +10,12 @@ using HIS.Web.Services;
 using HIS.Web.Workers;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
@@ -165,14 +167,57 @@ builder.Services.AddHostedService(provider => provider.GetRequiredService<Paymen
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
+app.UseExceptionHandler(exceptionApp =>
+{
+    exceptionApp.Run(async context =>
+    {
+        var feature = context.Features.Get<IExceptionHandlerFeature>();
+        var error = feature?.Error;
+
+        if (context.Request.Path.StartsWithSegments("/api"))
+        {
+            if (error is OperationCanceledException && context.RequestAborted.IsCancellationRequested)
+            {
+                context.Response.StatusCode = StatusCodes.Status499ClientClosedRequest;
+                return;
+            }
+
+            var isDbUnavailable = error is NpgsqlException or TimeoutException
+                || error?.InnerException is NpgsqlException or TimeoutException;
+            var statusCode = isDbUnavailable
+                ? StatusCodes.Status503ServiceUnavailable
+                : StatusCodes.Status500InternalServerError;
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("ApiExceptionHandler");
+            logger.LogError(error, "Unhandled API exception on {Path} (Status={StatusCode}, TraceId={TraceId})",
+                context.Request.Path, statusCode, context.TraceIdentifier);
+
+            context.Response.StatusCode = statusCode;
+            await context.Response.WriteAsJsonAsync(new ProblemDetails
+            {
+                Status = statusCode,
+                Title = isDbUnavailable ? "Dịch vụ cơ sở dữ liệu tạm thời không khả dụng" : "Đã xảy ra lỗi hệ thống",
+                Detail = isDbUnavailable
+                    ? "Không thể kết nối cơ sở dữ liệu lúc này. Vui lòng thử lại sau."
+                    : "Không thể xử lý yêu cầu lúc này. Vui lòng thử lại sau.",
+                Extensions = { ["traceId"] = context.TraceIdentifier }
+            }, options: null, contentType: "application/problem+json; charset=utf-8");
+            return;
+        }
+
+        if (!app.Environment.IsDevelopment())
+        {
+            context.Response.Redirect("/Home/Error");
+        }
+        else if (error != null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        }
+    });
+});
+
 if (!app.Environment.IsDevelopment())
 {
-    app.UseExceptionHandler("/Home/Error");
     app.UseHsts();
-}
-else
-{
-    app.UseDeveloperExceptionPage();
 }
 
 app.UseStatusCodePages(async statusCodeContext =>
@@ -232,7 +277,21 @@ using (var seedScope = app.Services.CreateScope())
 {
     var db = seedScope.ServiceProvider.GetRequiredService<AppDbContext>();
     var clock = seedScope.ServiceProvider.GetRequiredService<TimeProvider>();
-    await SystemConfigurationSeeder.EnsureSeededAsync(db, clock);
+    var startupLogger = seedScope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
+    try
+    {
+        await SystemConfigurationSeeder.EnsureSeededAsync(db, clock);
+    }
+    catch (NpgsqlException ex)
+    {
+        startupLogger.LogCritical(ex, "Startup failed: cannot initialize SystemConfigurations in PostgreSQL (SqlState={SqlState}).", ex.SqlState);
+        throw;
+    }
+    catch (Exception ex)
+    {
+        startupLogger.LogCritical(ex, "Startup failed while seeding SystemConfigurations ({ErrorType}).", ex.GetType().Name);
+        throw;
+    }
 }
 
 // Run DevDataSeeder: tự bỏ qua trừ khi Seed:Enabled=true (Development, hoặc env Seed__Enabled trên Render).

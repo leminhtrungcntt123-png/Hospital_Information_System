@@ -176,7 +176,7 @@ public sealed class NurseCashierPage : UserControl
             BackColor = ThemeColors.ContentBackground
         };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 224F));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
@@ -253,7 +253,7 @@ public sealed class NurseCashierPage : UserControl
             BackColor = ThemeColors.ContentBackground
         };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 224F));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
@@ -331,7 +331,7 @@ public sealed class NurseCashierPage : UserControl
             BackColor = ThemeColors.ContentBackground
         };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 224F));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
         // Top: Create Outpatient Deposit Form
@@ -348,6 +348,10 @@ public sealed class NurseCashierPage : UserControl
         formGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
         formGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
         formGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+        formGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
+        formGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
+        formGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
+        formGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
 
         var searchPatientRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         _txtDepositPatientSearch = NursePageHelper.CreateSearchTextBox("Mã BN, tên, SĐT...", 200);
@@ -710,9 +714,42 @@ public sealed class NurseCashierPage : UserControl
         }
 
         var detail = res.Value;
-        if (detail.Status != InvoiceStatus.Unpaid || detail.AppointmentStatusId != (int)AppointmentStatusId.Completed)
+        if (detail.Status != InvoiceStatus.Unpaid)
         {
-            MessageBox.Show(this, "Chỉ quyết toán lượt đã hoàn tất khám và chưa thu tiền. Có thể thu tạm ứng trong khi khám.");
+            MessageBox.Show(this, "Hóa đơn này đã được thanh toán.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (detail.AppointmentStatusId != (int)AppointmentStatusId.Completed)
+        {
+            decimal clsTotal = detail.Items.Where(i => i.LabOrderId.HasValue).Sum(i => i.PatientAmount);
+            decimal suggestedDeposit = Math.Max(0m, (clsTotal > 0m ? clsTotal : detail.PatientAmount) - detail.AvailableDepositBalance);
+            string msg = clsTotal > 0m
+                ? $"Lượt khám đang thực hiện và có chỉ định CLS ({clsTotal:N0} đ; tạm ứng hiện có: {detail.AvailableDepositBalance:N0} đ).\n" +
+                  "Chưa thể quyết toán cuối cùng khi bác sĩ chưa hoàn tất khám.\n\n" +
+                  "Bạn có muốn chuyển sang tab '3. Tạm ứng Ngoại trú' để thu tiền tạm ứng thực hiện CLS ngay không?"
+                : "Lượt khám chưa hoàn tất nên chưa thể quyết toán cuối cùng.\n\n" +
+                  "Bạn có muốn chuyển sang tab '3. Tạm ứng Ngoại trú' để thu tiền tạm ứng cho lượt khám này không?";
+
+            if (MessageBox.Show(this, msg, "Thu tạm ứng dịch vụ CLS", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            {
+                SwitchTab(2);
+                await LoadDepositsAsync();
+                _txtDepositPatientSearch.Text = detail.PatientCode;
+                await SearchDepositPatientsAsync();
+                await LoadDepositPatientVisitsAsync();
+                int visitIdx = _depositVisits.FindIndex(v => v.AppointmentId == detail.AppointmentId);
+                if (visitIdx >= 0 && visitIdx + 1 < _cboDepositVisit.Items.Count)
+                {
+                    _cboDepositVisit.SelectedIndex = visitIdx + 1;
+                }
+                if (suggestedDeposit > 0m)
+                {
+                    _numDepositAmount.Value = Math.Clamp(suggestedDeposit, _numDepositAmount.Minimum, _numDepositAmount.Maximum);
+                }
+                _txtDepositNote.Text = clsTotal > 0m
+                    ? $"Tạm ứng dịch vụ CLS — {detail.AppointmentCode}"
+                    : $"Tạm ứng viện phí ngoại trú — {detail.AppointmentCode}";
+            }
             return;
         }
         int? paidInvoiceId = await ShowPaymentDialogAsync(detail);
@@ -895,6 +932,13 @@ public sealed class NurseCashierPage : UserControl
                 var res = await _billingService.SettleDischargeAsync(req);
                 if (!res.IsSuccess)
                 {
+                    if (res.Error.Code == "QUOTE_CHANGED")
+                    {
+                        MessageBox.Show(dlg, res.Error.Message, "Bảng kê đã thay đổi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        dlg.DialogResult = DialogResult.Cancel;
+                        dlg.Close();
+                        return;
+                    }
                     MessageBox.Show(dlg, res.Error.Message, "Thanh toán thất bại", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     btnConfirm.Enabled = true;
                     return;

@@ -100,7 +100,9 @@ public record CheckoutInvoiceRequest(
     string? IdempotencyKey = null,
     int? DepositId = null,
     decimal? DepositDeductAmount = null,
-    bool RequireCompletedVisit = false);
+    bool RequireCompletedVisit = false,
+    decimal? ExpectedPatientAmount = null,
+    decimal? ExpectedDepositBalance = null);
 
 public record LedgerFilterDto(
     DateOnly? FromDate = null,

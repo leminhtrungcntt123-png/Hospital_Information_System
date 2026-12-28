@@ -68,6 +68,7 @@ public class OverdueMaintenanceService : IOverdueMaintenanceService
 
             int expiredExceptions = 0;
             int closedPeriods = 0;
+            int skipped = 0;
             int failed = 0;
 
             // 1. ScheduleExceptions: Pending có thời điểm bắt đầu ca đã qua -> Expired
@@ -84,6 +85,8 @@ public class OverdueMaintenanceService : IOverdueMaintenanceService
                 {
                     if (await TryExpireScheduleExceptionAsync(exId, nowLocal, ct))
                         expiredExceptions++;
+                    else
+                        skipped++;
                 }
                 catch (OperationCanceledException)
                 {
@@ -91,6 +94,7 @@ public class OverdueMaintenanceService : IOverdueMaintenanceService
                 }
                 catch (Exception ex)
                 {
+                    _context.ChangeTracker.Clear();
                     failed++;
                     _logger.LogError(ex, "Lỗi xử lý quá hạn ScheduleException #{ExceptionId}. Tiếp tục các bản ghi còn lại.", exId);
                 }
@@ -110,6 +114,8 @@ public class OverdueMaintenanceService : IOverdueMaintenanceService
                 {
                     if (await TryCloseSchedulingPeriodAsync(periodId, nowLocal, ct))
                         closedPeriods++;
+                    else
+                        skipped++;
                 }
                 catch (OperationCanceledException)
                 {
@@ -117,9 +123,17 @@ public class OverdueMaintenanceService : IOverdueMaintenanceService
                 }
                 catch (Exception ex)
                 {
+                    _context.ChangeTracker.Clear();
                     failed++;
                     _logger.LogError(ex, "Lỗi đóng kỳ quá hạn SchedulingPeriod #{PeriodId}. Tiếp tục các bản ghi còn lại.", periodId);
                 }
+            }
+
+            if (expiredExceptions > 0 || closedPeriods > 0 || skipped > 0 || failed > 0)
+            {
+                _logger.LogInformation(
+                    "OverdueMaintenanceService chu kỳ hoàn tất: Expired={Expired}, Closed={Closed}, Skipped={Skipped}, Failed={Failed}.",
+                    expiredExceptions, closedPeriods, skipped, failed);
             }
 
             return new OverdueMaintenanceResult(expiredExceptions, closedPeriods, failed, true);
@@ -146,103 +160,111 @@ public class OverdueMaintenanceService : IOverdueMaintenanceService
         }
     }
 
-    private async Task<bool> TryExpireScheduleExceptionAsync(int exceptionId, DateTime nowLocal, CancellationToken ct)
+    private Task<bool> TryExpireScheduleExceptionAsync(int exceptionId, DateTime nowLocal, CancellationToken ct)
     {
-        await using var tx = await _context.Database.BeginTransactionAsync(ct);
-        try
+        return _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            var ex = await _context.ScheduleExceptions
-                .Include(e => e.Schedule)
-                .FirstOrDefaultAsync(e => e.Id == exceptionId, ct);
-
-            if (ex == null || ex.Status != ScheduleExceptionStatus.Pending)
-                return false;
-
-            TimeOnly? shiftStart = ex.Schedule?.StartTime;
-            if (!shiftStart.HasValue && ex.Shift.HasValue)
+            _context.ChangeTracker.Clear();
+            await using var tx = await _context.Database.BeginTransactionAsync(ct);
+            try
             {
-                shiftStart = await _context.DoctorSchedules
-                    .AsNoTracking()
-                    .Where(s => s.DoctorId == ex.DoctorId
-                             && s.WorkDate == ex.Date
-                             && s.Shift == ex.Shift.Value
-                             && s.Status != DoctorScheduleStatus.Cancelled
-                             && s.Status != DoctorScheduleStatus.Rejected)
-                    .Select(s => (TimeOnly?)s.StartTime)
-                    .FirstOrDefaultAsync(ct);
+                var ex = await _context.ScheduleExceptions
+                    .Include(e => e.Schedule)
+                    .FirstOrDefaultAsync(e => e.Id == exceptionId, ct);
+
+                if (ex == null || ex.Status != ScheduleExceptionStatus.Pending)
+                    return false;
+
+                TimeOnly? shiftStart = ex.Schedule?.StartTime;
+                if (!shiftStart.HasValue && ex.Shift.HasValue)
+                {
+                    shiftStart = await _context.DoctorSchedules
+                        .AsNoTracking()
+                        .Where(s => s.DoctorId == ex.DoctorId
+                                 && s.WorkDate == ex.Date
+                                 && s.Shift == ex.Shift.Value
+                                 && s.Status != DoctorScheduleStatus.Cancelled
+                                 && s.Status != DoctorScheduleStatus.Rejected)
+                        .Select(s => (TimeOnly?)s.StartTime)
+                        .FirstOrDefaultAsync(ct);
+                }
+
+                if (!shiftStart.HasValue)
+                {
+                    _logger.LogWarning(
+                        "ScheduleException #{ExceptionId} (DoctorId={DoctorId}, Date={Date}, Shift={Shift}) không tìm thấy DoctorSchedule tương ứng — bỏ qua không tự đoán giờ.",
+                        ex.Id, ex.DoctorId, ex.Date, ex.Shift);
+                    return false;
+                }
+
+                var startDateTime = ex.Date.ToDateTime(shiftStart.Value);
+                if (startDateTime > nowLocal)
+                    return false;
+
+                ex.Status = ScheduleExceptionStatus.Expired;
+
+                _context.AccessLogs.Add(new AccessLog
+                {
+                    AccountId = null,
+                    Action = "AUTO_EXPIRE",
+                    EntityName = nameof(ScheduleException),
+                    EntityId = ex.Id,
+                    IsSuccess = true,
+                    Severity = "INFO",
+                    OccurredAt = nowLocal,
+                    Details = $"Pending -> Expired | Nguồn: BackgroundWorker | Quá thời điểm bắt đầu ca ({ex.Date:dd/MM/yyyy} {shiftStart.Value:HH:mm})"
+                });
+
+                await _context.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+                return true;
             }
-
-            if (!shiftStart.HasValue)
+            catch
             {
-                _logger.LogWarning(
-                    "ScheduleException #{ExceptionId} (DoctorId={DoctorId}, Date={Date}, Shift={Shift}) không tìm thấy DoctorSchedule tương ứng — bỏ qua không tự đoán giờ.",
-                    ex.Id, ex.DoctorId, ex.Date, ex.Shift);
-                return false;
+                await tx.RollbackAsync(CancellationToken.None);
+                throw;
             }
-
-            var startDateTime = ex.Date.ToDateTime(shiftStart.Value);
-            if (startDateTime > nowLocal)
-                return false;
-
-            ex.Status = ScheduleExceptionStatus.Expired;
-
-            _context.AccessLogs.Add(new AccessLog
-            {
-                AccountId = null,
-                Action = "AUTO_EXPIRE",
-                EntityName = nameof(ScheduleException),
-                EntityId = ex.Id,
-                IsSuccess = true,
-                Severity = "INFO",
-                OccurredAt = nowLocal,
-                Details = $"Pending -> Expired | Nguồn: BackgroundWorker | Quá thời điểm bắt đầu ca ({ex.Date:dd/MM/yyyy} {shiftStart.Value:HH:mm})"
-            });
-
-            await _context.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            return true;
-        }
-        catch
-        {
-            await tx.RollbackAsync(CancellationToken.None);
-            throw;
-        }
+        });
     }
 
-    private async Task<bool> TryCloseSchedulingPeriodAsync(int periodId, DateTime nowLocal, CancellationToken ct)
+    private Task<bool> TryCloseSchedulingPeriodAsync(int periodId, DateTime nowLocal, CancellationToken ct)
     {
-        await using var tx = await _context.Database.BeginTransactionAsync(ct);
-        try
+        return _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            var period = await _context.SchedulingPeriods
-                .FirstOrDefaultAsync(p => p.Id == periodId, ct);
-
-            var todayLocal = DateOnly.FromDateTime(nowLocal);
-            if (period == null || period.Status != SchedulingPeriodStatus.Open || period.EndDate >= todayLocal)
-                return false;
-
-            period.Status = SchedulingPeriodStatus.Closed;
-
-            _context.AccessLogs.Add(new AccessLog
+            _context.ChangeTracker.Clear();
+            await using var tx = await _context.Database.BeginTransactionAsync(ct);
+            try
             {
-                AccountId = null,
-                Action = "AUTO_EXPIRE",
-                EntityName = nameof(SchedulingPeriod),
-                EntityId = period.Id,
-                IsSuccess = true,
-                Severity = "INFO",
-                OccurredAt = nowLocal,
-                Details = $"Open -> Closed | Nguồn: BackgroundWorker | Quá ngày kết thúc kỳ ({period.EndDate:dd/MM/yyyy})"
-            });
+                var period = await _context.SchedulingPeriods
+                    .FirstOrDefaultAsync(p => p.Id == periodId, ct);
 
-            await _context.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            return true;
-        }
-        catch
-        {
-            await tx.RollbackAsync(CancellationToken.None);
-            throw;
-        }
+                var todayLocal = DateOnly.FromDateTime(nowLocal);
+                if (period == null || period.Status != SchedulingPeriodStatus.Open || period.EndDate >= todayLocal)
+                    return false;
+
+                period.Status = SchedulingPeriodStatus.Closed;
+
+                _context.AccessLogs.Add(new AccessLog
+                {
+                    AccountId = null,
+                    Action = "AUTO_EXPIRE",
+                    EntityName = nameof(SchedulingPeriod),
+                    EntityId = period.Id,
+                    IsSuccess = true,
+                    Severity = "INFO",
+                    OccurredAt = nowLocal,
+                    Details = $"Open -> Closed | Nguồn: BackgroundWorker | Quá ngày kết thúc kỳ ({period.EndDate:dd/MM/yyyy})"
+                });
+
+                await _context.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+                return true;
+            }
+            catch
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        });
     }
 }

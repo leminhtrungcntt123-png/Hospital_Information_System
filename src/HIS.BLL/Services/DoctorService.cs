@@ -1017,40 +1017,47 @@ public class DoctorService : IDoctorService
                 o.Service.Name.ToLower().Contains(term));
         }
 
-        return await query
+        var rawRows = await query
             .OrderBy(o => o.Status)
             .ThenByDescending(o => o.CreatedAt)
-            .Select(o => new ParaclinicalOrderDto(
+            .Select(o => new
+            {
                 o.Id,
                 o.MedicalRecordId,
                 o.MedicalRecord.AppointmentId,
                 o.MedicalRecord.Appointment.AppointmentCode,
                 o.MedicalRecord.Appointment.PatientId,
-                o.MedicalRecord.Appointment.Patient.FullName,
-                o.MedicalRecord.Appointment.Patient.DateOfBirth,
-                o.MedicalRecord.Appointment.Patient.Gender.HasValue
+                PatientName = o.MedicalRecord.Appointment.Patient.FullName,
+                PatientDateOfBirth = o.MedicalRecord.Appointment.Patient.DateOfBirth,
+                PatientGender = o.MedicalRecord.Appointment.Patient.Gender.HasValue
                     ? o.MedicalRecord.Appointment.Patient.Gender.Value.ToString()
                     : null,
-                o.MedicalRecord.Doctor.FullName,
-                o.MedicalRecord.Doctor.Department.Name,
+                OrderingDoctorName = o.MedicalRecord.Doctor.FullName,
+                OrderingDepartmentName = o.MedicalRecord.Doctor.Department.Name,
                 o.ServiceId,
-                o.Service.Name,
-                o.Service.Price,
+                ServiceName = o.Service.Name,
+                ServicePrice = o.Service.Price,
                 o.Note,
                 o.Status,
-                o.MedicalRecord.Appointment.Invoice != null &&
-                o.MedicalRecord.Appointment.Invoice.Status == InvoiceStatus.Paid,
+                InvoiceStatus = o.MedicalRecord.Appointment.Invoice != null
+                    ? (InvoiceStatus?)o.MedicalRecord.Appointment.Invoice.Status
+                    : null,
+                InvoicePayments = o.MedicalRecord.Appointment.Invoice != null
+                    ? o.MedicalRecord.Appointment.Invoice.Payments
+                        .Select(p => new { p.PaymentType, p.Amount, p.ReceiptEmail })
+                        .ToList()
+                    : null,
                 o.MedicalRecord.Symptoms,
                 o.MedicalRecord.ClinicalExamination,
                 o.MedicalRecord.PrimaryDiagnosisDesc,
-                o.LabResult != null ? o.LabResult.Result : null,
-                o.LabResult != null ? o.LabResult.ResultFilePath : null,
-                o.LabResult != null && o.LabResult.PerformedByAccount != null
+                ResultText = o.LabResult != null ? o.LabResult.Result : null,
+                ResultFilePath = o.LabResult != null ? o.LabResult.ResultFilePath : null,
+                PerformedByUsername = o.LabResult != null && o.LabResult.PerformedByAccount != null
                     ? o.LabResult.PerformedByAccount.Username
                     : null,
                 o.CreatedAt,
-                o.LabResult != null ? o.LabResult.RecordedAt : null,
-                o.LabResult != null
+                RecordedAt = o.LabResult != null ? (DateTime?)o.LabResult.RecordedAt : null,
+                Items = o.LabResult != null
                     ? o.LabResult.Items
                         .OrderBy(i => i.Id)
                         .Select(i => new LabResultItemDto(
@@ -1062,8 +1069,72 @@ public class DoctorService : IDoctorService
                             i.Value,
                             i.IsAbnormal))
                         .ToList()
-                    : new List<LabResultItemDto>()))
+                    : new List<LabResultItemDto>()
+            })
             .ToListAsync(cancellationToken);
+
+        return rawRows
+            .Select(o => new ParaclinicalOrderDto(
+                o.Id,
+                o.MedicalRecordId,
+                o.AppointmentId,
+                o.AppointmentCode,
+                o.PatientId,
+                o.PatientName,
+                o.PatientDateOfBirth,
+                o.PatientGender,
+                o.OrderingDoctorName,
+                o.OrderingDepartmentName,
+                o.ServiceId,
+                o.ServiceName,
+                o.ServicePrice,
+                o.Note,
+                o.Status,
+                IsLabOrderPaid(
+                    o.InvoiceStatus,
+                    o.InvoicePayments?.Select(p => (p.PaymentType, p.Amount, p.ReceiptEmail)),
+                    o.ServicePrice),
+                o.Symptoms,
+                o.ClinicalExamination,
+                o.PrimaryDiagnosisDesc,
+                o.ResultText,
+                o.ResultFilePath,
+                o.PerformedByUsername,
+                o.CreatedAt,
+                o.RecordedAt,
+                o.Items))
+            .ToList();
+    }
+
+    private static bool IsLabOrderPaid(Invoice? invoice, decimal servicePrice) =>
+        invoice != null && IsLabOrderPaid(
+            invoice.Status,
+            invoice.Payments?.Select(p => (p.PaymentType, p.Amount, p.ReceiptEmail)),
+            servicePrice);
+
+    private static bool IsLabOrderPaid(
+        InvoiceStatus? invoiceStatus,
+        IEnumerable<(PaymentType PaymentType, decimal Amount, string? ReceiptEmail)>? payments,
+        decimal servicePrice)
+    {
+        if (invoiceStatus == InvoiceStatus.Paid) return true;
+        if (payments == null) return false;
+
+        decimal netPaidOrDeposited = 0m;
+        foreach (var p in payments)
+        {
+            if (p.PaymentType == PaymentType.Deposit)
+            {
+                decimal refunded = BillingService.RefundedDeposit(p.ReceiptEmail);
+                netPaidOrDeposited += Math.Max(0m, p.Amount - refunded);
+            }
+            else if (p.PaymentType == PaymentType.Payment)
+            {
+                netPaidOrDeposited += Math.Max(0m, p.Amount);
+            }
+        }
+
+        return netPaidOrDeposited > 0m && netPaidOrDeposited >= servicePrice;
     }
 
     public async Task<IReadOnlyList<LabResultItemDto>> GetLabResultItemsAsync(
@@ -1132,9 +1203,10 @@ public class DoctorService : IDoctorService
         }
 
         var labOrder = await _context.LabOrders
+            .Include(l => l.Service)
             .Include(l => l.LabResult)
             .Include(l => l.MedicalRecord).ThenInclude(r => r.Doctor)
-            .Include(l => l.MedicalRecord).ThenInclude(r => r.Appointment).ThenInclude(a => a.Invoice)
+            .Include(l => l.MedicalRecord).ThenInclude(r => r.Appointment).ThenInclude(a => a.Invoice)!.ThenInclude(i => i!.Payments)
             .FirstOrDefaultAsync(l => l.Id == request.LabOrderId, cancellationToken);
 
         if (labOrder == null)
@@ -1153,9 +1225,9 @@ public class DoctorService : IDoctorService
         }
 
         var invoice = labOrder.MedicalRecord.Appointment.Invoice;
-        if (invoice == null || invoice.Status != InvoiceStatus.Paid)
+        if (!IsLabOrderPaid(invoice, labOrder.Service?.Price ?? 0m))
         {
-            return Result.Failure("PaymentRequired", "Bệnh nhân chưa thanh toán dịch vụ tại quầy Thu ngân nên chưa thể thực hiện xét nghiệm.");
+            return Result.Failure("PaymentRequired", "Bệnh nhân chưa thanh toán hoặc đóng tạm ứng dịch vụ CLS tại quầy Thu ngân nên chưa thể thực hiện xét nghiệm.");
         }
 
         var now = _timeProvider.GetLocalNow().DateTime;
@@ -1236,7 +1308,8 @@ public class DoctorService : IDoctorService
     public async Task<Result> AcceptLabOrderAsync(int orderId, int performerAccountId, CancellationToken cancellationToken = default)
     {
         var labOrder = await _context.LabOrders
-            .Include(o => o.MedicalRecord).ThenInclude(m => m.Appointment).ThenInclude(a => a.Invoice)
+            .Include(o => o.Service)
+            .Include(o => o.MedicalRecord).ThenInclude(m => m.Appointment).ThenInclude(a => a.Invoice)!.ThenInclude(i => i!.Payments)
             .FirstOrDefaultAsync(o => o.Id == orderId, cancellationToken);
 
         if (labOrder == null)
@@ -1246,8 +1319,8 @@ public class DoctorService : IDoctorService
             return Result.Failure("Conflict", $"Phiếu đang ở trạng thái '{labOrder.Status}', không thể tiếp nhận lại.");
 
         var invoice = labOrder.MedicalRecord.Appointment.Invoice;
-        if (invoice == null || invoice.Status != InvoiceStatus.Paid)
-            return Result.Failure("PaymentRequired", "Bệnh nhân chưa thanh toán dịch vụ tại quầy Thu ngân nên chưa thể tiếp nhận thực hiện.");
+        if (!IsLabOrderPaid(invoice, labOrder.Service?.Price ?? 0m))
+            return Result.Failure("PaymentRequired", "Bệnh nhân chưa thanh toán hoặc đóng tạm ứng dịch vụ CLS tại quầy Thu ngân nên chưa thể tiếp nhận thực hiện.");
 
         var nowUtc = _timeProvider.GetUtcNow();
         labOrder.Status = LabOrderStatus.InProgress;

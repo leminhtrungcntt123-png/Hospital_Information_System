@@ -255,15 +255,26 @@ public partial class MainForm
 
     public async void OpenInpatientTreatmentForAdmission(int admissionId)
     {
-        if (admissionId <= 0) return;
+        if (admissionId <= 0 || IsDisposed || Disposing) return;
 
-        bool navigated = await SelectNavByKeyAsync("doc-inpatient")
-            || await SelectNavByKeyAsync("nurse-inpatient-treatment")
-            || await SelectNavByKeyAsync("dept-inpatient-treatment");
-
-        if (navigated && _currentPage is InpatientTreatmentPage treatmentPage)
+        try
         {
-            _ = treatmentPage.SelectAdmissionAsync(admissionId);
+            bool navigated = await SelectNavByKeyAsync("doc-inpatient")
+                || await SelectNavByKeyAsync("nurse-inpatient-treatment")
+                || await SelectNavByKeyAsync("dept-inpatient-treatment");
+
+            if (!IsDisposed && !Disposing && navigated && _currentPage is InpatientTreatmentPage treatmentPage)
+            {
+                _ = treatmentPage.SelectAdmissionAsync(admissionId);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError("OpenInpatientTreatmentForAdmission failed: {0}", ex);
+            if (!IsDisposed && !Disposing)
+            {
+                MessageBox.Show(this, "Không thể mở hồ sơ điều trị nội trú lúc này.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
     }
 

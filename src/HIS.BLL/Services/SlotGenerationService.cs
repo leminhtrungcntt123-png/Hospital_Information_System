@@ -380,29 +380,24 @@ public class SlotGenerationService : ISlotGenerationService
 
             var now = DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Unspecified);
             var today = DateOnly.FromDateTime(now);
+            var currentTime = TimeOnly.FromDateTime(now);
 
             var query = _context.Appointments
                 .Include(a => a.Slot)
-                    .ThenInclude(s => s!.Schedule)
                 .Include(a => a.Patient)
                 .Where(a => a.StatusId == (int)AppointmentStatusId.Confirmed
                          && !a.AppointmentCode.StartsWith("DEP-")
-                         && a.Slot != null);
+                         && a.Slot != null
+                         && a.Slot.Schedule != null
+                         && (a.Slot.Schedule.WorkDate < today
+                             || (a.Slot.Schedule.WorkDate == today && a.Slot.Schedule.EndTime < currentTime)));
 
             if (departmentId.HasValue && departmentId.Value > 0)
             {
                 query = query.Where(a => a.DepartmentId == departmentId.Value);
             }
 
-            var confirmedApps = await query.ToListAsync(ct);
-            var noShowApps = confirmedApps
-                .Where(a =>
-                {
-                    var sch = a.Slot?.Schedule;
-                    if (sch == null) return false;
-                    return sch.WorkDate < today || (sch.WorkDate == today && now > today.ToDateTime(sch.EndTime));
-                })
-                .ToList();
+            var noShowApps = await query.ToListAsync(ct);
 
             if (noShowApps.Count == 0)
             {

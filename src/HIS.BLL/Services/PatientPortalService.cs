@@ -120,82 +120,98 @@ public sealed class PatientPortalService(
         var strategy = db.Database.CreateExecutionStrategy();
         return await strategy.ExecuteAsync(async () =>
         {
+            db.ChangeTracker.Clear();
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
-
-            var appointment = await db.Appointments
-                .Include(a => a.Slot)
-                .FirstOrDefaultAsync(a => a.Id == appointmentId, ct);
-
-            if (appointment == null)
+            try
             {
-                return Result.Failure("NOT_FOUND", "Không tìm thấy lịch hẹn.");
+                if (db.Database.IsNpgsql())
+                {
+                    await db.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT pg_advisory_xact_lock({appointmentId})", ct);
+                    await db.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT id FROM appointments WHERE id = {appointmentId} FOR UPDATE", ct);
+                }
+
+                var appointment = await db.Appointments
+                    .Include(a => a.Slot)
+                    .FirstOrDefaultAsync(a => a.Id == appointmentId, ct);
+
+                if (appointment == null)
+                {
+                    return Result.Failure("NOT_FOUND", "Không tìm thấy lịch hẹn.");
+                }
+
+                var hasAccess = appointment.BookedBy == accountId || await db.AccountPatientProfiles
+                    .AnyAsync(l => l.AccountId == accountId && l.PatientId == appointment.PatientId && l.Status == LinkStatus.Active, ct);
+
+                if (!hasAccess)
+                {
+                    return Result.Failure("FORBIDDEN", "Bạn không có quyền thao tác trên lịch hẹn này.");
+                }
+
+                var currentStatus = (AppointmentStatusId)appointment.StatusId;
+                if (currentStatus is not (AppointmentStatusId.Pending or AppointmentStatusId.Confirmed or AppointmentStatusId.RescheduleRequired)
+                    || !AppointmentStateMachine.CanTransition(currentStatus, AppointmentStatusId.Cancelled))
+                {
+                    return Result.Failure("INVALID_STATUS", "Trạng thái hiện tại của lịch hẹn không thể hủy.");
+                }
+
+                var cutoffMinutes = configService != null
+                    ? await configService.GetIntAsync("BOOKING_CANCEL_CUTOFF_MINUTES", options.Value.CancelCutoffMinutes, ct)
+                    : options.Value.CancelCutoffMinutes;
+                if (currentStatus != AppointmentStatusId.RescheduleRequired
+                    && appointment.Slot != null
+                    && appointment.Slot.StartTime <= Now.AddMinutes(cutoffMinutes))
+                {
+                    return Result.Failure("CANCEL_CUTOFF",
+                        $"Chỉ có thể hủy lịch trước giờ khám tối thiểu {cutoffMinutes} phút.");
+                }
+
+                var oldStatusId = appointment.StatusId;
+                appointment.StatusId = (int)AppointmentStatusId.Cancelled;
+                appointment.HoldUntil = null;
+                appointment.UpdatedAt = Now;
+
+                db.AppointmentStatusHistories.Add(new AppointmentStatusHistory
+                {
+                    AppointmentId = appointment.Id,
+                    OldStatusId = oldStatusId,
+                    NewStatusId = (int)AppointmentStatusId.Cancelled,
+                    PerformedBy = accountId,
+                    ChangedAt = Now
+                });
+
+                if (appointment.SlotId.HasValue)
+                {
+                    await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        UPDATE appointment_slots
+                        SET booked_count = GREATEST(0, booked_count - 1),
+                            status = CASE
+                                WHEN status = 'FULL' AND GREATEST(0, booked_count - 1) < capacity THEN 'AVAILABLE'
+                                ELSE status
+                            END,
+                            version = version + 1
+                        WHERE id = {appointment.SlotId.Value}
+                        """, ct);
+                }
+
+                db.AccessLogs.Add(new AccessLog
+                {
+                    AccountId = accountId,
+                    PatientId = appointment.PatientId,
+                    Action = "CANCEL_APPOINTMENT",
+                    OccurredAt = Now
+                });
+
+                await db.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+                return Result.Success();
             }
-
-            var hasAccess = appointment.BookedBy == accountId || await db.AccountPatientProfiles
-                .AnyAsync(l => l.AccountId == accountId && l.PatientId == appointment.PatientId && l.Status == LinkStatus.Active, ct);
-
-            if (!hasAccess)
+            catch
             {
-                return Result.Failure("FORBIDDEN", "Bạn không có quyền thao tác trên lịch hẹn này.");
+                await transaction.RollbackAsync(CancellationToken.None);
+                throw;
             }
-
-            var currentStatus = (AppointmentStatusId)appointment.StatusId;
-            if (currentStatus is not (AppointmentStatusId.Pending or AppointmentStatusId.Confirmed or AppointmentStatusId.RescheduleRequired)
-                || !AppointmentStateMachine.CanTransition(currentStatus, AppointmentStatusId.Cancelled))
-            {
-                return Result.Failure("INVALID_STATUS", "Trạng thái hiện tại của lịch hẹn không thể hủy.");
-            }
-
-            var cutoffMinutes = configService != null
-                ? await configService.GetIntAsync("BOOKING_CANCEL_CUTOFF_MINUTES", options.Value.CancelCutoffMinutes, ct)
-                : options.Value.CancelCutoffMinutes;
-            if (currentStatus != AppointmentStatusId.RescheduleRequired
-                && appointment.Slot != null
-                && appointment.Slot.StartTime <= Now.AddMinutes(cutoffMinutes))
-            {
-                return Result.Failure("CANCEL_CUTOFF",
-                    $"Chỉ có thể hủy lịch trước giờ khám tối thiểu {cutoffMinutes} phút.");
-            }
-
-            var oldStatusId = appointment.StatusId;
-            appointment.StatusId = (int)AppointmentStatusId.Cancelled;
-            appointment.HoldUntil = null;
-            appointment.UpdatedAt = Now;
-
-            db.AppointmentStatusHistories.Add(new AppointmentStatusHistory
-            {
-                AppointmentId = appointment.Id,
-                OldStatusId = oldStatusId,
-                NewStatusId = (int)AppointmentStatusId.Cancelled,
-                PerformedBy = accountId,
-                ChangedAt = Now
-            });
-
-            if (appointment.SlotId.HasValue)
-            {
-                await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    UPDATE appointment_slots
-                    SET booked_count = GREATEST(0, booked_count - 1),
-                        status = CASE
-                            WHEN status = 'FULL' AND GREATEST(0, booked_count - 1) < capacity THEN 'AVAILABLE'
-                            ELSE status
-                        END,
-                        version = version + 1
-                    WHERE id = {appointment.SlotId.Value}
-                    """, ct);
-            }
-
-            db.AccessLogs.Add(new AccessLog
-            {
-                AccountId = accountId,
-                PatientId = appointment.PatientId,
-                Action = "CANCEL_APPOINTMENT",
-                OccurredAt = Now
-            });
-
-            await db.SaveChangesAsync(ct);
-            await transaction.CommitAsync(ct);
-            return Result.Success();
         });
     }
 
@@ -218,7 +234,16 @@ public sealed class PatientPortalService(
         var strategy = db.Database.CreateExecutionStrategy();
         return await strategy.ExecuteAsync(async () =>
         {
+            db.ChangeTracker.Clear();
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+
+            if (db.Database.IsNpgsql())
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT pg_advisory_xact_lock({request.AppointmentId})", ct);
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT id FROM appointments WHERE id = {request.AppointmentId} FOR UPDATE", ct);
+            }
 
             var appointment = await db.Appointments
                 .Include(a => a.Patient)
@@ -259,6 +284,18 @@ public sealed class PatientPortalService(
                     return Result.Failure<PatientAppointmentItemDto>("RESCHEDULE_CUTOFF",
                         $"Chỉ có thể đổi lịch trước giờ khám cũ tối thiểu {booking.RescheduleCutoffMinutes} phút.");
                 }
+            }
+
+            var currentScheduleId = appointment.Slot?.ScheduleId;
+            if (db.Database.IsNpgsql() && currentScheduleId.HasValue && currentScheduleId.Value != request.NewScheduleId)
+            {
+                // Lock old and new schedules in ascending ID order to avoid deadlocks.
+                var firstScheduleId = Math.Min(currentScheduleId.Value, request.NewScheduleId);
+                var secondScheduleId = Math.Max(currentScheduleId.Value, request.NewScheduleId);
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT id FROM doctor_schedules WHERE id = {firstScheduleId} FOR UPDATE", ct);
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT id FROM doctor_schedules WHERE id = {secondScheduleId} FOR UPDATE", ct);
             }
 
             var newSchedule = db.Database.IsNpgsql()
@@ -524,6 +561,16 @@ public sealed class PatientPortalService(
         return Result.Success(AppointmentQrBuilder.BuildPngDataUri(appointment.AppointmentCode));
     }
 
+    // Only applied deposits count. Returning unused deposit money does not reduce the applied amount.
+    internal static decimal OutpatientPaidAmount(PaymentType type, decimal amount, string? metadata, string? note) =>
+        type switch
+        {
+            PaymentType.Payment => amount,
+            PaymentType.Deposit => BillingService.AppliedDeposit(metadata),
+            PaymentType.Refund when note?.StartsWith("Hoàn tiền HĐ", StringComparison.OrdinalIgnoreCase) == true => -amount,
+            _ => 0m
+        };
+
     public async Task<Result<PatientMedicalRecordsResultDto>> GetMedicalRecordsAsync(
         int accountId,
         int? patientId = null,
@@ -681,6 +728,9 @@ public sealed class PatientPortalService(
                             .Select(p => new
                             {
                                 p.Amount,
+                                p.PaymentType,
+                                p.ReceiptEmail,
+                                p.Note,
                                 p.PaymentMethod,
                                 p.PaidAt
                             })
@@ -702,8 +752,11 @@ public sealed class PatientPortalService(
             PatientOutpatientBillingSummaryDto? billing = null;
             if (r.Invoice != null)
             {
-                var latestPayment = r.Invoice.Payments.FirstOrDefault(p => p.Amount > 0);
-                var totalPaid = r.Invoice.Payments.Where(p => p.Amount > 0).Sum(p => p.Amount);
+                var latestPayment = r.Invoice.Payments.FirstOrDefault(p =>
+                    (p.PaymentType == PaymentType.Payment && p.Amount > 0) ||
+                    (p.PaymentType == PaymentType.Deposit && BillingService.AppliedDeposit(p.ReceiptEmail) > 0));
+                var totalPaid = Math.Max(0m, r.Invoice.Payments.Sum(p =>
+                    OutpatientPaidAmount(p.PaymentType, p.Amount, p.ReceiptEmail, p.Note)));
                 var methodLabel = latestPayment?.PaymentMethod switch
                 {
                     PaymentMethod.Cash => "Tiền mặt",

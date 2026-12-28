@@ -20,11 +20,17 @@ public partial class ScheduleChangeService
             .ThenByDescending(request => request.Date)
             .Take(200).ToListAsync(ct);
 
+        static ReplacementDoctorHelper.RequestKey Key(ScheduleException r) =>
+            new(r.Doctor.DepartmentId, r.DoctorId, r.Date, r.Shift);
+
+        var keys = requests.Where(r => r.Status == ScheduleExceptionStatus.Pending)
+            .Select(Key).Distinct().ToArray();
+        var available = await ReplacementDoctorHelper.GetAvailableReplacementsAsync(db, keys, ct);
         var rows = new List<ScheduleRequestRow>(requests.Count);
         foreach (var request in requests)
         {
-            var replacements = request.Status == ScheduleExceptionStatus.Pending
-                ? await ReplacementDoctorHelper.GetAvailableReplacementsAsync(db, request.Doctor.DepartmentId, request.DoctorId, request.Date, request.Shift, ct)
+            IReadOnlyList<AdminOption> replacements = request.Status == ScheduleExceptionStatus.Pending
+                ? available[Key(request)]
                 : [];
 
             rows.Add(new ScheduleRequestRow(
@@ -153,6 +159,38 @@ public partial class ScheduleChangeService
         var rebook = 0;
         var expired = 0;
 
+        var patientIds = slots.SelectMany(s => s.Appointments)
+            .Where(a => a.StatusId == (int)AppointmentStatusId.Confirmed)
+            .Select(a => a.PatientId).Distinct().ToArray();
+        List<AppointmentSlot> candidates = [];
+        var occupied = new HashSet<(int PatientId, int SlotId)>();
+        var reservations = new Dictionary<int, int>();
+        if (patientIds.Length > 0)
+        {
+            candidates = await db.AppointmentSlots.AsNoTracking()
+                .Where(slot => slot.DoctorId != change.DoctorId && slot.Doctor.DepartmentId == change.Doctor.DepartmentId
+                    && slot.Doctor.Account.IsActive && slot.StartTime >= from && slot.StartTime < until
+                    && slot.StartTime > Now && slot.Status == SlotStatus.Available && slot.BookedCount < slot.Capacity
+                    && (!change.ReplacementDoctorId.HasValue || slot.DoctorId == change.ReplacementDoctorId)
+                    && !db.ScheduleExceptions.Any(exception => exception.Id != change.Id
+                        && exception.DoctorId == slot.DoctorId && exception.Date == change.Date
+                        && exception.Status == ScheduleExceptionStatus.Approved
+                        && (exception.Shift == null || exception.Shift == (slot.StartTime.Hour < 12 ? ExamShift.Morning : ExamShift.Afternoon)))
+                    && (change.ReplacementDoctorId.HasValue
+                        || db.DoctorSchedules.Any(schedule => schedule.DoctorId == slot.DoctorId && schedule.RoomId == slot.RoomId
+                            && schedule.Status == DoctorScheduleStatus.Approved && schedule.WorkDate == change.Date
+                            && schedule.StartTime <= TimeOnly.FromDateTime(slot.StartTime) && schedule.EndTime >= TimeOnly.FromDateTime(slot.EndTime))))
+                .ToListAsync(ct);
+
+            var slotIds = candidates.Select(s => s.Id).ToArray();
+            var existing = await db.Appointments.AsNoTracking()
+                .Where(a => patientIds.Contains(a.PatientId) && a.SlotId.HasValue && slotIds.Contains(a.SlotId.Value)
+                    && AppointmentStateMachine.ActiveBookingStatusIds.Contains(a.StatusId))
+                .Select(a => new { a.PatientId, SlotId = a.SlotId!.Value })
+                .ToListAsync(ct);
+            occupied.UnionWith(existing.Select(a => (a.PatientId, a.SlotId)));
+        }
+
         foreach (var source in slots)
         {
             foreach (var appointment in source.Appointments.ToList())
@@ -171,25 +209,7 @@ public partial class ScheduleChangeService
                     continue;
                 }
 
-                var candidates = db.AppointmentSlots.AsNoTracking()
-                    .Where(slot => slot.DoctorId != change.DoctorId && slot.Doctor.DepartmentId == change.Doctor.DepartmentId
-                        && slot.Doctor.Account.IsActive && slot.StartTime >= from && slot.StartTime < until
-                        && slot.StartTime > Now && slot.Status == SlotStatus.Available && slot.BookedCount < slot.Capacity
-                        && !db.Appointments.Any(existing => existing.PatientId == appointment.PatientId
-                            && existing.SlotId == slot.Id && AppointmentStateMachine.ActiveBookingStatusIds.Contains(existing.StatusId))
-                        && (!change.ReplacementDoctorId.HasValue || slot.DoctorId == change.ReplacementDoctorId)
-                        && !db.ScheduleExceptions.Any(exception => exception.Id != change.Id
-                            && exception.DoctorId == slot.DoctorId && exception.Date == change.Date
-                            && exception.Status == ScheduleExceptionStatus.Approved
-                            && (exception.Shift == null || exception.Shift == (slot.StartTime.Hour < 12 ? ExamShift.Morning : ExamShift.Afternoon)))
-                        && (change.ReplacementDoctorId.HasValue
-                            || db.DoctorSchedules.Any(schedule => schedule.DoctorId == slot.DoctorId && schedule.RoomId == slot.RoomId
-                                && schedule.Status == DoctorScheduleStatus.Approved && schedule.WorkDate == change.Date
-                                && schedule.StartTime <= TimeOnly.FromDateTime(slot.StartTime) && schedule.EndTime >= TimeOnly.FromDateTime(slot.EndTime))))
-                    .OrderBy(slot => slot.StartTime == source.StartTime ? 0 : 1)
-                    .ThenBy(slot => slot.BookedCount).ThenBy(slot => slot.StartTime);
-
-                var target = await candidates.FirstOrDefaultAsync(ct);
+                var target = SelectTarget(candidates, occupied, appointment.PatientId, source.StartTime, Now);
 
                 if (target == null)
                 {
@@ -203,16 +223,10 @@ public partial class ScheduleChangeService
                 }
                 else
                 {
-                    var reserved = await db.Database.ExecuteSqlInterpolatedAsync($"""
-                        UPDATE appointment_slots
-                        SET booked_count = booked_count + 1,
-                            version = version + 1,
-                            status = CASE WHEN booked_count + 1 >= capacity THEN 'FULL' ELSE 'AVAILABLE' END
-                        WHERE id = {target.Id} AND booked_count < capacity AND status = 'AVAILABLE'
-                        """, ct);
-                    AdminRules.Require(reserved == 1, "Slot thay thế vừa hết chỗ. Vui lòng thử lại.");
-
-                    appointment.Slot = await db.AppointmentSlots.FindAsync([target.Id], ct);
+                    target.BookedCount++;
+                    reservations[target.Id] = reservations.GetValueOrDefault(target.Id) + 1;
+                    occupied.Add((appointment.PatientId, target.Id));
+                    appointment.SlotId = target.Id;
                     appointment.DoctorId = target.DoctorId;
                     appointment.RoomId = target.RoomId;
                     db.AppointmentStatusHistories.Add(new AppointmentStatusHistory
@@ -226,8 +240,6 @@ public partial class ScheduleChangeService
                     Notify(appointment, $"Lịch khám đã chuyển sang bác sĩ khác trong khoa lúc {target.StartTime:HH:mm dd/MM/yyyy}.", pendingEmails);
                     moved++;
                 }
-
-                await db.SaveChangesAsync(ct);
             }
 
             // Keep referenced slots for historical dates; prevent further bookings into the changed shift.
@@ -236,7 +248,33 @@ public partial class ScheduleChangeService
             source.Version++;
         }
 
+        // ReviewAsync owns the serializable transaction and saves all tracked changes before commit.
+        if (reservations.Count > 0)
+        {
+            var ids = reservations.Keys.ToArray();
+            var counts = ids.Select(id => reservations[id]).ToArray();
+            var reserved = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE appointment_slots AS s
+                SET booked_count = s.booked_count + r.qty,
+                    version = s.version + r.qty,
+                    status = CASE WHEN s.booked_count + r.qty >= s.capacity THEN 'FULL' ELSE 'AVAILABLE' END
+                FROM unnest({ids}, {counts}) AS r(id, qty)
+                WHERE s.id = r.id AND s.booked_count + r.qty <= s.capacity AND s.status = 'AVAILABLE'
+                """, ct);
+            AdminRules.Require(reserved == ids.Length, "Slot thay thế vừa hết chỗ. Vui lòng thử lại.");
+        }
+
         return new ScheduleDecisionResult(moved, rebook, expired);
+    }
+
+    internal static AppointmentSlot? SelectTarget(IEnumerable<AppointmentSlot> candidates,
+        HashSet<(int PatientId, int SlotId)> occupied, int patientId, DateTime sourceTime, DateTime now)
+    {
+        return candidates.Where(s => s.BookedCount < s.Capacity && s.StartTime > now
+                && !occupied.Contains((patientId, s.Id)))
+            .OrderBy(s => s.StartTime == sourceTime ? 0 : 1)
+            .ThenBy(s => s.BookedCount).ThenBy(s => s.StartTime)
+            .FirstOrDefault();
     }
 
     private void ChangeStatus(Appointment appointment, AppointmentStatusId next, int actorId)

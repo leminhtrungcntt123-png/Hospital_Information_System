@@ -174,6 +174,14 @@ public sealed class ReceptionService(
         {
             Require(identityVerified, "Cần đối chiếu danh tính người khám trước khi tiếp nhận.");
 
+            if (db.Database.IsNpgsql())
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT pg_advisory_xact_lock({appointmentId})", ct);
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT id FROM appointments WHERE id = {appointmentId} FOR UPDATE", ct);
+            }
+
             var a = await db.Appointments
                 .Include(a => a.Slot)
                 .Include(a => a.Patient)
